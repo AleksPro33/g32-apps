@@ -282,7 +282,6 @@
       "version": "1.0.10",
       "path": "apps/sys_monitor",
       "manifest": "app.json",
-      "icon": "icon.png",
       "mguHmi": [
         "ID7"
       ],
