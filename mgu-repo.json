@@ -1,34 +1,426 @@
 {
   "schema": 1,
-  "apps": {
-    "path": "apps/*",
-    "manifest": "app.json",
-    "icon": "icon.png",
-    "build": {
-      "python": "kit/tools/build.py",
-      "args": [
-        "{id}",
-        "--language",
-        "ru"
+  "components": [
+    {
+      "id": "ambient_config",
+      "kind": "app",
+      "title": "Подсветка",
+      "description": "Цвет, анимации и сценарии подсветки салона под режимы езды",
+      "version": "2.8.22",
+      "path": "apps/ambient_config",
+      "manifest": "app.json",
+      "icon": "icon.png",
+      "mguHmi": [
+        "ID7",
+        "ID8"
       ],
-      "sdk": "oap-sdk",
-      "output": "dist/{id}@{version}.tgz",
-      "shared": [
-        "kit/runtime",
-        "kit/platform",
-        "kit/localization",
-        "kit/tools/build.py",
-        "kit/tools/pack_data.py",
-        "kit/tools/localize.py",
-        "kit/tools/locale-revisions.json",
-        "kit/tools/oapgen",
-        "oap-sdk"
-      ]
-    }
-  },
-  "tools": [
+      "build": {
+        "python": "kit/tools/build.py",
+        "args": [
+          "{id}",
+          "--language",
+          "ru"
+        ],
+        "sdk": "oap-sdk",
+        "output": "dist/{id}@{version}.tgz",
+        "shared": [
+          "kit/runtime",
+          "kit/platform",
+          "kit/localization",
+          "kit/tools/build.py",
+          "kit/tools/pack_data.py",
+          "kit/tools/localize.py",
+          "kit/tools/locale-revisions.json",
+          "kit/tools/oapgen",
+          "oap-sdk"
+        ]
+      },
+      "requires": {
+        "idrive7-renderd": "2.1.18",
+        "mgu-inputgate": "1.1.0"
+      }
+    },
+    {
+      "id": "dtc_scanner",
+      "kind": "app",
+      "title": "Ошибки",
+      "description": "Чтение и сброс ошибок блоков, подробности по кодам и сверка показаний",
+      "version": "2.15.11",
+      "path": "apps/dtc_scanner",
+      "manifest": "app.json",
+      "icon": "icon.png",
+      "mguHmi": [
+        "ID7",
+        "ID8"
+      ],
+      "build": {
+        "python": "kit/tools/build.py",
+        "args": [
+          "{id}",
+          "--language",
+          "ru"
+        ],
+        "sdk": "oap-sdk",
+        "output": "dist/{id}@{version}.tgz",
+        "shared": [
+          "kit/runtime",
+          "kit/platform",
+          "kit/localization",
+          "kit/tools/build.py",
+          "kit/tools/pack_data.py",
+          "kit/tools/localize.py",
+          "kit/tools/locale-revisions.json",
+          "kit/tools/oapgen",
+          "oap-sdk"
+        ]
+      },
+      "requires": {
+        "idrive7-renderd": "2.1.18",
+        "mgu-inputgate": "1.1.0"
+      }
+    },
+    {
+      "id": "live_data",
+      "kind": "app",
+      "title": "Параметры",
+      "description": "Живые датчики блоков, поездки с расходом в рублях и экраны приборов",
+      "version": "1.2.21",
+      "path": "apps/live_data",
+      "manifest": "app.json",
+      "icon": "icon.png",
+      "mguHmi": [
+        "ID7",
+        "ID8"
+      ],
+      "build": {
+        "python": "kit/tools/build.py",
+        "args": [
+          "{id}",
+          "--language",
+          "ru"
+        ],
+        "sdk": "oap-sdk",
+        "output": "dist/{id}@{version}.tgz",
+        "shared": [
+          "kit/runtime",
+          "kit/platform",
+          "kit/localization",
+          "kit/tools/build.py",
+          "kit/tools/pack_data.py",
+          "kit/tools/localize.py",
+          "kit/tools/locale-revisions.json",
+          "kit/tools/oapgen",
+          "oap-sdk"
+        ]
+      },
+      "requires": {
+        "idrive7-renderd": "2.1.18",
+        "mgu-inputgate": "1.1.0"
+      }
+    },
+    {
+      "id": "brake_test",
+      "kind": "app",
+      "title": "Тормоза",
+      "description": "Замер тормозного пути и замедления с поправкой на уклон дороги",
+      "version": "1.5.35",
+      "path": "apps/brake_test",
+      "manifest": "app.json",
+      "icon": "icon.png",
+      "mguHmi": [
+        "ID7",
+        "ID8"
+      ],
+      "build": {
+        "python": "kit/tools/build.py",
+        "args": [
+          "{id}",
+          "--language",
+          "ru"
+        ],
+        "sdk": "oap-sdk",
+        "output": "dist/{id}@{version}.tgz",
+        "shared": [
+          "kit/runtime",
+          "kit/platform",
+          "kit/localization",
+          "kit/tools/build.py",
+          "kit/tools/pack_data.py",
+          "kit/tools/localize.py",
+          "kit/tools/locale-revisions.json",
+          "kit/tools/oapgen",
+          "oap-sdk"
+        ]
+      },
+      "requires": {
+        "idrive7-renderd": "2.1.18",
+        "mgu-inputgate": "1.1.0"
+      }
+    },
+    {
+      "id": "warmup",
+      "kind": "app",
+      "title": "Прогрев",
+      "description": "Прогрев масла, антифриза и АКПП, охлаждение турбины и история поездок",
+      "version": "1.12.14",
+      "path": "apps/warmup",
+      "manifest": "app.json",
+      "icon": "icon.png",
+      "mguHmi": [
+        "ID7",
+        "ID8"
+      ],
+      "build": {
+        "python": "kit/tools/build.py",
+        "args": [
+          "{id}",
+          "--language",
+          "ru"
+        ],
+        "sdk": "oap-sdk",
+        "output": "dist/{id}@{version}.tgz",
+        "shared": [
+          "kit/runtime",
+          "kit/platform",
+          "kit/localization",
+          "kit/tools/build.py",
+          "kit/tools/pack_data.py",
+          "kit/tools/localize.py",
+          "kit/tools/locale-revisions.json",
+          "kit/tools/oapgen",
+          "oap-sdk"
+        ]
+      },
+      "requires": {
+        "idrive7-renderd": "2.1.15"
+      }
+    },
+    {
+      "id": "zf8hp",
+      "kind": "app",
+      "title": "АКПП",
+      "description": "Монитор ZF 8HP: температуры, адаптации сцеплений и карты переключений",
+      "version": "1.5.22",
+      "path": "apps/zf8hp",
+      "manifest": "app.json",
+      "icon": "icon.png",
+      "mguHmi": [
+        "ID7",
+        "ID8"
+      ],
+      "build": {
+        "python": "kit/tools/build.py",
+        "args": [
+          "{id}",
+          "--language",
+          "ru"
+        ],
+        "sdk": "oap-sdk",
+        "output": "dist/{id}@{version}.tgz",
+        "shared": [
+          "kit/runtime",
+          "kit/platform",
+          "kit/localization",
+          "kit/tools/build.py",
+          "kit/tools/pack_data.py",
+          "kit/tools/localize.py",
+          "kit/tools/locale-revisions.json",
+          "kit/tools/oapgen",
+          "oap-sdk"
+        ]
+      },
+      "requires": {
+        "idrive7-renderd": "2.1.18",
+        "mgu-inputgate": "1.1.0"
+      }
+    },
+    {
+      "id": "dpf",
+      "kind": "app",
+      "title": "Сажевый фильтр",
+      "description": "Состояние сажевого фильтра B57: сажа, зола, статус и пробег между прожигами",
+      "version": "0.1.76",
+      "path": "apps/dpf",
+      "manifest": "app.json",
+      "icon": "icon.png",
+      "mguHmi": [
+        "ID7"
+      ],
+      "build": {
+        "python": "kit/tools/build.py",
+        "args": [
+          "{id}",
+          "--language",
+          "ru"
+        ],
+        "sdk": "oap-sdk",
+        "output": "dist/{id}@{version}.tgz",
+        "shared": [
+          "kit/runtime",
+          "kit/platform",
+          "kit/localization",
+          "kit/tools/build.py",
+          "kit/tools/pack_data.py",
+          "kit/tools/localize.py",
+          "kit/tools/locale-revisions.json",
+          "kit/tools/oapgen",
+          "oap-sdk"
+        ]
+      },
+      "requires": {
+        "idrive7-renderd": "2.1.19",
+        "mgu-inputgate": "1.2.1",
+        "bmrmodz-car-equipment": "0.1.5",
+        "bmrmodz-notification": "0.1.1"
+      }
+    },
+    {
+      "id": "sys_monitor",
+      "kind": "app",
+      "title": "Система ГУ",
+      "description": "Нагрузка процессора, память и запущенные процессы головного устройства",
+      "version": "1.0.10",
+      "path": "apps/sys_monitor",
+      "manifest": "app.json",
+      "icon": "icon.png",
+      "mguHmi": [
+        "ID7"
+      ],
+      "build": {
+        "python": "kit/tools/build.py",
+        "args": [
+          "{id}",
+          "--language",
+          "ru"
+        ],
+        "sdk": "oap-sdk",
+        "output": "dist/{id}@{version}.tgz",
+        "shared": [
+          "kit/runtime",
+          "kit/platform",
+          "kit/localization",
+          "kit/tools/build.py",
+          "kit/tools/pack_data.py",
+          "kit/tools/localize.py",
+          "kit/tools/locale-revisions.json",
+          "kit/tools/oapgen",
+          "oap-sdk"
+        ]
+      }
+    },
+    {
+      "id": "getproger_eq_config",
+      "kind": "app",
+      "title": "Звук",
+      "description": "Профили эквалайзера и настройка звуковой сцены (Harman Kardon)",
+      "version": "0.0.6",
+      "path": "apps/getproger_eq_config",
+      "manifest": "app.json",
+      "icon": "icon.png",
+      "mguHmi": [
+        "ID7"
+      ],
+      "build": {
+        "python": "kit/tools/build.py",
+        "args": [
+          "{id}",
+          "--language",
+          "ru"
+        ],
+        "sdk": "oap-sdk",
+        "output": "dist/{id}@{version}.tgz",
+        "shared": [
+          "kit/runtime",
+          "kit/platform",
+          "kit/localization",
+          "kit/tools/build.py",
+          "kit/tools/pack_data.py",
+          "kit/tools/localize.py",
+          "kit/tools/locale-revisions.json",
+          "kit/tools/oapgen",
+          "oap-sdk"
+        ]
+      }
+    },
+    {
+      "id": "jap_ridetube",
+      "kind": "app",
+      "title": "YouTube",
+      "description": "Видео и музыка с YouTube на экране автомобиля (требует RideTube service)",
+      "version": "0.7.5",
+      "path": "apps/jap_ridetube",
+      "manifest": "app.json",
+      "icon": "icon.png",
+      "mguHmi": [
+        "ID7"
+      ],
+      "build": {
+        "python": "kit/tools/build.py",
+        "args": [
+          "{id}",
+          "--language",
+          "ru"
+        ],
+        "sdk": "oap-sdk",
+        "output": "dist/{id}@{version}.tgz",
+        "shared": [
+          "kit/runtime",
+          "kit/platform",
+          "kit/localization",
+          "kit/tools/build.py",
+          "kit/tools/pack_data.py",
+          "kit/tools/localize.py",
+          "kit/tools/locale-revisions.json",
+          "kit/tools/oapgen",
+          "oap-sdk"
+        ]
+      }
+    },
+    {
+      "id": "iteriodev_seats",
+      "kind": "app",
+      "title": "Сиденья",
+      "description": "Управление передними сиденьями с экрана: память, лёгкий выход и режим «Джентльмен»",
+      "version": "1.6.7",
+      "path": "apps/iteriodev_seats",
+      "manifest": "app.json",
+      "icon": "icon.png",
+      "mguHmi": [
+        "ID7",
+        "ID8"
+      ],
+      "build": {
+        "node": "tools/prebuilt.js",
+        "output": "apps/iteriodev_seats/iteriodev_seats@1.6.7.tgz"
+      },
+      "requires": {
+        "iteriodev-comfort": "0.6.1",
+        "mgu-deploy": "0.7.5"
+      }
+    },
+    {
+      "id": "bimmervision",
+      "kind": "app",
+      "title": "Регистратор",
+      "description": "Непрерывная запись со штатных 4 камер 360° на USB-флешку и защита роликов по сигналу",
+      "version": "0.2.150",
+      "path": "apps/bimmervision",
+      "manifest": "app.json",
+      "icon": "icon.png",
+      "mguHmi": [
+        "ID7"
+      ],
+      "build": {
+        "node": "tools/prebuilt.js",
+        "output": "apps/bimmervision/bimmervision@0.2.150.tgz"
+      },
+      "requires": {
+        "bimmervision-recorder": "0.2.130"
+      }
+    },
     {
       "id": "idrive7-renderd",
+      "kind": "tool",
       "path": "kit/renderd/prebuilt",
       "title": "GPU-рендерер",
       "description": "Графический движок 60 fps для приложений интерфейса (iDrive 7/8)",
@@ -39,12 +431,54 @@
     },
     {
       "id": "mgu-inputgate",
+      "kind": "tool",
       "path": "kit/renderd/inputgate/tool",
       "title": "Контроллер iDrive",
       "description": "Передача управления шайбой iDrive в сторонние приложения (iDrive 7/8)",
       "mguHmi": [
         "ID7",
         "ID8"
+      ]
+    },
+    {
+      "id": "bmrmodz-car-equipment",
+      "kind": "tool",
+      "path": "tools/bmrmodz-car-equipment",
+      "title": "Определение комплектации (DPF)",
+      "description": "Служебная утилита для приложения «Сажевый фильтр»",
+      "mguHmi": [
+        "ID7"
+      ]
+    },
+    {
+      "id": "bmrmodz-notification",
+      "kind": "tool",
+      "path": "tools/bmrmodz-notification",
+      "title": "Уведомления приборки (DPF)",
+      "description": "Вывод уведомлений о прожиге сажевого фильтра на приборную панель",
+      "mguHmi": [
+        "ID7"
+      ]
+    },
+    {
+      "id": "iteriodev-comfort",
+      "kind": "tool",
+      "path": "tools/iteriodev-comfort",
+      "title": "Служба комфорта (Сиденья)",
+      "description": "Обязательная служба управления приводами для приложения «Сиденья»",
+      "mguHmi": [
+        "ID7",
+        "ID8"
+      ]
+    },
+    {
+      "id": "bimmervision-recorder",
+      "kind": "tool",
+      "path": "tools/bimmervision-recorder",
+      "title": "Служба записи (Регистратор)",
+      "description": "Фоновая запись со штатных камер 360° на USB-флешку",
+      "mguHmi": [
+        "ID7"
       ]
     }
   ]
