@@ -1,0 +1,51 @@
+{
+  "schema": 1,
+  "apps": {
+    "path": "apps/*",
+    "manifest": "app.json",
+    "icon": "icon.png",
+    "build": {
+      "python": "kit/tools/build.py",
+      "args": [
+        "{id}",
+        "--language",
+        "ru"
+      ],
+      "sdk": "oap-sdk",
+      "output": "dist/{id}@{version}.tgz",
+      "shared": [
+        "kit/runtime",
+        "kit/platform",
+        "kit/localization",
+        "kit/tools/build.py",
+        "kit/tools/pack_data.py",
+        "kit/tools/localize.py",
+        "kit/tools/locale-revisions.json",
+        "kit/tools/oapgen",
+        "oap-sdk"
+      ]
+    }
+  },
+  "tools": [
+    {
+      "id": "idrive7-renderd",
+      "path": "kit/renderd/prebuilt",
+      "title": "GPU-рендерер",
+      "description": "Графический движок 60 fps для приложений интерфейса (iDrive 7/8)",
+      "mguHmi": [
+        "ID7",
+        "ID8"
+      ]
+    },
+    {
+      "id": "mgu-inputgate",
+      "path": "kit/renderd/inputgate/tool",
+      "title": "Контроллер iDrive",
+      "description": "Передача управления шайбой iDrive в сторонние приложения (iDrive 7/8)",
+      "mguHmi": [
+        "ID7",
+        "ID8"
+      ]
+    }
+  ]
+}
