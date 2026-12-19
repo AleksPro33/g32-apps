@@ -2,7 +2,7 @@
   "id": "getproger_eq_config",
   "title": "Звук",
   "description": "Профили эквалайзера и настройка звуковой сцены (Harman Kardon)",
-  "version": "0.0.6",
+  "version": "0.0.7",
   "vendor": "GetProger",
   "loggingId": "EQCF",
   "iconGlyph": "EQ",

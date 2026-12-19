@@ -239,7 +239,7 @@
       "kind": "app",
       "title": "Сажевый фильтр",
       "description": "Состояние сажевого фильтра B57: сажа, зола, статус и пробег между прожигами",
-      "version": "0.1.76",
+      "version": "0.1.77",
       "path": "apps/dpf",
       "manifest": "app.json",
       "icon": "icon.png",
@@ -247,23 +247,21 @@
         "ID7"
       ],
       "build": {
-        "python": "kit/tools/build.py",
+        "python": "kits/dzooky/tools/build.py",
         "args": [
-          "{id}",
-          "--language",
-          "ru"
+          "{id}"
         ],
         "sdk": "oap-sdk",
         "output": "dist/{id}@{version}.tgz",
         "shared": [
-          "kit/runtime",
-          "kit/platform",
-          "kit/localization",
-          "kit/tools/build.py",
-          "kit/tools/pack_data.py",
-          "kit/tools/localize.py",
-          "kit/tools/locale-revisions.json",
-          "kit/tools/oapgen",
+          "kits/dzooky/runtime",
+          "kits/dzooky/platform",
+          "kits/dzooky/localization",
+          "kits/dzooky/tools/build.py",
+          "kits/dzooky/tools/pack_data.py",
+          "kits/dzooky/tools/localize.py",
+          "kits/dzooky/tools/locale-revisions.json",
+          "kits/dzooky/tools/oapgen",
           "oap-sdk"
         ]
       },
@@ -312,7 +310,7 @@
       "kind": "app",
       "title": "Звук",
       "description": "Профили эквалайзера и настройка звуковой сцены (Harman Kardon)",
-      "version": "0.0.6",
+      "version": "0.0.7",
       "path": "apps/getproger_eq_config",
       "manifest": "app.json",
       "icon": "icon.png",
@@ -346,7 +344,7 @@
       "kind": "app",
       "title": "YouTube",
       "description": "Видео и музыка с YouTube на экране автомобиля (требует RideTube service)",
-      "version": "0.7.5",
+      "version": "0.7.6",
       "path": "apps/jap_ridetube",
       "manifest": "app.json",
       "icon": "icon.png",
@@ -354,23 +352,21 @@
         "ID7"
       ],
       "build": {
-        "python": "kit/tools/build.py",
+        "python": "kits/ridetube/tools/build.py",
         "args": [
-          "{id}",
-          "--language",
-          "ru"
+          "{id}"
         ],
         "sdk": "oap-sdk",
         "output": "dist/{id}@{version}.tgz",
         "shared": [
-          "kit/runtime",
-          "kit/platform",
-          "kit/localization",
-          "kit/tools/build.py",
-          "kit/tools/pack_data.py",
-          "kit/tools/localize.py",
-          "kit/tools/locale-revisions.json",
-          "kit/tools/oapgen",
+          "kits/ridetube/runtime",
+          "kits/ridetube/platform",
+          "kits/ridetube/localization",
+          "kits/ridetube/tools/build.py",
+          "kits/ridetube/tools/pack_data.py",
+          "kits/ridetube/tools/localize.py",
+          "kits/ridetube/tools/locale-revisions.json",
+          "kits/ridetube/tools/oapgen",
           "oap-sdk"
         ]
       }
@@ -402,7 +398,7 @@
       "kind": "app",
       "title": "Регистратор",
       "description": "Непрерывная запись со штатных 4 камер 360° на USB-флешку и защита роликов по сигналу",
-      "version": "0.2.150",
+      "version": "0.2.151",
       "path": "apps/bimmervision",
       "manifest": "app.json",
       "icon": "icon.png",
@@ -411,7 +407,7 @@
       ],
       "build": {
         "node": "tools/prebuilt.js",
-        "output": "apps/bimmervision/bimmervision@0.2.150.tgz"
+        "output": "apps/bimmervision/bimmervision@0.2.151.tgz"
       },
       "requires": {
         "bimmervision-recorder": "0.2.130"
