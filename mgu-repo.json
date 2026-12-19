@@ -375,7 +375,7 @@
       "kind": "app",
       "title": "Сиденья",
       "description": "Управление передними сиденьями с экрана: память, лёгкий выход и режим «Джентльмен»",
-      "version": "1.6.7",
+      "version": "1.6.8",
       "path": "apps/iteriodev_seats",
       "manifest": "app.json",
       "icon": "icon.png",
@@ -385,7 +385,7 @@
       ],
       "build": {
         "node": "tools/prebuilt.js",
-        "output": "apps/iteriodev_seats/iteriodev_seats@1.6.7.tgz"
+        "output": "apps/iteriodev_seats/iteriodev_seats@1.6.8.tgz"
       },
       "requires": {
         "iteriodev-comfort": "0.6.1",
