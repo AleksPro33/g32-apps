@@ -1,0 +1,27 @@
+{
+  "id": "iteriodev_tailscale",
+  "version": "1.2.2",
+  "title": "Tailscale",
+  "description": "Подключение головного устройства к вашей приватной сети Tailscale (вход по QR-коду с телефона)",
+  "mguHmi": [
+    "ID7",
+    "ID8"
+  ],
+  "needs": [
+    "renderer"
+  ],
+  "requires": {
+    "iteriodev-tailscale": "1.104.4",
+    "mgu-deploy": "0.7.5"
+  },
+  "texts": {
+    "ru": {
+      "title": "Tailscale",
+      "description": "Подключение головного устройства к вашей приватной сети Tailscale (вход по QR-коду с телефона)"
+    },
+    "ru-RU": {
+      "title": "Tailscale",
+      "description": "Подключение головного устройства к вашей приватной сети Tailscale (вход по QR-коду с телефона)"
+    }
+  }
+}

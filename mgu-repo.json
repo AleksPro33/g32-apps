@@ -414,6 +414,28 @@
       }
     },
     {
+      "id": "iteriodev_tailscale",
+      "kind": "app",
+      "title": "Tailscale",
+      "description": "Подключение головного устройства к вашей приватной сети Tailscale (вход по QR-коду с телефона)",
+      "version": "1.2.2",
+      "path": "apps/iteriodev_tailscale",
+      "manifest": "app.json",
+      "icon": "icon.png",
+      "mguHmi": [
+        "ID7",
+        "ID8"
+      ],
+      "requires": {
+        "iteriodev-tailscale": "1.104.4",
+        "mgu-deploy": "0.7.5"
+      },
+      "build": {
+        "node": "tools/prebuilt.js",
+        "output": "apps/iteriodev_tailscale/iteriodev_tailscale@1.2.2.tgz"
+      }
+    },
+    {
       "id": "idrive7-renderd",
       "kind": "tool",
       "path": "kit/renderd/prebuilt",
@@ -474,6 +496,17 @@
       "description": "Фоновая запись со штатных камер 360° на USB-флешку",
       "mguHmi": [
         "ID7"
+      ]
+    },
+    {
+      "id": "iteriodev-tailscale",
+      "kind": "tool",
+      "path": "tools/iteriodev-tailscale",
+      "title": "Служба Tailscale",
+      "description": "Фоновый VPN-клиент Tailscale для защищённой связи с Mac mini",
+      "mguHmi": [
+        "ID7",
+        "ID8"
       ]
     }
   ]
