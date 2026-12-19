@@ -252,7 +252,6 @@
           "{id}"
         ],
         "sdk": "oap-sdk",
-        "output": "dist/{id}@{version}.tgz",
         "shared": [
           "kits/dzooky/runtime",
           "kits/dzooky/platform",
