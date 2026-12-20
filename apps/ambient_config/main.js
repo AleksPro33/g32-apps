@@ -67,24 +67,7 @@ const DOOR_FIELDS = { statusDoorSwitchDRD: 'driver front', statusDoorSwitchPSD: 
 const doorsOf = (v) => Object.keys(DOOR_FIELDS).filter((k) => v && (v[k] === 1 || /_OFFEN$/.test(String(v[k])))).map((k) => DOOR_FIELDS[k]);
 const DAY_NIGHT = { KEINE_AENDERUNG: 0, TAG: 1, NACHT: 2, SIGNAL_UNGUELTIG: 3 };
 
-/*
- * Police on the high beam, as it looks: each flash is one request to the car (~200 ms on its diagnostic link), the
- * held headlight changed with one more (to or from both) or two (left to right); so in a burst dark = 200 - the
- * flash, between sides 400 or 600 - the flash. LOOKS: the three double flashes (2 a side, left, both, right).
- */
-const REQ_MS = 200;
-const LOOKS = [['Sharp', '60'], ['Even', '100'], ['Short gap', '150']];
-const ORDER_SIDES = { lbr: ['l', 'b', 'r', 'b'], lr: ['l', 'r'], lrb: ['l', 'r', 'b', 'r', 'l', 'b'] };
-function policeLook(burst, on, order, format, every) {
-    const ph = ORDER_SIDES[order] || ORDER_SIDES.lbr;
-    const period = Math.max(REQ_MS, every || 0);
-    const gaps = ph.map((p, i) => period + REQ_MS * (p !== 'b' && ph[(i + 1) % ph.length] !== 'b' ? 2 : 1) - on);
-    const lo = Math.min.apply(null, gaps), hi = Math.max.apply(null, gaps), between = lo === hi ? lo + ' ms' : lo + '-' + hi + ' ms';
-    if (format) return format(on,burst>1?period-on:0,lo,hi);
-    const side = burst <= 1 ? 'One flash of ' + on + ' ms a side' : burst === 2 ? 'On ' + on + ' · dark ' + (period - on) + ' · on ' + on + ' ms a side'
-        : burst + ' flashes of ' + on + ' ms a side, ' + (period - on) + ' ms apart';
-    return side + ', then ' + between + ' dark';
-}
+const LOOKS = [['Две короткие','60'],['Две долгие','100'],['Две затяжные','150']];
 
 /* The strobe's options as the Strobe page has them (its buttons' settings), for its Start and the flasher lever. */
 function strobeOptions(settings, strobe, fromLever) {
@@ -366,6 +349,7 @@ mgu.run({
         const { ui, settings, log } = ctx;
         const { ambient, lights, control, active, others, strobe, checks, leverStatus, lookAgain } = ctx.background || await background(ctx);
         let leverDraft=null;
+        let pulsePresets=false;
         const frontPreview=new (require('./strobe-preview').Preview)();
         // the Strobe tab only with its experimental setting on
         // and Sequencer with it; Stealth only with its own setting as well
@@ -861,13 +845,14 @@ mgu.run({
                 }));
             }
             const tuning=timed&&strobe.mask&&o.pattern==='police';
+            if(!tuning||running)pulsePresets=false;
             const set=(key,v)=>{settings.set(key,v);return redraw();};
             const cycle=(key,values,v)=>()=>set(key,values[(values.indexOf(v)+1)%values.length]);
             const timerView=require('./strobe-view');
             const timer=on&&strobe.countdown&&strobe.countdown();
             const rest=!running&&strobe&&strobe.restSeconds?strobe.restSeconds():0;
             const front=require('./front-view');
-            V.header(cv,showing?'Световое шоу':on?'Стробоскоп включён':running?'Схема света':rest?'Пауза после работы':'',655,ice);
+            V.header(cv,showing?'Волна огней':on?'Стробоскоп включён':running?'Схема света':rest?'Пауза после работы':'',655,ice);
             if(running||rest){
                 frontPreview.reset();
                 front.car(cv,{lamp:''},running?125:105);
@@ -882,14 +867,15 @@ mgu.run({
                 });
             }
             const name=!strobe?'Блок недоступен':!available?'Поиск блока управления фарами…':
-                timed?'Управление через блок кузова':strobe.kindName+(strobe.head?(strobe.high?'   /   '+strobe.high.map(c=>c.ch).join(', '):'   /   Каналы не определены'):'');
+                strobe.head&&!strobe.high?'Дальний свет пока не распознан':
+                running||rest?'Фары подключены':'Предпросмотр не включает фары автомобиля.';
             const inspecting=frontPreview.sample;
             fit(cv,inspecting?'Проба на экране · настройки фар не меняются':name,27,403,605,21,inspecting?ice:available?white:gold);
             const gates=check.filter(c=>!c[3]||c[3]==='show');
             gates.forEach((v,i)=>{
                 const x=[28,224,403][i];
                 cv.circle(x+7,430,6,v[1]?'#51e1ab':red);
-                cv.text(['В настройках','В салоне','Стоянка для шоу'][i],x+22,437,19,v[1]?dim:red,label);
+                cv.text(['Режим разрешён','В салоне','Волна лишь на стоянке'][i],x+22,437,19,v[1]?dim:red,label);
             });
             cv.text('Только на закрытой территории. Вспышки могут ослепить.',26,472,20,gold,label);
             const notice=timerView.message(strobe&&strobe.note);
@@ -902,29 +888,46 @@ mgu.run({
                 items.forEach(([v,title],i)=>choice(cv,key+v,x+i*cell,y,cell-8,48,title,()=>set(setting,v),current===v,false,ice));
             };
             const text=(s,y)=>cv.text(s,687,y+32,22,white,label);
-            text('Рисунок',53);
-            const patterns=[['both','Вместе'],['alternate','По очереди']];
-            if(strobe&&strobe.patterns)patterns.unshift(['police','Сериями']);
-            group('pat-',patterns,867,53,710,o.pattern,'strobePattern');
-            text(timed?'Вспышек в сек.':'Скорость',114);
-            if(timed)group('every-',[['0','Макс.'],['250','4'],['333','3'],['500','2'],['1000','1']],867,114,710,String(o.every),'strobeEvery');
-            else group('rate-',[['fast','Быстро'],['normal','Обычно'],['slow','Медленно']],867,114,710,o.rate,'strobeRate');
+            text('Как мигают',53);
+            const styles=timerView.styles;
+            const patterns=[['both',styles.both],['alternate',styles.alternate]];
+            if(strobe&&strobe.patterns)patterns.unshift(['police',styles.police]);
+            const pattern=o.pattern==='police'&&patterns.length===2?'alternate':o.pattern;
+            group('pat-',patterns,867,53,710,pattern,'strobePattern');
+            text('Темп',114);
+            timerView.tempo(cv,timed,o,set);
+            const flashTitle=timerView.flashes[o.flashMs]+' вспышка';
+            const nextFlash=cycle('strobeFlashMs',['50','60','80','100','150'],o.flashMs);
+            const explain=s=>fit(cv,s,688,245,878,19,dim);
             if(tuning){
-                const values=[['policeBurst','Серия × '+o.burst,['1','2','3','4'],o.burst],
-                    ['strobeFlashMs',o.flashMs+' мс',['50','60','80','100','150'],o.flashMs],
-                    ['policeOrder',{lbr:'Л · обе · П',lrb:'Л · П · обе',lr:'Л · П'}[o.order],['lbr','lrb','lr'],o.order]];
-                values.forEach(([key,name,range,v],i)=>choice(cv,'tune-'+key,683+i*148,175,139,47,name,cycle(key,range,v)));
-                LOOKS.forEach(([,ms],i)=>choice(cv,'look-'+ms,1129+i*149,175,141,47,['Резко','Ровно','Коротко'][i],()=>{
-                    settings.set('policeBurst','2');settings.set('policeOrder','lbr');return set('strobeFlashMs',ms);
-                },o.burst==='2'&&o.order==='lbr'&&o.flashMs===ms));
-                const timing=policeLook(+o.burst,+o.flashMs,o.order,(ms,gap,lo,hi)=>
-                    'Импульс '+ms+' мс'+(gap?'   /   Интервал '+gap+' мс':'')+
-                    '   /   Пауза '+lo+(lo===hi?'':'–'+hi)+' мс',o.every);
-                fit(cv,timing,688,245,872,17,dim);
+                choice(cv,'pulse-options',1375,175,194,47,pulsePresets?'Назад':'Готовые стили',()=>{
+                    pulsePresets=!pulsePresets;return render();
+                },pulsePresets);
+                if(pulsePresets){
+                    LOOKS.forEach(([title,ms],i)=>choice(cv,'look-'+ms,685+i*230,175,222,47,title,()=>{
+                            settings.set('policeBurst','2');settings.set('policeOrder','lbr');
+                            pulsePresets=false;return set('strobeFlashMs',ms);
+                        },o.burst==='2'&&o.order==='lbr'&&o.flashMs===ms));
+                    explain('По две вспышки. Сначала левая фара, затем обе, правая и снова обе.');
+                }else{
+                    choice(cv,'tune-policeBurst',685,175,194,47,['По одной вспышке','По две вспышки','По три вспышки','По четыре вспышки'][o.burst-1],
+                        cycle('policeBurst',['1','2','3','4'],o.burst));
+                    choice(cv,'tune-strobeFlashMs',887,175,237,47,flashTitle,nextFlash);
+                    choice(cv,'tune-policeOrder',1132,175,235,47,'Сменить порядок',cycle('policeOrder',['lbr','lrb','lr'],o.order));
+                    explain(timerView.pulseHint(o));
+                }
             }else if(strobe&&strobe.patterns){
-                text('Источники',175);
-                group('lights-',[['all','Все огни'],['high','Дальний']],867,175,436,o.lights,'strobeLights');
-                if(timed)choice(cv,'tune-strobeFlashMs',1306,175,264,48,'Вспышка   '+o.flashMs+' мс',cycle('strobeFlashMs',['50','60','80','100','150'],o.flashMs));
+                text('Какие огни',175);
+                if(timed&&o.pattern!=='both'){
+                    // This controller ignores strobeLights for these two patterns.
+                    cv.text(o.pattern==='police'?'Дальний свет':'Подсветка поворотов',867,207,22,white,label);
+                }else{
+                    group('lights-',[['all',timed?'С противотуманками':'Вся фара'],['high','Только дальний']],867,175,436,o.lights,'strobeLights');
+                }
+                if(timed)choice(cv,'tune-strobeFlashMs',1306,175,264,48,flashTitle,nextFlash);
+                if(o.pattern==='alternate')explain('Свет переходит с левой стороны на правую и обратно.');
+                else if(o.pattern==='police')explain(timed?'Обе фары мигают короткими сериями с паузой между ними.':'Левая фара вспыхивает и гаснет. После паузы вспыхивает правая.');
+                else explain(timed&&o.lights==='all'?'Сначала вспыхивает дальний свет с обеих сторон, затем обе противотуманки.':'Левая и правая фары загораются и гаснут одновременно.');
                 if(strobe.head){
                     const learning=running==='learn';
                     choice(cv,'strobe-learn',1306,175,264,48,learning?'Стоп':'Определить дальний',()=>{
@@ -933,14 +936,20 @@ mgu.run({
                     },learning,!learning&&!!running);
                 }
             }else{
-                text('Источники',176);
-                cv.text(available?'Дальний свет':'Выбор появится после подключения',869,208,22,dim,label);
+                text('Какие огни',176);
+                cv.text(available?'Дальний свет':'Ждём подключения фар',869,208,22,dim,label);
+                explain(pattern==='both'?'Обе фары мигают одновременно.':'Свет переходит с левой стороны на правую и обратно.');
             }
             cv.line(679,253,1571,253,1,seam);
-            const holdS=hold/1000+' с';
-            text('Рычаг света',263);
-            cv.text(!lever?'Выключен':driving?'В дороге':'На стоянке',877,295,22,!lever?dim:driving?gold:ice,label);
-            cv.text('Пуск × '+pulls+'     /     Стоп '+LeverView.sec(hold),1036,295,21,white,label);
+            if(lever){
+                cv.text('Запуск рычагом',687,282,21,white,label);
+                cv.text(driving?'В дороге':'На стоянке',687,306,19,driving?gold:ice,label);
+                cv.text('Быстро потянуть на себя '+pulls+(pulls===5?' раз':' раза'),872,282,20,white,label);
+                cv.text('Для остановки удерживать от '+LeverView.sec(hold),872,306,19,dim,label);
+            }else{
+                text('Запуск рычагом',263);
+                cv.text('Выключен',872,295,22,dim,label);
+            }
             choice(cv,'strobe-lever',1325,262,245,50,'Настроить',()=>{
                 if(strobe.running)return redraw();
                 leverDraft={enabled:lever,pulls,hold,driving,trial:null};
@@ -948,17 +957,14 @@ mgu.run({
             },false,!strobe||!!running);
             cv.line(679,324,1571,324,1,seam);
             const rate=settings.get('showRate')==='fast'?'fast':'normal';
-            text('Световое шоу',336);
-            group('srate-',[['fast','Быстро'],['normal','Обычно']],867,336,710,rate,'showRate');
-            const hint=lever?'Lever start: flash the high beam ' + pulls + ' times quickly while parked to start it. Hold the stalk on ' + holdS + ' to stop it.':
-                strobe&&strobe.head?'Фары по очереди   /   15 секунд':'Наружное освещение   /   15 секунд';
-            fit(cv,lever&&driving?'В дороге   /   Только на закрытой площадке. Удержание для остановки от '+LeverView.sec(hold)+'.':hint,
-                688,413,872,19,lever&&driving?gold:dim);
+            text('Волна огней',336);
+            group('srate-',[['normal','Спокойная смена'],['fast','Быстрая смена']],867,336,710,rate,'showRate');
+            fit(cv,timerView.showHint(strobe),688,413,878,19,dim);
             action(cv,t,'strobe-go',664,448,447,rest?'Пауза ещё '+rest+' с':'Запустить стробоскоп',()=>{
                 if(on)strobe.stop();else strobe.start(strobeOptions(settings,strobe)).catch(e=>log.warn('strobe: '+e));
                 return redraw();
             },on,!available||rest>0||running&&!on);
-            action(cv,t,'show-go',1125,448,459,'Запустить шоу',()=>{
+            action(cv,t,'show-go',1125,448,459,'Запустить волну огней · 15 с',()=>{
                 if(showing)strobe.stop();else strobe.show({rate}).catch(e=>log.warn('light show: '+e));
                 return redraw();
             },showing,!available||rest>0||running&&!showing);
@@ -1013,7 +1019,7 @@ mgu.run({
             const cv = ctx.canvas(W, H).clear(t.bg);
             const names = tabs();
             if (ORDER.indexOf(page) >= names.length) page = HOME;
-            if(page!==4){leverDraft=null;frontPreview.reset();}
+            if(page!==4){leverDraft=null;pulsePresets=false;frontPreview.reset();}
             if (lightDetails && page===0 && !turnDraft) Colour.diagnostics(cv,t,lights,others.comfort,()=>{
                 lightDetails=false; return render();
             });

@@ -1,7 +1,7 @@
 'use strict';
 // Model only. No controller, settings, timers or diagnostic session in this module.
 const {FN_PATTERNS, POLICE_ORDERS, HALF_MS} = require('./strobe');
-const REQUEST = 200; // Nominal transport time used by the timing hint in main.js.
+const REQUEST = 200; // Nominal time for one request to the body controller.
 const SLOW = 3;      // Software fallback targets 8 Hz. Stretch even a 50 ms flash past one frame.
 
 function program(o, kind, mask, head) {

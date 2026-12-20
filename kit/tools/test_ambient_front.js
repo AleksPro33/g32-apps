@@ -103,8 +103,38 @@ async function test(){
         now+=900;await hu.loopFn();assert(still.equals(frame.png()));
     }
     assert.strictEqual(JSON.stringify(s.values),saved);
+    await tap('front-car');
+    await tap('pulse-options');snap('presets');
+    assert(!target('tune-policeOrder'));
+    await tap('pulse-options');
+    assert.strictEqual(JSON.stringify(s.values),saved);
+    for (const ms of ['150','100','60']){
+        await tap('pulse-options');await tap('look-'+ms);
+        assert.strictEqual(s.get('strobeFlashMs'),ms);
+        assert.strictEqual(s.get('policeBurst'),'2');
+        assert.strictEqual(s.get('policeOrder'),'lbr');
+    }
+    for (const order of ['lrb','lr','lbr']){
+        await tap('tune-policeOrder');assert.strictEqual(s.get('policeOrder'),order);
+    }
+    for(const period of ['1000','500','333','250','0']){
+        await tap('every-'+period);assert.strictEqual(s.get('strobeEvery'),period);
+    }
     await tap('pat-both');snap('both');await film(20);
+    await tap('lights-high');assert.strictEqual(s.get('strobeLights'),'high');
+    await tap('lights-all');assert.strictEqual(s.get('strobeLights'),'all');
     await tap('pat-alternate');snap('alternate');await film(20);
+    assert(!target('lights-high') && !target('lights-all'));
+    for(const ms of ['80','100','150','50','60']){
+        await tap('tune-strobeFlashMs');assert.strictEqual(s.get('strobeFlashMs'),ms);
+    }
+    fixture.mask=false;await tap('pat-police');
+    assert(!target('pulse-options') && !target('lights-high'));
+    Object.assign(fixture,{kind:'flm',head:true});await hu.loopFn();
+    assert(target('lights-high')&&target('strobe-learn')&&target('rate-slow'));
+    Object.assign(fixture,{kind:'fn',head:false,mask:true});await hu.loopFn();
+    await tap('srate-fast');assert.strictEqual(s.get('showRate'),'fast');
+    await tap('srate-normal');assert.strictEqual(s.get('showRate'),'normal');
     await tap('strobe-lever');assert(!target('front-car'));
     await tap('lever-cancel');assert(target('front-car'));
     fixture.running='show';await hu.loopFn();

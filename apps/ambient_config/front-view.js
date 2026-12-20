@@ -4,7 +4,7 @@ const Studio = require('./studio');
 const fonts = require('./kit/fonts');
 const {withAlpha:alpha} = require('./kit/canvas');
 const {SLOW} = require('./strobe-preview');
-const sections = [['park','Габариты'],['low','Ближний'],['high','Дальний'],['fog','ПТФ'],['turn','Повороты']];
+const sections = [['park','Габариты'],['low','Ближний'],['high','Дальний'],['fog','Противотуманки'],['turn','Поворотники']];
 const family = 'g32front';
 
 // Same single-channel texture on the MGU recorder and on the software canvas.
@@ -79,16 +79,16 @@ function draw(cv, preview, frame, refresh) {
     keys.target('front-car',72,78,516,188,toggle);
     if (again) cv.fill([[30,51],[30,69],[46,60]],V.ice);
     else cv.roundRect(31,53,14,14,2,V.ice);
-    cv.text(again?'Смотреть рисунок':'Предпросмотр',57,68,24,V.white,V.label);
+    cv.text(again?'Смотреть мигание':'Предпросмотр',57,68,24,V.white,V.label);
     for (const speed of [1,SLOW]) {
         V.choice(cv,'front-speed-'+speed,speed===1?305:445,41,speed===1?132:188,35,
-            speed===1?'Темп 1×':'Медленнее в 3 раза',()=>{
+            speed===1?'Без замедления':'В 3 раза медленнее',()=>{
                 preview.speed=speed; preview.reset(); return refresh();
             },!preview.sample && preview.speed===speed);
     }
     car(cv,frame,78);
     sections.forEach(([key,name],i)=>{
-        V.choice(cv,'front-'+key,26+i*123,270,116,43,name,()=>{
+        V.choice(cv,'front-'+key,[26,137,239,342,503][i],270,[104,95,96,154,131][i],43,name,()=>{
             preview.inspect(key); return refresh();
         },preview.sample===key,false,key==='turn'?'#ffae43':V.ice);
     });
