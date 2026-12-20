@@ -76,7 +76,8 @@ async function flow(){
     };
     send('oil',{temperatureEngineOilDrive:140,temperatureEngineDrive:138,extra:'PRIVATE'});
     send('selector',{statusActualStageDrive:4,statusActualGearDrive:7});
-    send('heatPSR',0);send('soc12',{conditionBatteryChargingCondition:68});
+    send('heatPSR',0);send('soc12',{conditionBatteryChargingCondition:68,batteryCurrent:-230,vinCurrent:456,extra:'PRIVATE'});
+    eq(r.batteryHints(),[['conditionBatteryChargingCondition',68],['batteryCurrent',-230]]);
     send('modeDR',{statusModeAirConditioningDR:1,statusModeAirConditioningPS:0});
     send('massageDR',{statusMassageFLH:true,statusIntensityPneumaticSeatFLH:2});
     const v=r.health().rows[0].values;
@@ -87,12 +88,12 @@ async function flow(){
     assert(r.diagnostic({values:{soot:1,atf:70},egs:'ok',dde:'partial'}));
     assert(r.retry());await r.settled();late({temperatureEngineOilDrive:49});
     eq(r.health().recent.oil.values.oil[0],92);eq(r.health().age,{});
-    panic(true);await r.settled();eq(watches.size,0);
+    panic(true);await r.settled();eq(watches.size,0);eq(r.batteryHints(),null);
     assert(!r.recording()&&!r.diagnostic({values:{soot:4}}));
     for(const f of fs.readdirSync(dir))assert(!fs.readFileSync(path.join(dir,f),'utf8').includes('PRIVATE'));
     const reboot=record({signals,dataDir:dir},()=>t,()=>base+t);
     await reboot.ready;assert(!reboot.running());eq(reboot.health().recent.soot.values.soot[0],1);
     assert(reboot.enable(24));t+=86400000;reboot.tick();await reboot.settled();assert(!reboot.recording());
 }
-archive().then(flow).then(()=>console.log('Lab health: all six groups, shared subscriptions, old consent, limits, restart, gap, faults, privacy, expiry OK'))
+archive().then(flow).then(()=>console.log('Lab health: seven groups, shared subscriptions, old consent, limits, restart, gap, faults, privacy, expiry OK'))
     .catch(e=>{console.error(e);process.exitCode=1;});

@@ -12,6 +12,18 @@ function json(io,path){
     if(!stat.isFile()||stat.size>65536)throw Error('format');
     return JSON.parse(io.readFileSync(path,'utf8'));
 }
+// Only inspect the known DPF client, without probing alternative locations.
+// The setting indicates possible concurrent polling, not a live process lock.
+function dpfPanel(io){
+    try{
+        const uid=json(io,oap+'12201/data/apps/dpf.json').userId;
+        if(!(typeof uid==='string'||Number.isSafeInteger(uid))||!/^[1-9]\d{0,8}$/.test(String(uid)))return null;
+        const root=oap+uid;
+        if(json(io,root+'/source/package.json').name!=='dpf')return null;
+        const flag=json(io,root+'/data/settings.json').regenClusterPanel;
+        return typeof flag==='boolean'?flag:null;
+    }catch(_){return null;}
+}
 // The updater's registry may be unreadable by an OAP app. Never enumerate
 // accounts, try other identities or fall back to a version from the catalog.
 function read(io,r){
@@ -112,4 +124,4 @@ function create(redraw,io,clock,defer){
     function list(){return state.group==='updates'?updates(state.rows):state.rows.filter(x=>x.kind===state.group);}
     return {state,act,stop,start,poll,list};
 }
-module.exports={read,create,compare,ambient,evaluate};
+module.exports={read,create,compare,ambient,evaluate,dpfPanel};

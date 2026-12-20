@@ -86,7 +86,26 @@ function strength(v,pos){
     return typeof x==='string'&&/^(STUFE_)?[0-3]$/.test(x)?Number(x.slice(-1)):null;
 }
 
-function createFields(){
+function batteryFields(value){
+    // Diagnostic hints only. No raw payloads, identifiers, strings or guessed units.
+    const items=[];
+    let remaining=48;
+    function visit(v,depth){
+        if(!v||typeof v!=='object'||Array.isArray(v)||depth>3)return;
+        for(const k of Object.keys(v)){
+            if(--remaining<0||items.length===4)return;
+            if(!/^[A-Za-z][A-Za-z0-9_]{1,63}$/.test(k))continue;
+            const n=v[k];
+            if(n&&typeof n==='object'){visit(n,depth+1);continue;}
+            if(Number.isFinite(n)&&Math.abs(n)<10000000&&
+                /voltage|amperage|current|temperatur|stateofhealth|soh|chargingcondition/i.test(k)&&
+                !/serial|phone|identifier|vin|token|key|password/i.test(k))items.push([k,n]);
+        }
+    }
+    visit(value,0);
+    return items;
+}
+function createFields(observe){
     const fields=[];
     function add(group,key,label,unit,iface,field,decode,min,max,step,labels){
         const row={group,key,label,unit,iface,field,decode,min,max,step:step||1};
@@ -106,8 +125,11 @@ function createFields(){
     add('gear','atf','Масло АКПП','°C','de.bmw.infrastructure.analytics.BasicDataSet','basicDataSet',
         transmission(),-40,160);
     // Warm-up rejects out-of-range SOC. No hybrid charge or voltage estimate.
-    add('battery','soc12','Заряд АКБ 12 В','%',CDS,'statusBattery2',
-        raw('conditionBatteryChargingCondition',101,1,0),0,100);
+    const charge=raw('conditionBatteryChargingCondition',101,1,0);
+    add('battery','soc12','Заряд АКБ 12 В','%',CDS,'statusBattery2',v=>{
+        if(observe)observe(batteryFields(v));
+        return charge(v);
+    },0,100);
     add('climate','outside','За бортом','°C','de.bmw.infrastructure.EnvironmentalInformation','ExteriorTemperature',
         raw('temperatureExterior',255,0.5,-40),-40,87,0.5);
     for(const side of ['DR','PS']){

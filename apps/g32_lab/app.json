@@ -1,8 +1,8 @@
 {
   "id": "g32_lab",
   "title": "G32 Lab",
-  "description": "Подсветка кнопок · поиск сигналов MGU, 58g, цвета и режима климата с QR-отчётом. История шести систем и запись поездок.",
-  "version": "0.5.0",
+  "description": "Семь систем BMW · колодки CBS, автоопрос DPF и АКПП, питание DDE, сверка климата. Поездки, журнал замеров, подсветка и QR.",
+  "version": "0.6.0",
   "autostart": true,
   "vendor": "custom",
   "loggingId": "G3LB",
@@ -83,13 +83,24 @@
       "statusSeatMassageFL": "s",
       "statusSeatMassageFR": "s"
     },
+    "de.bmw.infotainment.KombiInterface_2": {
+      "_optional": "Список ТО BMW по осям",
+      "cbsDataServiceList": "rs"
+    },
+    "de.bmw.infotainment.climate.Climate2": {
+      "_optional": "Проверка заданных температур по зонам",
+      "statusAirConditionDRStatus": "rs",
+      "statusAirConditionPSStatus": "rs",
+      "statusACFront": "rs",
+      "statusACRear": "rs"
+    },
     "de.bmw.infrastructure.VehicleCondition": {
-      "_optional": "Проверка состояния автомобиля до и во время ручного чтения блоков",
+      "_optional": "Проверка состояния автомобиля при чтении блоков",
       "VehicleCondition": "s",
       "vehicleConditionNoCrc": "s"
     },
     "com.harman.infotainment.systemfunctions.tasu.tasu.InternalTasu": {
-      "_optional": "Ручное чтение DDE и EGS",
+      "_optional": "Чтение параметров DDE и EGS, напряжение питания DDE",
       "_instances": "SystemFunctionsInternalTasuInst1",
       "_methods": [
         "sendTasuRequest"

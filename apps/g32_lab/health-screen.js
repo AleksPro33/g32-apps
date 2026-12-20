@@ -8,35 +8,36 @@ function date(ms,short){
 }
 function format(f,n){
     if(f.labels)return f.labels[n];
-    const digits=f.unit==='г'?2:f.unit==='км'&&f.manual?1:f.step<1?2:0;
+    const digits=f.unit==='В'?3:f.unit==='г'?2:f.unit==='км'&&f.manual?1:f.step<1?2:0;
     return String(+n.toFixed(digits)).replace('.',',')+(f.unit?' '+f.unit:'');
 }
 const errors={unknown:'Другой профиль',error:'Ошибка чтения',offline:'Нет связи',timeout:'Нет ответа',
     missing:'Нет подписки',invalid:'Не распознано',partial:'Нет значения',ok:'Нет значения'};
 function create(ctx,trips,usable,redraw){
-    const s={group:'engine',page:0,key:null,offset:0,note:''};
-    const diagnostic=()=>s.group==='gear'||s.group==='dpf';
-    const allowed=()=>usable()&&!s.key&&diagnostic()&&trips.recording();
-    const reader=require('./health-diag').create(ctx,allowed,result=>{
-        if(!allowed())return;
-        if(!trips.diagnostic(result))s.note='Запись остановлена';
-        else{
-            const label=x=>x==='ok'?'получено':x==='partial'?'частично':errors[x]||'нет данных';
-            s.note='DDE · '+label(result.dde)+'     EGS · '+label(result.egs);
-        }
-        redraw();
-    });
-    function cancel(){reader.cancel();s.note='';}
+    const s={group:'engine',page:0,key:null,offset:0};
+    const diagnostic=()=>['gear','dpf','battery'].includes(s.group);
+    const poll=require('./poll').create(ctx,trips,()=>usable()&&!s.key&&diagnostic(),redraw);
+    const climate=require('./targets').screen(ctx.dataDir,trips,usable);
+    const log=require('./inspection').create(ctx.dataDir,trips.health);
+    let epoch=0;
+    function cancel(){epoch++;s.hints=false;poll.cancel();log.cancel();climate.cancel();}
     function act(key){
-        if(key==='measure'){
-            if(reader.busy()){cancel();s.note='Чтение отменено';}
-            else if(allowed()){s.note='';reader.start();}
+        if(key.startsWith('section-')&&Object.keys(groups).includes(key.slice(8))){
+            cancel();
+            s.group=key.slice(8);s.key=null;s.page=0;
+            if(s.group==='brakes'&&trips.recording()&&trips.refreshBrakes){
+                const id=epoch;
+                trips.refreshBrakes(()=>id===epoch&&usable()&&!s.key);
+            }
             return;
         }
-        if(reader.busy())cancel();
-        if(key.startsWith('section-')&&Object.keys(groups).includes(key.slice(8))){
-            s.group=key.slice(8);s.key=null;s.page=0;s.note='';
+        if((key==='measure'||key==='auto')&&diagnostic()&&!s.key){
+            poll.press(s.group==='battery',key==='auto');return;
         }
+        poll.cancel();
+        if(key==='hints'||key==='backBattery'){s.hints=key==='hints';return;}
+        if(s.group==='climate'&&climate.act(key))return;
+        if((s.group==='brakes'||s.group==='battery')&&log.act(key))return;
         if(key==='more'||key==='less')s.page=key==='more'?1:0;
         if(key==='all')s.key=null;
         if(key.startsWith('metric-')&&byKey[key.slice(7)]){
@@ -47,7 +48,7 @@ function create(ctx,trips,usable,redraw){
         if(key==='older10')s.offset+=10;
         if(key==='newest')s.offset=0;
     }
-    return {s,act,cancel,busy:reader.busy};
+    return {s,act,cancel,climate,log,tick:poll.tick,busy:poll.busy,poll:poll.state};
 }
 function draw(c,app,u){
     const {txt,button,box,title,aqua,muted,blue,orange,ink,hit}=u;
@@ -55,9 +56,23 @@ function draw(c,app,u){
     const note=d.error||(d.skipped?'Повреждено файлов   '+d.skipped:'');
     title('Состояние   /   '+groups[s.group],note||(!d.loaded?'Чтение архива':
         (recording?'Идёт запись':'Только архив')+'   ·   Интервалов   '+d.rows.length));
-    Object.keys(groups).forEach((k,i)=>button('section-'+k,groups[k],40,119+i*66,298,58,k===s.group?'sel':''));
+    Object.keys(groups).forEach((k,i)=>button('section-'+k,groups[k],40,119+i*56,298,51,k===s.group?'sel':''));
     if(!d.loaded)return;
+    if(!s.key&&(h.log.draw(u,date)||s.group==='climate'&&h.climate.draw(u)))return;
     const x=360;
+    if(s.hints){
+        const items=app.trips.batteryHints();
+        box(360,119,1200,312);
+        txt('CDS / statusBattery2    ·    Числовые поля за последнюю минуту',385,163,26,aqua,1145);
+        if(!items||!items.length)txt(!items?'Нет свежего ответа BMW':'Подходящих полей в ответе нет',385,239,24,muted);
+        else items.forEach((v,i)=>{
+            txt(v[0],385,214+i*45,23,ink,840);
+            txt(String(v[1]),1520,214+i*45,24,blue,260,'right');
+        });
+        txt('Значения без пересчёта для сверки с ISTA. В историю попадают только проверенные показатели.',385,407,21,muted,1145);
+        button('backBattery','Назад к АКБ',360,446,315,61);
+        return;
+    }
     if(s.key){
         const f=byKey[s.key],rows=d.rows.filter(b=>b.values[f.key]);
         if(!rows.length){button('all','Назад',x,440,260,65);return;}
@@ -95,46 +110,58 @@ function draw(c,app,u){
         return;
     }
     const list=fields.filter(f=>f.group===s.group);
-    const manual=s.group==='gear'||s.group==='dpf';
+    const battery=s.group==='battery',brakes=s.group==='brakes',climate=s.group==='climate';
+    const manual=s.group==='gear'||s.group==='dpf'||battery;
     for(const a of [['Показатель',378],['Последнее',771],['Время замера',1006],['Состояние',1315]])txt(a[0],a[1],142,21,muted);
     list.slice(s.page*5,s.page*5+5).forEach((f,i)=>{
         const y=154+i*56,b=d.recent[f.key],r=b&&b.values[f.key],age=d.age[f.key];
-        const fresh=recording&&age!==undefined&&age<=(f.key==='rpm'?3000:15000);
+        const fresh=recording&&age!==undefined&&age<=(f.key==='rpm'?3000:f.manual&&h.poll.auto?65000:15000);
         const state=d.state[f.key];
-        const info=f.manual?(f.group==='gear'?'EGS':'DDE'):'BMW';
+        const info=brakes?'CBS':battery&&f.manual?'OBD':f.manual?(f.group==='gear'?'EGS':'DDE'):'BMW';
         const label=!recording?(r?'Архив':'Нет данных'):fresh?info+'   '+Math.floor(age/1000)+' с назад':
+            brakes&&state==='invalid'&&f.unit==='км'?'Нет пробега':
+            f.key==='voltage'&&state==='unknown'?'Нет PID 42':
+            f.key.startsWith('target')&&state!=='missing'&&h.climate.unverified(f.key)?'Нужна сверка':
             f.key==='atf'&&state==='invalid'?'Нет динамики':
             f.key==='gearNo'&&state==='invalid'?'Нет номера':
             errors[state]||(r?'Архив':f.manual?'По запросу':f.key==='atf'?'Ждём изменения':'Ждём ответ');
         box(x,y,1200,51,i%2?'#0c1c2d':'#102337');
         txt(f.label,378,y+34,24,ink,377);
-        txt(r?format(f,r[0]):'—',771,y+34,25,fresh?aqua:r?ink:muted,221,'left',fresh);
-        txt(r?date(b.at+r[3]):'—',1006,y+34,22,muted,293);
+        const hide=recording&&brakes&&f.unit==='км'&&state==='invalid';
+        const warn=brakes&&r&&(f.labels?[1,2,4,6,7,8].includes(r[0]):r[0]<=0);
+        txt(r&&!hide?format(f,r[0]):'—',771,y+34,25,warn?orange:fresh?aqua:r?ink:muted,221,'left',fresh);
+        txt(r&&!hide?date(b.at+r[3]):'—',1006,y+34,22,muted,293);
         txt(label,1315,y+34,21,errors[state]&&recording?orange:fresh?aqua:muted,200);
         if(r){
             c.polyline([[1529,y+16],[1538,y+25],[1529,y+34]],3,blue);
             hit('metric-'+f.key,x,y,1200,51);
         }
     });
-    if(list.length<4){
-        if(s.group==='battery'&&d.recent.soc12){
-            const v=d.recent.soc12.values.soc12;
-            box(360,216,1200,110);
-            txt('Последний интервал',381,255,23,muted,380);
-            txt('Мин.   '+v[1]+' %      Макс.   '+v[2]+' %',1535,255,24,ink,570,'right');
-            box(384,278,1148,16,'#243b51');
-            if(v[0]>0)box(384,278,1148*v[0]/100,16,blue);
-        }
-        const lines=s.group==='battery'?['Заряд по сигналу АКБ 12 В. Ток и напряжение не измеряются.',
-            'Откройте строку с показанием, чтобы сравнить интервалы.']:
-            ['Режимы двух зон и наружная температура. Для обогрева откройте «Сиденья».'];
-        lines.forEach((v,i)=>txt(v,383,360+i*38,23,muted,1140));
+    if(battery){
+        box(360,275,1200,148);
+        txt('Питание DDE и напряжение на клеммах могут отличаться.',385,315,24,ink,765);
+        txt('Ток, температура, SOH и напряжение АКБ вводятся по прибору.',385,358,22,muted,770);
+        txt('Заряд и состояние батареи хранятся отдельно.',385,397,22,muted,770);
+        button('hints','Поля BMW',1170,283,365,57,'',!recording);
+        button('testBattery','Замеры АКБ',1170,351,365,57);
     }
+    if(brakes)txt('CBS даёт прогноз по оси. Толщину накладок введите по результатам осмотра.',376,415,23,muted,1160);
     button('record','К записи',360,446,215,61);
-    const guide=!recording?(app.trips.running()?'Остановите прежнюю запись и начните новую':'Выберите срок и начните сбор в «Поездках»'):
-        manual?(h.busy()?'Читаем блоки…':h.s.note||'Разовое чтение на стоянке'):'Нажмите на показатель для просмотра истории';
-    txt(guide,600,485,22,muted,manual?577:list.length>5?670:952);
-    if(manual)button('measure',h.busy()?'Отменить':'Прочитать DDE и EGS',1195,446,365,61,h.busy()?'stop':'main',!recording);
+    const guide=!recording?(app.trips.running()?'Перезапустите запись':'Начните сбор в «Поездках»'):
+        manual?(h.busy()?'Читаем блоки…':h.poll.note||'Авто до выхода с экрана'):'Нажмите на показатель для просмотра истории';
+    if(manual){
+        txt(guide,593,485,21,muted,350);
+        button('auto',h.poll.auto?'Стоп  ·  '+(h.busy()?'опрос':h.poll.next+' с'):'Авто  ·  60 с',964,446,223,61,
+            h.poll.auto?'stop':'',!recording||h.busy()&&!h.poll.auto);
+        button('measure',h.busy()&&!h.poll.auto?'Отменить':battery?'Прочитать питание':'Прочитать DDE и EGS',
+            1200,446,360,61,h.busy()?'stop':'main',!recording||h.poll.auto);
+    }else if(climate){
+        button('calibrate','Сверка зон',590,446,245,61,'',!recording);
+        txt(recording?'Зоны проверяются по одной':guide,857,485,21,muted,423);
+    }else{
+        txt(guide,596,485,22,muted,brakes?535:list.length>5?670:952);
+        if(brakes)button('inspect','Замеры колодок',1150,446,410,61,'main');
+    }
     if(list.length>5)button(s.page?'less':'more',s.page?'Назад   2/2':'Далее   1/2',1300,446,260,61);
 }
 module.exports={draw,create,format};

@@ -99,7 +99,8 @@ function create(signals,onValue,onState,extra) {
     async function watch(s,iface) {
         if (current !== s) return;
         const rows = {}, handlers = {};
-        let fields, blocked = null;
+        const cbs=iface==='de.bmw.infotainment.KombiInterface_2';
+        let fields, blocked = null,revision=0;
         try { fields = signals.loadConfig(iface).fields; } catch (_) { fields = null; }
         function state(row,code) {
             if (current !== s || row.status === code) return;
@@ -110,7 +111,7 @@ function create(signals,onValue,onState,extra) {
             if (c.iface !== iface) continue;
             const row = {key:c.key, subscription:'waiting'};
             const def = fields && fields[c.field];
-            if (!def || (def.getter && !def.notifier)) {
+            if (!def || (!cbs&&def.getter && !def.notifier)) {
                 state(row,'missing');
                 continue;
             }
@@ -118,6 +119,7 @@ function create(signals,onValue,onState,extra) {
             state(row,'waiting');
             const previous=handlers[c.field];
             handlers[c.field] = value => {
+                revision++;
                 if(previous)previous(value);
                 if (current !== s || blocked) return;
                 let n;
@@ -138,6 +140,7 @@ function create(signals,onValue,onState,extra) {
             const next = code === 'error' || code === 'offline' ? code : null;
             if (next === blocked) return;
             blocked = next;
+            revision++;
             for (const field of Object.keys(rows)) for(const row of rows[field]) {
                 row.last = undefined;
                 state(row,blocked || row.subscription);
@@ -157,6 +160,21 @@ function create(signals,onValue,onState,extra) {
             if (sub && sub.shutdown) {
                 if (current !== s) return close(sub);
                 s.subs.push(sub);
+                const field='cbsDataServiceList';
+                if(cbs&&handlers[field]&&fields[field].getter&&sub.proxy){
+                    // The list may not change all trip. Read once on entering
+                    // Brakes. Never let a slow getter replace a newer notification.
+                    s.refresh=async visible=>{
+                        if(blocked||!visible()||current!==s||sub.available===false)return;
+                        const token=++revision;
+                        try{
+                            const value=await sub.proxy.getValue(field,3000);
+                            if(token===revision&&current===s&&visible())handlers[field](value);
+                        }catch(_){
+                            if(token===revision&&current===s&&visible())for(const row of rows[field])state(row,'error');
+                        }
+                    };
+                }
             }
         } catch (_) { onService('error'); }
     }
@@ -176,6 +194,10 @@ function create(signals,onValue,onState,extra) {
         released = Promise.all([s.ready].concat(s.subs.map(close)));
         return released;
     }
-    return {start,stop};
+    function refreshBrakes(visible){
+        const s=current;
+        if(s)return s.ready.then(()=>{if(current===s&&s.refresh)return s.refresh(visible);});
+    }
+    return {start,stop,refreshBrakes};
 }
 module.exports = {create,channels};

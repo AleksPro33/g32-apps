@@ -223,9 +223,39 @@ async function main(){
     await draw(1500,'health-engine');await press('metric-oil','health-trend');
     await press('older10');await press('earlier');assert(!hit('earlier'));
     await press('later');await press('newest');await press('all');
-    for(const id of ['battery','climate','gear','seats','dpf'])await press('section-'+id,'health-'+id);
+    feed('brakeFront',3);feed('brakeFrontKm',24500);feed('brakeRear',2);feed('brakeRearKm',1800);
+    await press('section-brakes','health-brakes');
+    await press('inspect');await press('newLog');
+    for(const [input,n] of [[1,6],[2,8],[3,7],[4,7],[5,11],[6,2]]){
+        await press('input'+input);
+        for(const digit of String(n))await press('num'+digit);
+    }
+    await press('input1','health-lining-entry');await press('saveLog','health-lining');await press('leaveLog');
+    assert(hu.ctx.background.diagnostic({battery:'ok',values:{voltage:13.955}}));
+    await press('section-battery','health-battery');await press('hints','health-hints');await press('backBattery');
+    await press('testBattery');await press('newLog','health-battery-entry');
+    await press('discardLog');await press('leaveLog');
+    await press('section-climate','health-climate');await press('calibrate','health-calibrate-missing');await press('targetsBack');
+    const zones=['DR','PS','DRR','PSR'];
+    const climate=require(path.join(js,'targets')).createFields(dir,{loadConfig:()=>({fields:{
+        statusAirConditionDRStatus:{notifier:true},statusAirConditionPSStatus:{notifier:true},statusACRear:{notifier:true}}})});
+    await press('calibrate','health-calibrate');
+    for(let i=0;i<4;i++){
+        await press('zone'+zones[i]);await press('targetStart');
+        const signal='temperatureTarget'+zones[i]+'IHKA';
+        for(const n of [40,41,42,40]){
+            assert.strictEqual(climate[i].decode({[signal]:n}),null);
+            await draw(900);
+            await press('targetPoint',i===0&&n===41?'health-calibrate-step':null);
+        }
+        await press('targetSave');
+        feed('target'+zones[i],climate[i].decode({[signal]:42+i}));
+    }
+    await press('targetsBack','health-climate-set');await press('more','health-rear');await press('less');
+    for(const id of ['gear','seats','dpf'])await press('section-'+id,'health-'+id);
     await press('metric-soot','health-soot');await press('all');
     await press('measure','health-no-link');
+    await press('auto','health-auto-offline');assert(hit('measure'));
     await press('section-seats');await press('more','health-seats2');await press('less');
     await press('record');
     await press('BTN_TRIPS');

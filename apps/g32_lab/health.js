@@ -3,13 +3,14 @@
 // and its 15 channel positions are intentionally independent of this archive.
 const fs=require('fs'),path=require('path');
 const passive=require('./passive'),extra=require('./health-signals');
-const groups={engine:'Двигатель',gear:'АКПП',dpf:'Сажевый фильтр',battery:'АКБ 12 В',climate:'Климат',seats:'Сиденья'};
-const fields=extra.fields.concat(passive.channels.filter(q=>/^(heat|vent)/.test(q.key))
+const groups={engine:'Двигатель',gear:'АКПП',dpf:'Сажевый фильтр',brakes:'Тормоза',battery:'АКБ 12 В',climate:'Климат',seats:'Сиденья'};
+const fields=extra.fields.concat(require('./brakes').fields,require('./targets').fields,passive.channels.filter(q=>/^(heat|vent)/.test(q.key))
     .map(q=>Object.assign({},q,{group:'seats',unit:'',min:0,max:3,step:1,labels:['Выкл.','1','2','3']})));
 function diagnostic(group,key,label,unit,min,max,labels){
     fields.push({group,key,label,unit,min,max,labels,manual:true});
 }
 diagnostic('gear','atfEgs','Масло АКПП · EGS','°C',-40,160);
+diagnostic('battery','voltage','Питание DDE · OBD','В',5,20);
 diagnostic('dpf','soot','Масса сажи','г',0,2000);
 diagnostic('dpf','ash','Масса золы','г',0,2000);
 diagnostic('dpf','since','С прожига','км',0,10000000);
@@ -111,11 +112,21 @@ function create(dir,clock,wall){
     function receive(k,n){return !byKey[k]||byKey[k].manual||put(k,n,clock(),wall());}
     function diagnostic(result){
         const t=clock(),stamp=wall();
-        if(active&&fields.some(f=>f.manual&&active.values[f.key]&&
-            good(f,result.values[f.key==='atfEgs'?'atf':f.key]))&&!close())return false;
+        // Keep automatic samples in hourly buckets. Preserve observed changes of
+        // regeneration state at their actual sample time, even within an hour.
+        const regen=result.values.regen;
+        const split=active&&(result.auto?
+            active.values.regen&&good(byKey.regen,regen)&&active.values.regen[0]!==regen:
+            fields.some(f=>f.manual&&active.values[f.key]&&good(f,result.values[f.key==='atfEgs'?'atf':f.key])));
+        if(split){
+            if(!flush())return false;
+            active=null;
+        }
         for(const f of fields)if(f.manual){
+            const code=result[f.group==='gear'?'egs':f.group==='battery'?'battery':'dde'];
+            if(code===undefined)continue;
             const n=result.values[f.key==='atfEgs'?'atf':f.key];
-            if(!good(f,n)){status(f.key,f.group==='gear'?result.egs:result.dde);continue;}
+            if(!good(f,n)){status(f.key,code);continue;}
             if(!put(f.key,n,t,stamp))return false;
         }
         return flush();

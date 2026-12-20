@@ -62,7 +62,7 @@ function bench(mode){
         }
     };
     const api=diag.create({signals,log:{info(){},warn(){}},settings:{get:()=>mode==='demo'?'on':'off'}},()=>active,r=>results.push(r));
-    return {api,reads,closed,results,start:()=>api.start(),late:()=>receive([0,0,0,0,0,0,18,0,0,98,241,80,15,31,232])};
+    return {api,signals,reads,closed,results,start:()=>api.start(),late:()=>receive([0,0,0,0,0,0,18,0,0,98,241,80,15,31,232])};
 }
 async function run(mode){
     const b=bench(mode);
@@ -90,7 +90,27 @@ async function run(mode){
     eq(v.since,0x06e078*0.001);eq(v.average,0x08cde8*0.001);
 }
 async function test(){
+    const car=bench('normal'),results=[];
+    let ms=0,visible=true;
+    const auto=require('../dist/g32_lab/source/javascript/poll').create(
+        {signals:car.signals,log:{info(){},warn(){}}},{recording:()=>true,health:()=>({age:{atf:3000}}),
+            diagnostic:r=>results.push(r)},()=>visible,()=>{},()=>ms,undefined,()=>false);
+    auto.press(false,true);
+    while(auto.busy())await wait(25);
+    eq(car.reads.length,9);eq(results[0].auto,true);
+    ms=60000;auto.tick();while(auto.busy())await wait(25);
+    eq(car.reads.length,16);eq(results[1].egs,undefined);
+    visible=false;ms+=60000;auto.tick();eq(car.reads.length,16);assert(!auto.state.auto);
     eq(bench('demo').start(),false);
+    const e=bench('normal');
+    assert(!e.api.start({dde:false,egs:false}));
+    assert(e.api.start({dde:false,egs:true}));
+    while(e.api.busy())await wait(25);
+    assert.deepStrictEqual(e.reads,[[24,0xf150],[24,0x6000]]);
+    assert.deepStrictEqual(e.results,[{egs:'ok',values:{atf:71}}]);
+    const d=bench('normal');assert(d.api.start({egs:false}));
+    while(d.api.busy())await wait(25);
+    assert(d.reads.length===7&&d.reads.every(pair=>pair[0]===18));eq(d.results[0].egs,undefined);
     await Promise.all(['normal','nonative','sleep','parked','missing','other','active','bad','stop','lose','hide','busy','late'].map(run));
     const b=bench('stale');b.start();await wait(120);eq(b.reads.length,1);
     b.api.cancel();b.late();await wait(60);eq(b.reads.length,1);eq(b.results.length,0);eq(b.closed.length,3);

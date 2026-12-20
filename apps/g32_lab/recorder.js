@@ -82,7 +82,7 @@ function create(bg,clock=now,wall=Date.now,source=passive){
     const filename=i=>path.join(bg.dataDir,'lab-drive-'+i+'.json');
     const config=path.join(bg.dataDir,'lab-mode.json');
     const health=require('./health').create(bg.dataDir,clock,wall);
-    let extended=false;
+    let extended=false,hints=null;
     let mode=0, since=0, started=0, running=false, blocked=false, locked=false;
     let active=null,metric=null,base=0,last=0,point=-Infinity,dirty=false,seq=0;
     let lastFlush=0,timer=null,error='',loaded=false,skipped=0,closing=Promise.resolve(),speedAt=null;
@@ -90,6 +90,7 @@ function create(bg,clock=now,wall=Date.now,source=passive){
     const received=[],sessionCounts=[],sessionChanges=[];
     let epoch=0,retrying=false,paused=false,retryAt=0;
     function clear(reset){
+        hints=null;
         speedAt=null;
         if(metric)metric.gap();
         channels.forEach((c,i)=>{
@@ -189,6 +190,7 @@ function create(bg,clock=now,wall=Date.now,source=passive){
     }
     function status(key,state){
         if(!running||paused)return;
+        if(key==='soc12'&&['missing','offline','error','waiting'].includes(state))hints=null;
         if(extended)health.status(key,state);
         if(index[key]===undefined)return;
         if(['offline','missing','error','invalid'].includes(state)){
@@ -199,7 +201,10 @@ function create(bg,clock=now,wall=Date.now,source=passive){
         }
         if(state!=='listening'||prev[key]===null)states[key]=state;
     }
-    const rx=source.create(bg.signals,receive,status,()=>extended?require('./health-signals').createFields():[]);
+    const rx=source.create(bg.signals,receive,status,()=>extended?require('./health-signals').createFields(items=>{
+        if(recording())hints={at:clock(),items};
+    }).concat(
+        require('./brakes').fields,require('./targets').createFields(bg.dataDir,bg.signals)):[]);
     function canRetry(t){
         return running&&!blocked&&!retrying&&t>=retryAt&&!expired(t)&&
             (received.some(at=>at===null||at>t)||t-received[index.speed]>3000);
@@ -295,7 +300,9 @@ function create(bg,clock=now,wall=Date.now,source=passive){
         if(health.diagnostic(result))return true;
         stop(false);return false;
     }
-    return {ready,enable,off,retry,tick,snapshot,diagnostic,recording,health:health.snapshot,
+    const refreshBrakes=visible=>rx.refreshBrakes&&rx.refreshBrakes(()=>recording()&&visible());
+    const batteryHints=()=>recording()&&hints&&clock()>=hints.at&&clock()-hints.at<=60000?hints.items:null;
+    return {ready,enable,off,retry,tick,snapshot,diagnostic,recording,refreshBrakes,batteryHints,health:health.snapshot,
         running:()=>running,busy:()=>running||!loaded,settled:()=>closing};
 }
 module.exports={create,channels,SLOTS,pairings,valid,MAX};

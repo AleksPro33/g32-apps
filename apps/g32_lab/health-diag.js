@@ -1,5 +1,5 @@
 'use strict';
-// Manual, finite snapshot. Profiles from apps/dpf/{main,dde-profiles}.js and
+// One finite snapshot. Profiles from apps/dpf/{main,dde-profiles}.js and
 // apps/zf8hp/{reader,catalog}.js. No scanning, no write, no simulated fallback.
 const {ReadOnlyDiag}=require('./kit/readonly-diag');
 const condition=require('./kit/condition');
@@ -37,7 +37,9 @@ function create(ctx,usable,onResult){
         if(s.link)s.link.cancel();
         s.handles.forEach(close);
         if(!reason||!visible())return;
-        if(reason!=='done')return onResult({values:{},dde:reason,egs:reason});
+        if(reason!=='done'){
+            for(const k of ['dde','egs'])if(s.plan[k]!==false&&!s.result[k])s.result[k]=reason;
+        }
         onResult(s.result);
     }
     function check(s){
@@ -151,13 +153,13 @@ function create(ctx,usable,onResult){
             await new Promise(resolve=>setTimeout(resolve,80));
         }
         s.reading=true;
-        s.result.dde=await sample(s,DDE);
-        s.result.egs=await sample(s,EGS);
+        if(s.plan.dde!==false)s.result.dde=await sample(s,DDE);
+        if(s.plan.egs!==false&&check(s))s.result.egs=await sample(s,EGS);
         if(check(s))finish(s,'done');
     }
-    function start(){
-        if(current||!visible())return false;
-        const s=current={handles:[],start:Date.now(),result:{values:{}}};
+    function start(plan={}){
+        if(current||!visible()||(plan.egs===false&&plan.dde===false))return false;
+        const s=current={plan,handles:[],start:Date.now(),result:{values:{}}};
         s.timer=setTimeout(()=>finish(s,'timeout'),15000);
         s.guard=setInterval(()=>check(s),120);
         run(s).catch(()=>finish(s,'error'));
