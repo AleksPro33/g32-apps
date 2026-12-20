@@ -1,8 +1,8 @@
 {
   "id": "getproger_eq_config",
   "title": "Звук",
-  "description": "Звук G32 · 12 жанров, 6 сцен, карта салона и память настроек",
-  "version": "0.1.3",
+  "description": "Три профиля Harman Kardon в одно касание, 12 жанров, 6 сцен и карта салона",
+  "version": "0.1.4",
   "vendor": "GetProger",
   "loggingId": "EQCF",
   "iconGlyph": "EQ",
@@ -101,11 +101,11 @@
   "texts": {
     "ru": {
       "title": "Звук",
-      "description": "Звук G32 · 12 жанров, 6 сцен, карта салона и память настроек"
+      "description": "Три профиля Harman Kardon в одно касание, 12 жанров, 6 сцен и карта салона"
     },
     "ru-RU": {
       "title": "Звук",
-      "description": "Звук G32 · 12 жанров, 6 сцен, карта салона и память настроек"
+      "description": "Три профиля Harman Kardon в одно касание, 12 жанров, 6 сцен и карта салона"
     }
   }
 }

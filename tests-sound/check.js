@@ -2,14 +2,15 @@
 // Local fixture only, no transport, real display routing and drawing primitives.
 const fs = require('fs'), path = require('path'), assert = require('assert');
 const Module = require('module'), load = Module._load;
+let storageFault=false;
 const app = process.env.SOUND_STAGE || path.resolve(__dirname, '../dist/getproger_eq_config/source/javascript');
 const runtime = path.join(app, 'kit');
 const out = process.env.G32_PREVIEW;
-assert.strictEqual(require(path.join(runtime, 'app-spec.json')).version,'0.1.3');
+assert.strictEqual(require(path.join(runtime, 'app-spec.json')).version,'0.1.4');
 const files = {}, fake = {
     readFileSync(name) { if (files[name]) return files[name]; throw Object.assign(Error(), {code:'ENOENT'}); },
     openSync(name){return name;}, writeFileSync(name,data){files[name]=data;},
-    renameSync(src,dst){files[dst]=files[src];}, closeSync(){},fsyncSync(){}
+    renameSync(src,dst){if(storageFault)throw Error('storage');files[dst]=files[src];}, closeSync(){},fsyncSync(){}
 };
 let impl;
 Module._load=function(req,parent,main){
@@ -122,6 +123,30 @@ async function tap(id){await run(id);await draw();}
     await tap('save-1');eq(has('Подтвердить'),true);eq(memory()[1].balance,-2);
     await tap('cancel');await tap('load-before');await tap('apply');eq(JSON.stringify(level),initial);
     await tap('load-1');await tap('apply');eq(level[15],2);eq(level[6],3);
+    // Independent raw expectations: bass, seven bands, treble, balance, inverse fader, surround, intensity.
+    const raw=()=>[2,6,7,8,9,10,11,12,3,4,5,14,15].map(k=>level[k]).join(',');
+    const userSlots=()=>JSON.stringify([memory()[1],memory()[2],memory()[3]]);
+    const stored=userSlots(), original=raw();
+    await tab(0);
+    const quick=target('hk-0').run;
+    await tap('scene-0');
+    let mark=writes.length;
+    await quick();eq(!!target('hk-0'),false);eq(writes.length,mark);eq(has('Черновик'),true);
+    await tap('cancel');
+    storageFault=true;await tap('hk-0');storageFault=false;eq(writes.length,mark);eq(raw(),original);
+    const intensity=level[15];delete level[15];
+    await tap('hk-2');eq(writes.length,mark);eq(!!target('hk-2'),false);
+    level[15]=intensity;await tap('refresh');
+    delay=true;const first=run('hk-0');await run('hk-1');release();await first;await draw();
+    eq(raw(),'2,3,1,-2,0,1,2,2,1,1,-2,1,0');eq(!!target('apply'),false);
+    eq(has('BMW подтвердил'),true);png('premium');
+    const backup=JSON.stringify(memory().before);
+    mark=writes.length;await tap('hk-0');eq(writes.length,mark);eq(JSON.stringify(memory().before),backup);
+    await tab(4);await tap('load-before');await tap('apply');eq(raw(),original);
+    await tab(0);await tap('hk-1');eq(raw(),'3,4,2,-2,-1,1,2,3,1,0,0,1,1');png('club');
+    mark=writes.length;await tap('hk-2');eq(raw(),'1,2,0,-1,0,1,1,2,0,1,-2,0,1');png('hifi');
+    eq(writes.slice(mark).some(p=>p.type===15),false);eq(userSlots(),stored);
+    await tab(4);await tap('load-1');await tap('apply');eq(raw(),original);
     const prev=writes.length;
     await tab(0);await tap('scene-2');await tap('scene-0');await tap('apply');
     eq(level[14],0);eq(level[15],2);eq(writes.length,prev+1);eq(level[6],3);

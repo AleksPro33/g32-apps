@@ -115,16 +115,24 @@ mgu.run({ start(ctx) {
             note('M'+key+' сохранён в приложении');
         } catch(e) { log.warn(String(e)); note('Ошибка сохранения M'+key,true); }
     }
-    async function apply() {
-        if (!editable() || s.reading || !Object.keys(s.draft).length || drag) return;
+    async function apply(profile) {
+        if (!editable() || s.reading || drag) return;
+        const pending = Object.keys(s.draft).length;
+        if (profile) {
+            if (pending || !memory || !Studio.full(s.ticks) || s.tab !== 'Studio' ||
+                s.audioType !== 'extended' || !Studio.hk.includes(profile)) return;
+        } else if (!pending) return;
         s.arm = null;
-        const epoch = serial, base = s.base, edits = s.draft, request = {};
+        const epoch = serial, base = profile ? s.current : s.base;
+        const edits = profile ? profile.values : s.draft, request = {};
         const permitted = () => epoch === serial && visible() && fresh();
         s.writing = true; note('Проверяем настройки');
         let backedUp = false;
         try {
             await read(epoch);
             if (!permitted()) throw Error('Доступ прерван');
+            if (profile && (!Studio.full(s.ticks) || ALL.some(id=>s.current[id]!==base[id])))
+                throw Error('Данные BMW изменились');
             for (const id of Object.keys(edits)) {
                 if (s.current[id] !== base[id]) throw Error('Данные BMW изменились');
                 request[id] = id === 'surround' ? Number(edits[id]) :
@@ -136,6 +144,7 @@ mgu.run({ start(ctx) {
             const prior = Object.assign({},s.current);
             const exact = Studio.full(s.ticks) && ALL.every(id => id==='surround' ||
                 C.rawFromNormalized(bindings[id], s.ticks[id] / (id==='surroundLevel'?2:10))===prior[id]);
+            if (profile && !exact) throw Error('Невозможно сохранить точный снимок');
             if (exact && memory) {
                 memory.save('before',s.ticks); s.slots=memory.slots; backedUp=true;
             }
@@ -179,7 +188,7 @@ mgu.run({ start(ctx) {
         audioType(type) { if (!s.writing) { settings.set('audioType', type); switchMode(type); } },
         select(id) { if (editable() && id in s.ticks) { s.editing = id; kick(); } },
         step(id, by) { if (id === s.editing) setValue(id, view.value(s, id) + by); },
-        refresh: () => refresh(true), apply, clear
+        refresh: () => refresh(true), apply: () => apply(), quick: p => apply(p), clear
     };
     ctx.onTab(actions.tab);
     if (ctx.onScroll) ctx.onScroll((dy) => {

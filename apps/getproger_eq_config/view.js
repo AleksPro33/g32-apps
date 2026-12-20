@@ -25,7 +25,9 @@ function draw(r,t,s,a){
     const pending=Object.keys(s.draft).length, count=Object.keys(s.ticks).length;
     const complete=M.controls.every(field), axes=field('balance')&&field('fader');
     const ready=p=>enabled&&S.available(p,s.ticks);
-    const genre=describe(S.colors,mix,complete?'Вручную':'Неполный EQ');
+    const liveProfile=S.full(s.ticks)&&S.matches(S.hk,s.ticks);
+    const profile=S.full(mix)&&S.matches(S.hk,mix);
+    const genre=profile?profile.name:describe(S.colors,mix,complete?'Вручную':'Неполный EQ');
     const scene=describe(S.scenes,mix,'Нет данных');
     const seat=describe(S.seats,mix,axes?'Вручную':'Нет данных');
     const text=(str,x,y,size,color,align)=>r.text(String(str),x,y,size,color||ink,
@@ -113,14 +115,28 @@ function draw(r,t,s,a){
         if(s.tab==='Settings')Pictures.paint(r,7,87,105,218,218);
     }
     if(s.tab==='Studio'){
-        text('Звуковая сцена',35,103,42);
-        line(363,70,363,106,'#514639');
-        text('G32   /   SOUND',390,96,21,gold);
-        keycap('space-only','Только объём',1055,60,258,!s.writing,()=>a.voiced(false),!s.voiced?'selected':'');
+        const quick=enabled&&!s.reading&&!pending&&S.full(s.ticks)&&!!s.slots;
+        text('Harman Kardon',35,79,27,gold);
+        text(pending?'Есть черновик':count<13?'Нужно 13 из 13':!s.slots?'Нет памяти':'В одно касание',36,108,20,dim);
+        S.hk.forEach((p,i)=>{
+            const x=248+i*259,on=liveProfile===p;
+            const color=on?pale:quick||s.reading?ink:quiet;
+            rect(x,53,246,69,on?'#31271e':'#171b20',10);
+            border(x,53,246,69,on?gold:'#41474e',on?2:1,10);
+            if(on){r.circle(x+28,87,14,gold);check(x+28,87,bg);}
+            else M.eqIds.slice(0,5).forEach((id,j)=>{
+                const h=7+(p.values[id]+2)*3;
+                line(x+17+j*5,87-h/2,x+17+j*5,87+h/2,quick||s.reading?gold:quiet,3);
+            });
+            mid(p.name,x+143,96,25,color);
+            if(quick)hit('hk-'+i,x,53,246,69,()=>a.quick(p));
+        });
+        line(1040,62,1040,113,'#514639');
+        keycap('space-only','Только объём',1064,60,250,!s.writing,()=>a.voiced(false),!s.voiced?'selected':'');
         keycap('with-eq','Объём + EQ',1325,60,240,!s.writing&&complete,()=>a.voiced(true),s.voiced?'selected':'');
         S.scenes.forEach((p,i)=>{
             const x=sceneX(i), on=scene===p.name, available=S.available(p,s.ticks)&&(!s.voiced||complete);
-            const selected=on&&(!s.voiced||S.matches([S.tones[i]],mix));
+            const selected=on&&(profile||!s.voiced||S.matches([S.tones[i]],mix));
             if(!photos)wave(x+10,222,220,18+i*6,10);
             r.gradientRect(x,139,240,258,[[0,'#080a0b0c'],[.40,'#080a0b00'],[.74,'#080a0bdc'],[1,'#080a0bff']]);
             if(!available)r.fillRect(x,139,240,258,'#090b0dbc');
@@ -228,6 +244,8 @@ function draw(r,t,s,a){
             text(i<3?'M'+k:'До записи',128,y+42,i<3?30:23,i<3?gold:cool);
             const names=[S.colors,S.scenes,S.seats].map(bank=>v?describe(bank,v,'Вручную'):'');
             if(v){
+                const saved=S.matches(S.hk,v);
+                if(saved)names[0]=saved.name;
                 names.forEach((n,j)=>text(n,297+j*192,y+41,25,j?dim:ink));
                 const points=M.controls.map((id,j)=>[875+j*20,y+32-2.5*v[id]]);
                 line(870,y+32,1040,y+32,rule,1);curve(points,2,gold);

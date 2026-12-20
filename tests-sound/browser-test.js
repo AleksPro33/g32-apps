@@ -17,6 +17,9 @@ const run=`
         assert(source&&buffer&&buffer.getChannelData(0).some(v=>v>.1)&&filters.length===9,'audio');
         byId('ab').click();await wait();assert(bypass,'bypass');
         byId('ab').click();byId('beat').click();assert(!source,'stop');
+        await tap('hk-1');assert(level[2]===3&&level[6]===4&&level[15]===1,'Club Bass');
+        await tap('hk-2');assert(level[14]===0&&level[15]===1&&level[4]===1,'Studio Hi-Fi');
+        await tap('hk-0');assert(level[2]===2&&level[5]===-2&&level[14]===1&&level[15]===0,'Premium Sound');
         result('PASS');
     }catch(e){result(String(e));}
 })();

@@ -49,6 +49,21 @@ const seats = [
     ['Весь салон',0,0],['Водитель',-2,2],['Пассажир',2,2],['Спереди',0,4],['Сзади',0,-4]
 ].map(([name,balance,fader])=>({name,values:{balance,fader}}));
 const keys = M.controls.concat(['balance','fader','surround','surroundLevel']);
+// Dedicated quick switches, independent of user slots. UI steps, front-positive fader.
+// Stereo leaves the inactive surround level untouched.
+const hk = [
+    ['Premium Sound', [2,3,1,-2,0,1,2,2,1], 1,2,0],
+    ['Club Bass',     [3,4,2,-2,-1,1,2,3,1],0,0,1],
+    ['Studio Hi-Fi',  [1,2,0,-1,0,1,1,2,0], 1,2,null]
+].map(([name,steps,balance,fader,level])=>{
+    const values={};
+    M.controls.forEach((key,i)=>{values[key]=steps[i];});
+    values.balance=balance;
+    values.fader=fader;
+    values.surround=level!==null;
+    if(level!==null)values.surroundLevel=level;
+    return {name,values};
+});
 const matches = (bank, values) => bank.find(p=>Object.keys(p.values).every(k=>p.values[k]===values[k]));
 const available = (p, ticks) => !!p && Object.keys(p.values).every(k=>k in ticks);
 const full = (v) => !!v && Object.keys(v).length===keys.length && keys.every(k=>k==='surround'?
@@ -75,4 +90,4 @@ class Memory {
         this.slots=slots;
     }
 }
-module.exports={genres,tones,colors,scenes,seats,keys,matches,available,full,Memory};
+module.exports={genres,tones,colors,scenes,seats,hk,keys,matches,available,full,Memory};
