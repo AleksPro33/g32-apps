@@ -1,0 +1,96 @@
+'use strict';
+const V = require('./exterior');
+const Studio = require('./studio');
+const fonts = require('./kit/fonts');
+const {withAlpha:alpha} = require('./kit/canvas');
+const {SLOW} = require('./strobe-preview');
+const sections = [['park','Габариты'],['low','Ближний'],['high','Дальний'],['fog','ПТФ'],['turn','Повороты']];
+const family = 'g32front';
+
+// Same single-channel texture on the MGU recorder and on the software canvas.
+function register() {
+    try {
+        const pixels = require('zlib').inflateSync(Buffer.from(require('./g32-front'), 'base64'));
+        if (pixels.length !== 520 * 192) return false;
+        const atlas = {size:188, ascent:0, descent:188, atlasW:520, atlasH:192,
+            glyphs:{70:[2,2,516,188,0,0,516]}, alpha:pixels, family, cacheKey:'g32-front-v1'};
+        const get = fonts.get, has = fonts.has;
+        fonts.get = (name,size,text) => name === family ? atlas : get(name,size,text);
+        fonts.has = name => name === family || has(name);
+        return true;
+    } catch (e) {
+        console.warn('G32 front view: ' + e.message);
+        return false;
+    }
+}
+const detailed = register();
+
+function car(cv, frame, top) {
+    // Camera faces the car. Driver's left appears on the right of the display.
+    const cx = 330;
+    if (detailed) cv.text('F',cx-258,top,188,'#ebf3ff',{font:family,literal:true});
+    else {
+        cv.roundRect(cx-246,top+29,492,143,45,'#222c38');
+        cv.roundRect(cx-116,top+46,232,55,18,'#030508');
+        cv.line(cx,top+46,cx,top+101,5,'#566779');
+    }
+    for (const sign of [-1,1]) {
+        const side = sign > 0 ? 'left' : 'right';
+        const lamp = frame.side === side || frame.side === 'both' ? frame.lamp : '';
+        const x = dx => cx + sign*dx;
+        const stroke = (points, width, colour) => cv.polyline(points.map(p=>[x(p[0]),top+p[1]]),width,colour);
+        const glow = (dx,y,r,c) => {
+            if (fonts.has('g32cabin')) cv.text('G',x(dx),top+y,380*r/128,c,{font:'g32cabin',literal:true});
+            else cv.circle(x(dx),top+y,r/4,alpha(c,.25));
+        };
+        const lit = (pts,c,w) => {
+            stroke(pts,w+13,alpha(c,.12)); stroke(pts,w+6,alpha(c,.36));
+            stroke(pts,w,c); stroke(pts,1.4,'#ffffff');
+        };
+        const ice = '#a0daff';
+        const drl = [[[137,68],[144,76],[165,76],[172,62],[168,54]],
+            [[180,63],[188,74],[208,73],[215,58],[210,49]]];
+        const brow = [[129,53],[178,48],[216,42]];
+        const fog = [[163,130],[203,129]];
+        if (!detailed) for (const line of drl.concat([brow,fog])) stroke(line,3,'#637587');
+        if (lamp === 'unit' || lamp === 'park') for (const line of drl) lit(line,ice,3);
+        if (lamp === 'turn') lit(brow,'#ff9b0e',5);
+        if (lamp === 'fog') {
+            glow(183,129,84,ice);
+            lit(fog,'#e1f3ff',6);
+        }
+        const beam = (dx,y) => {
+            glow(dx,y,124,ice);
+            glow(dx,y,64,'#ffffff');
+            cv.circle(x(dx),top+y,9,'#ffffff');
+            stroke([[dx-48,y],[dx+48,y]],1,alpha(ice,.55));
+        };
+        if (lamp === 'high' || lamp === 'unit') beam(154,64);
+        if (lamp === 'low' || lamp === 'unit') beam(196,61);
+        if (lamp === 'corner') beam(226,60);
+    }
+}
+
+function draw(cv, preview, frame, refresh) {
+    const keys = Studio.keys(cv,V.ice);
+    const again = preview.stopped || preview.sample;
+    const toggle = () => { preview.toggle(); return refresh(); };
+    keys.target('front-toggle',20,41,270,35,toggle);
+    keys.target('front-car',72,78,516,188,toggle);
+    if (again) cv.fill([[30,51],[30,69],[46,60]],V.ice);
+    else cv.roundRect(31,53,14,14,2,V.ice);
+    cv.text(again?'Смотреть рисунок':'Предпросмотр',57,68,24,V.white,V.label);
+    for (const speed of [1,SLOW]) {
+        V.choice(cv,'front-speed-'+speed,speed===1?305:445,41,speed===1?132:188,35,
+            speed===1?'Темп 1×':'Медленнее в 3 раза',()=>{
+                preview.speed=speed; preview.reset(); return refresh();
+            },!preview.sample && preview.speed===speed);
+    }
+    car(cv,frame,78);
+    sections.forEach(([key,name],i)=>{
+        V.choice(cv,'front-'+key,26+i*123,270,116,43,name,()=>{
+            preview.inspect(key); return refresh();
+        },preview.sample===key,false,key==='turn'?'#ffae43':V.ice);
+    });
+}
+module.exports = {car,draw};

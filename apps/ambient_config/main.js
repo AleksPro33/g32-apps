@@ -75,13 +75,14 @@ const DAY_NIGHT = { KEINE_AENDERUNG: 0, TAG: 1, NACHT: 2, SIGNAL_UNGUELTIG: 3 };
 const REQ_MS = 200;
 const LOOKS = [['Sharp', '60'], ['Even', '100'], ['Short gap', '150']];
 const ORDER_SIDES = { lbr: ['l', 'b', 'r', 'b'], lr: ['l', 'r'], lrb: ['l', 'r', 'b', 'r', 'l', 'b'] };
-function policeLook(burst, on, order, format) {
+function policeLook(burst, on, order, format, every) {
     const ph = ORDER_SIDES[order] || ORDER_SIDES.lbr;
-    const gaps = ph.map((p, i) => REQ_MS * (1 + (p !== 'b' && ph[(i + 1) % ph.length] !== 'b' ? 2 : 1)) - on);
+    const period = Math.max(REQ_MS, every || 0);
+    const gaps = ph.map((p, i) => period + REQ_MS * (p !== 'b' && ph[(i + 1) % ph.length] !== 'b' ? 2 : 1) - on);
     const lo = Math.min.apply(null, gaps), hi = Math.max.apply(null, gaps), between = lo === hi ? lo + ' ms' : lo + '-' + hi + ' ms';
-    if (format) return format(on,burst>1?REQ_MS-on:0,lo,hi);
-    const side = burst <= 1 ? 'One flash of ' + on + ' ms a side' : burst === 2 ? 'On ' + on + ' · dark ' + (REQ_MS - on) + ' · on ' + on + ' ms a side'
-        : burst + ' flashes of ' + on + ' ms a side, ' + (REQ_MS - on) + ' ms apart';
+    if (format) return format(on,burst>1?period-on:0,lo,hi);
+    const side = burst <= 1 ? 'One flash of ' + on + ' ms a side' : burst === 2 ? 'On ' + on + ' · dark ' + (period - on) + ' · on ' + on + ' ms a side'
+        : burst + ' flashes of ' + on + ' ms a side, ' + (period - on) + ' ms apart';
     return side + ', then ' + between + ' dark';
 }
 
@@ -365,6 +366,7 @@ mgu.run({
         const { ui, settings, log } = ctx;
         const { ambient, lights, control, active, others, strobe, checks, leverStatus, lookAgain } = ctx.background || await background(ctx);
         let leverDraft=null;
+        const frontPreview=new (require('./strobe-preview').Preview)();
         // the Strobe tab only with its experimental setting on
         // and Sequencer with it; Stealth only with its own setting as well
         const tabs = () => TABS.concat(settings.get('strobe') === true ? ['Стробоскоп', 'Сценарии'].concat(settings.get('stealth') === true ? ['Стоянка'] : []) : []);
@@ -840,6 +842,7 @@ mgu.run({
             // A real run always takes precedence over the editor and its simulated gestures.
             if(running)leverDraft=null;
             if(leverDraft){
+                frontPreview.reset();
                 const d=leverDraft;
                 const close=()=>{leverDraft=null;return redraw();};
                 return LeverView.draw(cv,d,Object.assign(leverStatus(),{
@@ -863,10 +866,16 @@ mgu.run({
             const timerView=require('./strobe-view');
             const timer=on&&strobe.countdown&&strobe.countdown();
             const rest=!running&&strobe&&strobe.restSeconds?strobe.restSeconds():0;
-            V.header(cv,showing?'Световое шоу':on?'Стробоскоп включён':rest?'Пауза после работы':'Схема света',655,ice);
-            if(running)V.car(cv,16,84,.78,new Set(['parkL','parkR','brake']));
-            else {
-                V.car(cv,80,79,.62,rest?new Set():new Set(['parkL','parkR','brake']));
+            const front=require('./front-view');
+            V.header(cv,showing?'Световое шоу':on?'Стробоскоп включён':running?'Схема света':rest?'Пауза после работы':'',655,ice);
+            if(running||rest){
+                frontPreview.reset();
+                front.car(cv,{lamp:''},running?125:105);
+            }else{
+                const frame=frontPreview.frame(control.sync.clock.now(),o,available,strobe&&strobe.mask,strobe&&strobe.head);
+                front.draw(cv,frontPreview,frame,render);
+            }
+            if(!running){
                 timerView.select(cv,o.seconds,seconds=>{
                     if(!strobe||!strobe.running)return set('strobeSeconds',String(seconds));
                     return null;
@@ -874,7 +883,8 @@ mgu.run({
             }
             const name=!strobe?'Блок недоступен':!available?'Поиск блока управления фарами…':
                 timed?'Управление через блок кузова':strobe.kindName+(strobe.head?(strobe.high?'   /   '+strobe.high.map(c=>c.ch).join(', '):'   /   Каналы не определены'):'');
-            fit(cv,name,27,403,605,21,available?white:gold);
+            const inspecting=frontPreview.sample;
+            fit(cv,inspecting?'Проба на экране · настройки фар не меняются':name,27,403,605,21,inspecting?ice:available?white:gold);
             const gates=check.filter(c=>!c[3]||c[3]==='show');
             gates.forEach((v,i)=>{
                 const x=[28,224,403][i];
@@ -909,7 +919,7 @@ mgu.run({
                 },o.burst==='2'&&o.order==='lbr'&&o.flashMs===ms));
                 const timing=policeLook(+o.burst,+o.flashMs,o.order,(ms,gap,lo,hi)=>
                     'Импульс '+ms+' мс'+(gap?'   /   Интервал '+gap+' мс':'')+
-                    '   /   Пауза '+lo+(lo===hi?'':'–'+hi)+' мс');
+                    '   /   Пауза '+lo+(lo===hi?'':'–'+hi)+' мс',o.every);
                 fit(cv,timing,688,245,872,17,dim);
             }else if(strobe&&strobe.patterns){
                 text('Источники',175);
@@ -1003,7 +1013,7 @@ mgu.run({
             const cv = ctx.canvas(W, H).clear(t.bg);
             const names = tabs();
             if (ORDER.indexOf(page) >= names.length) page = HOME;
-            if(page!==4)leverDraft=null;
+            if(page!==4){leverDraft=null;frontPreview.reset();}
             if (lightDetails && page===0 && !turnDraft) Colour.diagnostics(cv,t,lights,others.comfort,()=>{
                 lightDetails=false; return render();
             });

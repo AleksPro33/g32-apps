@@ -10,9 +10,11 @@ const label={literal:true},mid={align:'center',literal:true},right={align:'right
 const art={font:'g32cabin',literal:true};
 function header(cv,title,w,c){
     cv.roundRect(0,36,1600,484,0,'#000000');
-    cv.text('G32',28,82,32,white,label);
-    cv.text('LIGHT',99,82,32,dim,label);
-    cv.text(title,w-20,80,26,c,right);
+    if(title){
+        cv.text('G32',28,82,32,white,label);
+        cv.text('LIGHT',99,82,32,dim,label);
+        cv.text(title,w-20,80,26,c,right);
+    }
     cv.card(w+6,42,1584-w,387,0,[[0,'#141a21'],[1,'#070a0e']]);
 }
 function fit(cv,s,x,y,w,size,c){
