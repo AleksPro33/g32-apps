@@ -87,6 +87,73 @@ function drawPose(cv,side,mode,p){
     cv.sprite(zone,875,75,'#30baff',1,side,strips);
 }
 
+// The selected upholstery mask is illustrative. A counter cannot establish
+// absolute travel, so never animate an assumed position on the BMW screen.
+function controlView(cv,text,hit,v){
+    const white='#eef6ff',muted='#a3bdd2',blue='#6acaff',green='#62e0bd',amber='#ffca87';
+    const center=(s,x,y,n,c)=>text(s,x,y,n,c,'center');
+    const items=[
+        ['Продольное положение','position','Назад','Вперёд'],
+        ['Высота сиденья','height','Ниже','Выше'],
+        ['Спинка целиком','backrest','Назад','Вперёд'],
+        ['Наклон подушки','tilt','Ниже','Выше'],
+        ['Высота подголовника','headrest','Ниже','Выше']
+    ];
+    cv.gradientRect(0,61,1600,458,[[0,'#060c14'],[.7,'#10233a'],[1,'#070e18']]);
+    ['Водитель','Пассажир'].forEach((label,i)=>{
+        const x=605+i*220;
+        if(v.index===i)cv.fillRect(x,55,213,5,blue);
+        center(label,x+106,40,28,v.index===i?white:muted);
+        hit('owner-'+i,label,x,0,213,60);
+    });
+    cv.roundRect(1100,6,220,48,8,'#14304b');
+    center('К проверке',1210,39,24,blue);
+    hit('manual-back','К проверке',1100,3,220,53);
+    items.forEach((item,i)=>{
+        const y=87+82*i,on=v.zone===i;
+        cv.roundRect(30,y,453,73,9,on?'#164571':'#102035');
+        if(on)cv.fillRect(30,y,5,73,blue);
+        text(item[0],56,y+46,27,on?white:muted);
+        cv.polyline([[443,y+28],[451,y+36],[443,y+44]],3,on?blue:muted);
+        hit('axis-'+i,item[0],30,y,453,73,on);
+    });
+    const sx=589,sy=74;
+    cv.sprite('B',481,62,'#21578f9a',2.2);
+    cv.sprite('F',sx-23,447,'#2d6fab99',1);
+    cv.sprite(v.index?'T':'S',sx,sy,'#02050aec',424/80);
+    cv.sprite(v.index?'R':'L',sx,sy,'#e1ecff',1);
+    cv.sprite(items[v.zone][1],sx,sy,'#33bcff',1,v.index);
+    const indicator=(x,label,value)=>{
+        cv.roundRect(x,88,269,56,8,'#11283b');
+        cv.circle(x+24,116,6,value===true?green:value===false?amber:muted);
+        center(label,x+143,125,24,value===true?green:muted);
+    };
+    indicator(984,v.gear===true?'Селектор P':v.gear===false?'Вне P':'Селектор · —',v.gear);
+    indicator(1266,v.speed===true?'0 км/ч':v.speed===false?'В движении':'Скорость · —',v.speed);
+    center(items[v.zone][0],1260,207,31,white);
+    const horizontal=[0,2].includes(v.zone);
+    for(let i=0;i<2;i++){
+        const positive=horizontal&&v.index?i===0:i===1;
+        const dir=positive?1:-1,x=984+282*i,y=242,down=v.direction===dir;
+        const label=items[v.zone][positive?3:2],c=down?white:v.enabled?blue:'#7991a7';
+        cv.roundRect(x,y,269,115,12,down?'#136ba2':v.enabled?'#163854':'#122334');
+        cv.strokeRoundRect(x,y,269,115,12,2,v.enabled?blue:'#2d4458');
+        const dx=horizontal?(i?1:-1):0,dy=horizontal?0:-dir;
+        const p=(a,b)=>[x+134+a*dx-b*dy,y+34+a*dy+b*dx];
+        cv.polyline([p(-17,0),p(17,0)],3,c);
+        cv.polyline([p(5,-11),p(17,0),p(5,11)],3,c);
+        center(label,x+134,y+92,29,c);
+        if(v.enabled)hit(positive?'hold-plus':'hold-minus',label,x,y,269,115);
+    }
+    center(v.reason,1260,413,27,v.enabled?blue:amber);
+    if(v.enabled){
+        center('Одно нажатие с удержанием',1260,453,23,muted);
+        center('Отпустите для остановки',1260,483,23,muted);
+    }else{
+        center('Управление заблокировано',1260,460,24,muted);
+    }
+}
+
 const pose=(()=>{
     const {sin,cos,min,max,abs,exp,floor,ceil}=Math;
     const yaw=.74, cross=Math.sqrt(1-yaw*yaw), pitch=.17, up=Math.sqrt(1-pitch*pitch);
@@ -771,7 +838,7 @@ function createReview(clock=Date.now,storage=null){
             cv.fillRect(25,59,1550,1,'#2b4562');
         }
         const accents={'Подогрев':'#ff9361','Вентиляция':cyan,'Массаж':'#bc9aff','Программа':'#bc9aff'};
-        if(page===1&&live){title('Регулировки');panel(cv,text,hit,live.comfort,false);}else if(page===1){
+        if(page===1&&live){title('Регулировки');if(live.manual)controlView(cv,text,hit,live.manual);else panel(cv,text,hit,live.comfort,false);}else if(page===1){
             const m=zones[side];
             adjust.render(cv,side,m);
             drawPose(cv,side,m,animate(side,positions[side]));
@@ -900,7 +967,7 @@ function createReview(clock=Date.now,storage=null){
         }
 
         cv.roundRect(1342,6,230,48,9,live?'#123947':'#493018');
-        center(live?'Данные BMW':'Демо-режим',1457,39,24,live?'#73e7e0':'#ffc680');
+        center(live?(live.manual?'Открыть демо':'Данные BMW'):'Демо-режим',1457,39,24,live?'#73e7e0':'#ffc680');
         hit('toggle','Сменить режим',1342,3,230,53);
         return {page,side,hits,seen};
     }

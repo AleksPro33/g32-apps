@@ -1,8 +1,8 @@
 {
   "id": "g32_comfort",
   "title": "Комфорт G32",
-  "description": "Проверка приводов обоих передних кресел по данным Comfort. Подогрев, вентиляция и массаж только для чтения. Управление в демо.",
-  "version": "0.3.0",
+  "description": "Подготовка управления пятью регулировками обоих кресел. Проверка приводов, селектора и скорости. Физические команды заблокированы.",
+  "version": "0.4.0",
   "vendor": "custom",
   "loggingId": "G32C",
   "mguHmi": [
@@ -24,6 +24,14 @@
       "_optional": "Показания массажа передних кресел",
       "statusSeatMassageFL": "rs",
       "statusSeatMassageFR": "rs"
+    },
+    "de.bmw.infrastructure.VehicleInformation": {
+      "_optional": "Положение селектора",
+      "statusGearboxDrive": "s"
+    },
+    "de.bmw.infotainment.vehicle.Vehicle2": {
+      "_optional": "Скорость автомобиля",
+      "statusCarSpeed2": "rs"
     }
   },
   "screens": [

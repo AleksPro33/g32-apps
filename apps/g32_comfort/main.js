@@ -20,10 +20,15 @@ mgu.run({
             dirty=true;
             if(loop&&shown)loop.kick();
         });
+        const manual=require('./drive-screen').create(ctx,probe,()=>{
+            dirty=true;
+            if(loop&&shown)loop.kick();
+        });
         const motion=[];
         let held=null, steps=[], fallback=[], focus=-1;
         const inside=(t,x,y)=>x>=t.x&&y>=t.y&&x<t.x+t.w&&y<t.y+t.h;
         ctx.onTouch((phase,x,y)=>{
+            if(manual.isOpen())return manual.touch(phase,x,y);
             if(phase===1){
                 const t=steps.find(b=>inside(b,x,y));
                 if(!t||model!==demo||page!==1)return false;
@@ -49,6 +54,14 @@ mgu.run({
             if(!/^step-/.test(id))held=null;
             focus=-1;
             if(!shown||!ui.isVisible('MAIN'))return;
+            if(id==='manual'||id==='manual-back'||/^(axis|owner)-/.test(id)){
+                if(model!==bmw||page!==1)return;
+                manual.select(id);
+                dirty=true;
+                if(loop)loop.kick();
+                return;
+            }
+            if(manual.isOpen())manual.close();
             if(id==='probe'){
                 if(model!==bmw||page!==1)return;
                 probe.start();
@@ -66,7 +79,10 @@ mgu.run({
                 if(id.indexOf('page-')===0)page=Number(id.slice(5));
                 if(/^(picture|seat)-/.test(id)){
                     page=1;
-                    if(model===bmw)demo.act(id);
+                    if(model===bmw){
+                        manual.select('owner-'+id.slice(-1));
+                        demo.act(id);
+                    }
                 }
                 model.act(id);
             }
@@ -96,35 +112,38 @@ mgu.run({
         ui.onVisible((name,on)=>{
             if(name!=='MAIN')return;
             shown=!!on;
-            if(!shown)probe.clear();
+            if(!shown){manual.close();probe.clear();}
             monitor.show(shown);
             if(!on){held=null;focus=-1;steps=[];fallback=[];model=bmw;page=0;bmw.act('page-0');}
             dirty=true;
         });
-        ctx.onLayout(()=>{dirty=true;});
+        ctx.onLayout(()=>{manual.brake();dirty=true;});
         loop=ctx.loop('MAIN',8,()=>{
             const time=Date.now(), live=model===bmw;
             if(held&&time>held.expires)held=null;
             if(held&&time>=held.next){demo.act(held.t.key);held.next=time+250;dirty=true;}
             const moving=!live&&page===1&&motion.some(m=>m.end>=last);
-            const delay=held||moving||(!live&&(page===0||page===2))?110:600;
+            const delay=manual.isOpen()||held||moving||(!live&&(page===0||page===2))?110:600;
             if(!dirty&&time>=last&&time-last<delay)return;
             last=time;dirty=false;
             const r=ctx.canvas(1600,520);
             r.clear('#080f19');
             const cv=surface(r,time);
             const snap=live?monitor.snapshot():null;
-            if(snap)snap.comfort=probe.snapshot();
+            if(snap){snap.comfort=probe.snapshot();snap.manual=manual.view();}
             const result=model.render(cv,snap,(s,p)=>animate(s,p,time));
             const owner=model, current=page;
+            const controlPage=manual.isOpen();
             for(const h of result.hits)cv.target(h,()=>{
-                if(model===owner&&current===page)action(h.id);
+                if(/^hold-/.test(h.id))return; // direct touch phases only, no tap or iDrive shortcut
+                if(model===owner&&current===page&&controlPage===manual.isOpen())action(h.id);
             });
+            manual.bind(r.targets);
             steps=r.targets.filter(t=>/^step-/.test(t.key));
-            fallback=r.own?[]:r.targets.filter(t=>!/^picture-|^toggle$|^read$/.test(t.key));
+            fallback=r.own?[]:r.targets.filter(t=>!/^picture-|^toggle$|^read$|^hold-/.test(t.key));
             const chosen=fallback[focus];
             if(chosen)r.strokeRoundRect(chosen.x,chosen.y,chosen.w,chosen.h,8,3,'#60d7ff');
-            frame(r,ctx.theme(),menu,page,[{text:live?'Только чтение':'Демо',color:live?'#76dfde':'#ffc680'}]);
+            frame(r,ctx.theme(),menu,page,[{text:live?(controlPage?'Проверка':'Только чтение'):'Демо',color:live?'#76dfde':'#ffc680'}]);
             return ui.image('MAIN_GFX',r);
         });
     }

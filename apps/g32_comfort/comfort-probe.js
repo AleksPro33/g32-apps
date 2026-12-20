@@ -115,4 +115,4 @@ function create(changed, connect, clock) {
     }
     return {start,clear,snapshot};
 }
-module.exports = {create,AXES};
+module.exports = {create,AXES,SOCKET,side};

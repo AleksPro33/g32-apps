@@ -34,6 +34,7 @@ function panel(cv,text,hit,probe,details) {
         const wait=probe.wait;
         const caption=probe.state==='reading'?'Проверяем…':wait?'Повтор через '+wait+' с':'Проверить оба кресла';
         button('probe',caption,1250,450,328,!wait&&probe.state!=='reading',true);
+        if(ready)button('manual','Управление',826,69,240,true,true);
         if(ready)button('drive-codes','Данные приводов',1082,69,240,true,false);
     }
     if(!ready){
