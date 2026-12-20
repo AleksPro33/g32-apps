@@ -81,6 +81,8 @@ function compact(b){
 function create(bg,clock=now,wall=Date.now,source=passive){
     const filename=i=>path.join(bg.dataDir,'lab-drive-'+i+'.json');
     const config=path.join(bg.dataDir,'lab-mode.json');
+    const health=require('./health').create(bg.dataDir,clock,wall);
+    let extended=false;
     let mode=0, since=0, started=0, running=false, blocked=false, locked=false;
     let active=null,metric=null,base=0,last=0,point=-Infinity,dirty=false,seq=0;
     let lastFlush=0,timer=null,error='',loaded=false,skipped=0,closing=Promise.resolve(),speedAt=null;
@@ -99,7 +101,8 @@ function create(bg,clock=now,wall=Date.now,source=passive){
     clear(true);
     function pref(next,t){
         try{
-            write(config,{mode:next,since:t},512);
+            write(config,{mode:next,since:t,health:!!next},512);
+            extended=!!next;
             mode=next;since=t;
             return true;
         }catch(e){error='Режим не сохранён. Проверьте память MGU.';return false;}
@@ -122,9 +125,9 @@ function create(bg,clock=now,wall=Date.now,source=passive){
         running=false;
         if(timer){clearInterval(timer);timer=null;}
         closing=Promise.resolve(rx.stop()).catch(()=>{});
-        const ok=flush();
+        const saved=health.close(),ok=flush();
         if(ok)active=null;
-        if(!keep||!ok){
+        if(!keep||!ok||!saved){
             if(!pref(0,0))error='Остановлено. После перезапуска проверьте режим.';
             mode=0;
         }
@@ -150,7 +153,9 @@ function create(bg,clock=now,wall=Date.now,source=passive){
     }
     function receive(key,value){
         const i=index[key],t=clock(),speed=key==='speed';
-        if(i===undefined||paused||!check(t))return;
+        if(paused||!check(t))return;
+        if(extended&&!health.receive(key,value)){stop(false);return;}
+        if(i===undefined)return;
         if(!Number.isFinite(value)||value<0||(speed?value>300:!number(value)||value>3)){
             status(key,'invalid');return;
         }
@@ -183,7 +188,9 @@ function create(bg,clock=now,wall=Date.now,source=passive){
         prev[key]=value;
     }
     function status(key,state){
-        if(!running||paused||index[key]===undefined)return;
+        if(!running||paused)return;
+        if(extended)health.status(key,state);
+        if(index[key]===undefined)return;
         if(['offline','missing','error','invalid'].includes(state)){
             if(prev[key]!==null&&active){active.counts[index[key]][2]++;dirty=true;}
             prev[key]=null;
@@ -192,7 +199,7 @@ function create(bg,clock=now,wall=Date.now,source=passive){
         }
         if(state!=='listening'||prev[key]===null)states[key]=state;
     }
-    const rx=source.create(bg.signals,receive,status);
+    const rx=source.create(bg.signals,receive,status,()=>extended?require('./health-signals').createFields():[]);
     function canRetry(t){
         return running&&!blocked&&!retrying&&t>=retryAt&&!expired(t)&&
             (received.some(at=>at===null||at>t)||t-received[index.speed]>3000);
@@ -200,6 +207,7 @@ function create(bg,clock=now,wall=Date.now,source=passive){
     function retry(){
         const t=clock();
         if(!check(t)||!canRetry(t))return false;
+        if(!health.close()){stop(false);return false;}
         const ticket=epoch;
         retryAt=t+RETRY_MS;
         retrying=paused=true;
@@ -219,6 +227,7 @@ function create(bg,clock=now,wall=Date.now,source=passive){
     }
     function tick(){
         const t=clock();
+        if(check(t)&&extended&&!health.tick(t)){stop(false);return;}
         if(check(t)&&dirty&&(t-lastFlush>=60000||t-last>=10000)&&!flush())stop(false);
     }
     function run(){
@@ -231,7 +240,7 @@ function create(bg,clock=now,wall=Date.now,source=passive){
     }
     function enable(hours){
         if(!loaded||blocked||locked||running||![-1,24,48].includes(hours))return false;
-        if(active&&!flush())return false;
+        if(!health.close()||(active&&!flush()))return false;
         active=null;
         if(!pref(hours,wall()))return false;
         error='';run();return running;
@@ -245,12 +254,12 @@ function create(bg,clock=now,wall=Date.now,source=passive){
         const p=read(config,512);
         if(p){
             if(![0,24,48,-1].includes(p.mode)||!number(p.since))throw Error('mode');
-            mode=p.mode;since=p.since;
+            mode=p.mode;since=p.since;extended=p.health===true;
         }
     }catch(e){locked=true;error='Файл режима повреждён. Сбор заблокирован.';}
     if(bg.onPanic)bg.onPanic(panic);
     // Yield to the head unit after each bounded read. Do not retain raw traces in memory.
-    const ready=new Promise(resolve=>{
+    const ready=health.ready.then(()=>new Promise(resolve=>{
         function next(i){
             if(i===SLOTS){loaded=true;run();resolve();return;}
             try{
@@ -264,7 +273,7 @@ function create(bg,clock=now,wall=Date.now,source=passive){
             setImmediate(()=>next(i+1));
         }
         next(0);
-    });
+    }));
     function snapshot(){
         const rows=cache.slice();
         if(active){
@@ -274,12 +283,19 @@ function create(bg,clock=now,wall=Date.now,source=passive){
         const all=rows.filter(Boolean).sort((a,b)=>b.id-a.id);
         const counts=channels.map((c,i)=>all.reduce((a,b)=>a.map((n,k)=>n+b.counts[i][k]),[0,0,0]));
         const t=clock(),ageMs=received.map(at=>at===null||at>t?null:t-at);
-        return {running,loaded,locked,mode,error,skipped,states,counts,all,
+        return {running,loaded,locked,mode,extended,error:error||health.error(),skipped,states,counts,all,
             ageMs,sessionCounts:sessionCounts.slice(),sessionChanges:sessionChanges.slice(),canRetry:canRetry(t),
             freshSpeed:running&&speedAt!==null&&t>=speedAt&&t-speedAt<=3000,
             remaining:mode>0?Math.max(0,mode*HOUR-wall()+since):null,
             summary:driving.merge(all.map(b=>b.summary))};
     }
-    return {ready,enable,off,retry,tick,snapshot,running:()=>running,busy:()=>running||!loaded,settled:()=>closing};
+    function recording(){return running&&extended&&!paused&&!blocked&&check(clock());}
+    function diagnostic(result){
+        if(!recording())return false;
+        if(health.diagnostic(result))return true;
+        stop(false);return false;
+    }
+    return {ready,enable,off,retry,tick,snapshot,diagnostic,recording,health:health.snapshot,
+        running:()=>running,busy:()=>running||!loaded,settled:()=>closing};
 }
 module.exports={create,channels,SLOTS,pairings,valid,MAX};

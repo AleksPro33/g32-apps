@@ -71,7 +71,7 @@ suite.create=redraw=>createSuite(redraw,{
 });
 const hu=headUnit(stage,{fresh:true,dataDir:dir,image(name,img){
     assert.strictEqual(name,'MAIN_GFX');frames++;
-    if(save&&save.startsWith('suite-')&&process.env.G32_PREVIEW){
+    if(save&&/^(suite|health)-/.test(save)&&process.env.G32_PREVIEW){
         fs.writeFileSync(path.join(process.env.G32_PREVIEW,save+'.png'),img.png());
     }
     save=null;
@@ -79,9 +79,10 @@ const hu=headUnit(stage,{fresh:true,dataDir:dir,image(name,img){
 const canvas=hu.ctx.canvas;
 hu.ctx.canvas=(w,h)=>{
     cv=canvas(w,h);
-    if(save&&save.startsWith('suite-')){
+    if(!cv.fixtureLabel){
+        cv.fixtureLabel=true;
         const drawText=cv.text.bind(cv);
-        cv.text=(label,...args)=>drawText(label==='Моя G32   /   630d xDrive'?label+'   /   СТЕНД':label,...args);
+        cv.text=(label,...args)=>drawText(/^(Моя G32   \/   630d|Состояние   \/)/.test(label)?label+'   /   СТЕНД':label,...args);
     }
     return cv;
 };
@@ -93,7 +94,7 @@ hu.ctx.onPanic=f=>{panicFns.push(f);};
 panic=on=>panicFns.forEach(f=>f(on));
 let feed,off=0;
 const source={create(s,fn){feed=fn;return {start(){},stop(){off++;}};}};
-hu.ctx.background=require(path.join(js,'recorder')).create(hu.ctx,()=>t,()=>1700000000000+t,source);
+hu.ctx.background=require(path.join(js,'recorder')).create(hu.ctx,()=>t,()=>1797836400000+t,source);
 hu.ctx.signals={
     loadConfig(name){return sample.interfaces[name];},
     async watch(name,id,h,log,opts){
@@ -206,6 +207,27 @@ async function main(){
     active=true;visible('MAIN',true);await draw(10,'running');
     await press('BTN_SUITE');for(let i=0;i<16;i++)await settle();
     await draw(2600,'suite-running');await press('updates','suite-updates');
+    await press('overview');await press('health');
+    for(let i=0;i<12;i++){
+        t+=310000;
+        const n=[65,71,79,80,74,82,88,92,94,83,89,91][i];
+        feed('oil',n-12);feed('oil',n+4);feed('oil',n);
+        feed('rpm',790);feed('coolant',87);feed('odo',280000+i);
+        feed('atf',75);feed('selector',1);feed('soc12',74-i);
+        feed('outside',-3.5);feed('modeDR',1);feed('modePS',0);
+        feed('heatDR',2);feed('heatPS',0);feed('heatDRR',0);feed('heatPSR',1);
+        feed('ventDR',0);feed('ventPS',0);feed('massageDR',1);feed('strengthDR',2);
+        assert(hu.ctx.background.diagnostic({dde:'ok',egs:'ok',values:{
+            soot:3.74+i*.8,ash:21.33,since:160+i*6,average:368.49,regen:0,atf:74}}));
+    }
+    await draw(1500,'health-engine');await press('metric-oil','health-trend');
+    await press('older10');await press('earlier');assert(!hit('earlier'));
+    await press('later');await press('newest');await press('all');
+    for(const id of ['battery','climate','gear','seats','dpf'])await press('section-'+id,'health-'+id);
+    await press('metric-soot','health-soot');await press('all');
+    await press('measure','health-no-link');
+    await press('section-seats');await press('more','health-seats2');await press('less');
+    await press('record');
     await press('BTN_TRIPS');
     await press('sub1','style');await press('sub2');
     for(let i=1;i<channels.length;i++)await press('after',i===9?'map':i===3?'seatmap':null);

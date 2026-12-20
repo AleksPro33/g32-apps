@@ -116,7 +116,8 @@ async function test(){
     const before=check.snapshot();
     eq(before.counts[at('knob')],[4,1,1]);eq(before.counts[0][2],1);
     eq(before.all.length,SLOTS);await check.off();
-    const files=fs.readdirSync(dir);eq(files.length,SLOTS+1);
+    const files=fs.readdirSync(dir);eq(files.filter(f=>!f.startsWith('lab-health-')).length,SLOTS+1);
+    assert(files.some(f=>f.startsWith('lab-health-')));
     for(const f of files){
         const p=path.join(dir,f);assert(fs.statSync(p).size<=MAX);
         assert(!fs.readFileSync(p,'utf8').includes('PRIVATE'));

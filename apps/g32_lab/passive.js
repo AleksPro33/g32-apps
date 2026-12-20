@@ -93,7 +93,7 @@ channel('knob','Кнопка iDrive','de.bmw.infotainment.controlelements.FrontC
     enumeration(member(v,'frontRotaryEncoderPushButton'),{0:0,1:1,2:2,KEINE_BETAETIGUNG:0,DREHGEBER_KURZ_GEDRUECKT:1,DREHGEBER_LANG_GEDRUECKT:2}));
 Object.freeze(channels);
 
-function create(signals,onValue,onState) {
+function create(signals,onValue,onState,extra) {
     let current = null, released = Promise.resolve();
     const close = sub => Promise.resolve().then(() => sub.shutdown()).catch(() => {});
     async function watch(s,iface) {
@@ -106,7 +106,7 @@ function create(signals,onValue,onState) {
             row.status = code;
             onState(row.key,code);
         }
-        for (const c of channels) {
+        for (const c of s.channels) {
             if (c.iface !== iface) continue;
             const row = {key:c.key, subscription:'waiting'};
             const def = fields && fields[c.field];
@@ -114,13 +114,15 @@ function create(signals,onValue,onState) {
                 state(row,'missing');
                 continue;
             }
-            rows[c.field] = row;
+            (rows[c.field] || (rows[c.field]=[])).push(row);
             state(row,'waiting');
+            const previous=handlers[c.field];
             handlers[c.field] = value => {
+                if(previous)previous(value);
                 if (current !== s || blocked) return;
                 let n;
-                try { n = decoders[c.key](value); } catch (_) { n = null; }
-                if (!Number.isFinite(n) || n < 0 || n > 65535) {
+                try { n = (c.decode||decoders[c.key])(value); } catch (_) { n = null; }
+                if (!Number.isFinite(n) || (c.decode ? n<c.min||n>c.max : n<0||n>65535)) {
                     row.last = undefined;
                     return state(row,'invalid');
                 }
@@ -136,18 +138,18 @@ function create(signals,onValue,onState) {
             const next = code === 'error' || code === 'offline' ? code : null;
             if (next === blocked) return;
             blocked = next;
-            for (const field of Object.keys(rows)) {
-                const row = rows[field];
+            for (const field of Object.keys(rows)) for(const row of rows[field]) {
                 row.last = undefined;
                 state(row,blocked || row.subscription);
             }
         }
         function onSubscription(field,code) {
             if (current !== s || !own(rows,field)) return;
-            const row = rows[field];
-            row.subscription = code === 'ok' ? 'listening' : code === 'skipped' ? 'missing' :
-                code === 'failed' ? 'error' : 'waiting';
-            if (!blocked && row.status !== 'invalid') state(row,row.subscription);
+            for(const row of rows[field]){
+                row.subscription = code === 'ok' ? 'listening' : code === 'skipped' ? 'missing' :
+                    code === 'failed' ? 'error' : 'waiting';
+                if (!blocked && row.status !== 'invalid') state(row,row.subscription);
+            }
         }
         try {
             const sub = await signals.watch(iface,'1',handlers,null,{manualRead:true,onService,onSubscription});
@@ -160,8 +162,8 @@ function create(signals,onValue,onState) {
     }
     function start() {
         if (current) return current.ready;
-        const s = current = {subs:[]};
-        const ifaces = Array.from(new Set(channels.map(c => c.iface)));
+        const s = current = {subs:[],channels:extra?channels.concat(extra()):channels};
+        const ifaces = Array.from(new Set(s.channels.map(c => c.iface)));
         s.ready = released.then(() => Promise.all(ifaces.map(iface => watch(s,iface))));
         return s.ready;
     }

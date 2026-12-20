@@ -21,6 +21,7 @@ mgu.run({
         trips.ready.then(refresh);
         s.manualClosing=false;
         const usable=()=>shown&&ui.isVisible('MAIN')&&(!ui.hasFocus||ui.hasFocus('MAIN'))&&!s.panic;
+        s.condition=require('./health-screen').create(ctx,trips,()=>s.page===5&&usable(),refresh);
         const connection=receiver.create(ctx.signals,(i,v,kind)=>{
             if(s.session&&usable())s.session.accept(i,v,kind,now());
         },(i,code)=>{
@@ -61,6 +62,7 @@ mgu.run({
         function page(index){
             if(index<0||index>=view.menu.length||!usable())return;
             if(index!==0 && s.session)finish('stopped');
+            s.condition.cancel();
             if(index===4)s.suite.start();else s.suite.stop();
             s.page=index;s.detail=null;s.step=-1;
             if(index===1&&!s.cat)loadCatalog();
@@ -118,7 +120,11 @@ mgu.run({
                     if(/^row[0-4]$/.test(key))s.detail=rows[s.offset+Number(key.slice(-1))]||null;
                     if(/^move-?\d+$/.test(key))s.offset=Math.max(0,Math.min(5*Math.floor(Math.max(0,rows.length-1)/5),s.offset+Number(key.slice(4))));
                 }
+            }else if(s.page===5){
+                if(key==='record'){s.sub=0;return page(3);}
+                s.condition.act(key);
             }else if(s.page===4){
+                if(key==='health')return page(5);
                 if(key==='trips'){s.sub=0;return page(3);}
                 s.suite.act(key);
             }else if(s.page===3){
@@ -155,13 +161,14 @@ mgu.run({
             refresh();
         }
         function suspend(reason){
+            s.condition.cancel();
             s.suite.stop();
             finish(reason);
             if(s.loading){++catJob;s.loading=false;}
             revision++;targets=[];focus=-1;dirty=true;
         }
         ctx.onTab(page);
-        ['BTN_FIND','BTN_CATALOG','BTN_RECORDS','BTN_TRIPS','BTN_SUITE'].forEach((id,i)=>{
+        ['BTN_FIND','BTN_CATALOG','BTN_RECORDS','BTN_TRIPS','BTN_SUITE','BTN_HEALTH'].forEach((id,i)=>{
             ui.onClick(id,()=>page(i));ctx.hideButton(id);
         });
         ui.onClick('BTN_CYCLE',()=>{if(targets.length)focus=(focus+1)%targets.length;redraw();});
@@ -193,7 +200,7 @@ mgu.run({
                     if(e.time-saveAt>=15000&&e.rec.trace.length)checkpoint();
                 }
             }
-            if(!dirty&&t-last<(s.session?240:s.page===3?750:2500))return;
+            if(!dirty&&t-last<(s.session?240:s.page===3||s.page===5?750:2500))return;
             dirty=false;last=t;
             if(s.page===4&&usable())s.suite.poll();
             const cv=ctx.canvas(1600,520);
@@ -202,7 +209,7 @@ mgu.run({
             targets=cv.own?[]:cv.targets;
             if(focus>=targets.length)focus=-1;
             if(focus>=0){const q=targets[focus];cv.strokeRoundRect(q.x,q.y,q.w,q.h,10,3,'#e1fbff');}
-            frame(cv,ctx.theme(),view.menu,s.page,[{text:'G32 Lab  0.3.0',color:'#60dfd4'},
+            frame(cv,ctx.theme(),view.menu,s.page,[{text:'G32 Lab  0.4.0',color:'#60dfd4'},
                 {text:s.session?'Проверка':trips.running()?'Запись включена':'Только чтение',color:s.session||trips.running()?'#ff9679':'#a2bbcf'}]);
             return ui.image('MAIN_GFX',cv);
         });

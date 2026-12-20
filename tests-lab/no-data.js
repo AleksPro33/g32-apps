@@ -43,6 +43,9 @@ async function press(id){
 }
 async function test(){
     await trips.ready;hu.start();capture='record';await draw();shows('Начать сбор данных');
+    capture='health-empty';await press('BTN_HEALTH');shows('Двигатель');
+    await press('section-dpf');shows('Сажевый фильтр');assert(!hit('measure')&&!hit('metric-soot'));
+    await press('record');assert(!trips.running());
     await press('BTN_SUITE');for(let i=0;i<15;i++)await settle();
     capture='suite-overview';await draw(3000);shows('0 из 36');shows('Выключен');
     capture='suite-tools';await press('tool');shows('Comfort');shows('Нет файла');

@@ -1,8 +1,8 @@
 {
   "id": "g32_lab",
   "title": "G32 Lab",
-  "description": "Моя G32 · версии и связь со службами, сигналы BMW, проверка кнопок и локальный журнал поездок по выбору владельца.",
-  "version": "0.3.0",
+  "description": "Моя G32 · история двигателя, АКПП, сажевого фильтра, АКБ 12 В, климата и кресел. Локальный сбор по выбору владельца, отдельное чтение DDE и EGS на экране.",
+  "version": "0.4.0",
   "autostart": true,
   "vendor": "custom",
   "loggingId": "G3LB",
@@ -21,7 +21,8 @@
       "statusSeatHeatingDRR": "rs",
       "statusSeatHeatingPSR": "rs",
       "statusSeatClimateDR": "s",
-      "statusSeatClimatePS": "s"
+      "statusSeatClimatePS": "s",
+      "statusACFunctionsAvailibility": "s"
     },
     "de.bmw.infotainment.vehicle.Vehicle2": {
       "_optional": "Скорость автомобиля",
@@ -40,11 +41,50 @@
       "statusPushButtonMSA2": "s"
     },
     "de.bmw.infotainment.vehicle.CDS": {
-      "_optional": "Стояночный тормоз",
-      "statusHandBrake": "s"
+      "_optional": "Стояночный тормоз, двигатель и заряд АКБ 12 В",
+      "statusHandBrake": "s",
+      "statusEngineSpeed2": "s",
+      "statusEngineTemperature": "s",
+      "statusBattery2": "s"
     },
     "de.bmw.infotainment.controlelements.FrontCCU": {
       "statusRotaryEncoderState": "rs"
+    },
+    "de.bmw.infotainment.KombiIF": {
+      "_optional": "Сигналы для истории состояния G32",
+      "statusRangeTankStatus": "s"
+    },
+    "de.bmw.infrastructure.VehicleInformation": {
+      "_optional": "Сигналы для истории состояния G32",
+      "statusGearboxDrive": "s"
+    },
+    "de.bmw.infrastructure.analytics.BasicDataSet": {
+      "_optional": "Сигналы для истории состояния G32",
+      "basicDataSet": "s"
+    },
+    "de.bmw.infrastructure.EnvironmentalInformation": {
+      "_optional": "Сигналы для истории состояния G32",
+      "ExteriorTemperature": "s"
+    },
+    "de.bmw.infotainment.misc.ComfortFunction2": {
+      "_optional": "Сигналы для истории состояния G32",
+      "statusSeatMassageFL": "s",
+      "statusSeatMassageFR": "s"
+    },
+    "de.bmw.infrastructure.VehicleCondition": {
+      "_optional": "Проверка состояния автомобиля до и во время ручного чтения блоков",
+      "VehicleCondition": "s",
+      "vehicleConditionNoCrc": "s"
+    },
+    "com.harman.infotainment.systemfunctions.tasu.tasu.InternalTasu": {
+      "_optional": "Ручное чтение DDE и EGS",
+      "_instances": "SystemFunctionsInternalTasuInst1",
+      "_methods": [
+        "sendTasuRequest"
+      ],
+      "_broadcasts": [
+        "sendTasuResponse"
+      ]
     }
   },
   "screens": [
@@ -74,6 +114,10 @@
           "Моя G32"
         ],
         [
+          "BTN_HEALTH",
+          "Состояние"
+        ],
+        [
           "BTN_CYCLE",
           "Выбор"
         ],
@@ -84,5 +128,8 @@
       ]
     }
   ],
-  "settings": []
+  "settings": [],
+  "config": {
+    "readOnly": true
+  }
 }

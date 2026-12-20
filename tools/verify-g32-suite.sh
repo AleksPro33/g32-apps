@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 node tools/g32-suite.js
 if [[ -n "${G32_PREVIEW:-}" ]]; then mkdir -p "$G32_PREVIEW"; fi
 python3 kit/tools/build.py g32_lab --language ru --preview-only
-for f in tests-lab/{catalog,driving,link-state,model,passive,receiver,recorder,suite,preview}.js; do
+for f in tests-lab/{catalog,driving,link-state,model,passive,receiver,recorder,suite,health-signals,health,health-diag,preview}.js; do
     echo "$f"
     node "$f"
 done

@@ -34,7 +34,8 @@ function draw(c,s,ui){
         const vpn=v.links.vpn.split(' · ');
         tile(5,'Tailscale',vpn.length>1?vpn[vpn.length-2]:vpn[0],vpn.length>1?'Соединение не проверено':'Статус сокета');
         button('trips','К сбору данных',341,451,306,60);
-        txt('Проверка версий не запускает сбор и установку',1560,489,22,muted,902,'right');
+        button('health','История состояния',665,451,343,60);
+        txt('Сбор включается отдельно',1560,489,22,muted,527,'right');
         return;
     }
     const list=s.suite.list(),updates=v.group==='updates';
