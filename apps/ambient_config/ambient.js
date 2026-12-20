@@ -135,6 +135,7 @@ class Ambient extends EventEmitter {
 
     /* A status of the ambient light. */
     colour(v) {
+        this.emit('lightSample',v);
         const n = slotOf(v && v.statusMenuAmbientePanoramicRoofInteriorLighting);
         if (n === null || n === this._slot) return;
         this._slot = n;

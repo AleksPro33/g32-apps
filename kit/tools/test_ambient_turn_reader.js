@@ -24,11 +24,12 @@ async function rig(fields,on){
         ms=end;
     };
     const result={available:true,proxy:{getValue(name,timeout){
-        assert.strictEqual(timeout,400);
+        if(on!==false && (name===f||name===g))assert(timeout===400 || timeout===3000);
+        else assert.strictEqual(timeout,3000);
         calls.push(name);
         const v=values[name];
         if(v instanceof Error)throw v;
-        return typeof v==='function'?v():Promise.resolve(v);
+        return typeof v==='function'?v(timeout):Promise.resolve(v);
     }}};
     const signals={loadConfig:()=>({fields}),watch(iface,id,h,logger,opts){
         assert.strictEqual(opts.manualRead,true);
@@ -75,7 +76,7 @@ async function run(){
     eq(b.snap().vehicle.sample,'statusIndicatorLeft = "EIN"');
     eq(b.snap().rows[2].access.error,'Error: denied 42');
     const fixed=b.snap();
-    b.s.monitor.clear();eq(b.snap().vehicle.reads,0);eq(fixed.vehicle.reads,1);
+    b.s.monitor.clear();eq(b.snap().vehicle.reads,0);eq(fixed.vehicle.reads,4);
     await b.advance(2000);eq(b.pending.size,0);
     const c=await rig({[f]:both});
     let finish;
@@ -113,6 +114,51 @@ async function run(){
     eq(z.snap().rows[0].status,'readError');
     z.values[f]=8;await z.advance(3200);eq(z.snap().rows[0].status,'read');
     eq(z.snap().rows[0].access.readError,null);eq(z.s.side,'right');
+    // A slow timing getter cannot hold up immediate direction reads or overwrite
+    // a newer notification. Keep the simulated diagnostic screen visible.
+    const slow=await rig({[f]:get,statusIndicate:get,[vehicle]:get});
+    let done;
+    slow.values[f]=8;
+    slow.values[vehicle]={lights:{unknown:[false,0]}};
+    slow.values.statusIndicate=()=>new Promise(resolve=>{done=resolve;});
+    const keep=async ms=>{
+        while(ms>0){
+            slow.s.reader.diagnostic(true);
+            await slow.advance(Math.min(ms,500));
+            ms-=500;
+        }
+    };
+    await keep(1000);
+    eq(slow.c._turn,'right');
+    slow.values[vehicle].lights.unknown[1]=1;slow.values[f]=0;
+    await keep(500);eq(slow.s.side,null);
+    slow.values[vehicle].lights.unknown[1]=0;
+    await keep(1480);
+    eq(slow.calls.filter(x=>x==='statusIndicate').length,1);
+    done({statusIndicateDirection:2});await new Promise(resolve=>setImmediate(resolve));
+    eq(slow.snap().rows[3].access.reads,1);eq(slow.s.side,null);
+    eq(slow.snap().fields.changed.some(r=>r.path.endsWith('unknown[1]') && r.returns===1),true);
+    await keep(3500);
+    done(2);await new Promise(resolve=>setImmediate(resolve));eq(slow.snap().rows[3].access.readError,'Ответ позже 3000 мс');
+    await keep(3200);slow.cd.statusIndicate(1);done(2);await new Promise(resolve=>setImmediate(resolve));
+    eq(slow.snap().rows[3].last.code,'1');
+    await keep(400);slow.s.monitor.clear();done(2);await new Promise(resolve=>setImmediate(resolve));
+    eq(slow.snap().rows[3].last,null);
+    await keep(200);slow.s.reader.diagnostic(false);done(2);await new Promise(resolve=>setImmediate(resolve));
+    eq(slow.snap().rows[3].last,null);
+    await keep(200);slow.c._away=true;slow.s.stop();slow.s.reader.update();done(2);await new Promise(resolve=>setImmediate(resolve));
+    eq(slow.snap().rows[3].last,null);eq(slow.pending.size,0);
+    const retry=await rig({[f]:get});
+    const delays=[];
+    retry.values[f]=timeout=>{
+        delays.push(timeout);
+        if(timeout===400)throw Error('fast timeout');
+        return Promise.resolve(7);
+    };
+    retry.s.reader.diagnostic(true);
+    await retry.advance(900);
+    eq(delays,[400,3000]);eq(retry.s.side,null);
+    eq(retry.snap().rows[0].left.code,'7');eq(retry.c._turn,undefined);
     console.log('PASS direct turn reader: '+checks+' checks');
 }
 run().catch(e=>{console.error(e);process.exitCode=1;});

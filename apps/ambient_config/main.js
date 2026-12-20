@@ -101,6 +101,8 @@ function strobeOptions(settings, strobe, fromLever) {
 async function background(bg) {
     const { settings, signals, log } = bg;
     const ambient = new Ambient({ settings, signals, log });
+    const scan=new (require('./turn-fields').TurnFields)();
+    ambient.on('lightSample',value=>scan.observe(5,value,Date.now()));
     await ambient.start();
     const diag = await new Diag(signals, log).init();
     diag.quiet = true; diag.busyLog = false;
@@ -144,6 +146,7 @@ async function background(bg) {
     });
     signals.watch('de.bmw.infotainment.vehicle.Vehicle', '1', {
         statusDayNightChangeOver: (v) => {
+            scan.observe(6,v,Date.now());
             const x = v && typeof v === 'object' ? v.dayNightChangeOver : v, c = typeof x === 'string' ? DAY_NIGHT[x] : x;
             if (c === 1 || c === 2) control.night(c === 2);
         },
@@ -193,10 +196,21 @@ async function background(bg) {
         control.away(true);
     }, 30000);
     control.sync = new TurnSync(control);
+    control.sync.monitor.scan=scan;
+    for(const iface of ['de.bmw.infotainment.misc.ComfortFunctionIuK','de.bmw.infotainment.vehicle.Vehicle']){
+        control.sync.monitor.config({iface,signals});
+    }
     control.sync.watch(signals, log);
     vehicleWatch.then(result=>{
         control.sync.monitor.vehicle.group={signals,iface:vehicle,result,error:result && result.error};
         control.sync.reader.update();
+        const monitor=control.sync.monitor, def=monitor.definition(monitor.vehicle);
+        if(def && def.notifier && result && result.proxy && signals.on){
+            Promise.resolve(signals.on(result.proxy,'statusLightStatus',value=>{
+                if(!control._away && !control.sync.reader.closed)
+                    monitor.vehicleValue(value,control.sync.clock.now(),false);
+            },log)).catch(e=>{monitor.vehicle.failed=String(e).slice(0,200);});
+        }
     });
     signals.watch('de.bmw.body.DoorsWindowsRoofMirrors', '1', { CentralLockingSystemAndPanelStatus: (v) => control.doors(doorsOf(v)) }, log)
         .catch((e) => log.warn('doors: ' + (e && e.message || e)));
@@ -357,6 +371,10 @@ mgu.run({
         // A separate draft keeps ring gestures away from the cabin look and the settings file.
         let turnDraft = null, frontDraft = false, syncDraft = true, shiftDraft = 0, lastTiming;
         let diagnostic=null;
+        const leaveDiagnostic=()=>{
+            if(diagnostic)control.sync.reader.diagnostic(false);
+            diagnostic=null;
+        };
         const T0 = Date.now();
 
         const look = () => (editing ? control.modeLook(editing) || control.look() : control.look());
@@ -424,7 +442,7 @@ mgu.run({
         }
 
         function closeTurns() {
-            diagnostic=null;
+            leaveDiagnostic();
             if (drag) { clearTimeout(drag.timer); drag=null; }
             manualSide=0;
             turnDraft=null;
@@ -444,7 +462,7 @@ mgu.run({
         }
 
         function openTurns() {
-            diagnostic=null;
+            leaveDiagnostic();
             sliding = null;
             if (turnDraft) return redraw();
             if (page !== 1 || editing) page = HOME;
@@ -504,6 +522,10 @@ mgu.run({
             };
             require('./turn-diagnostics').draw(cv,{
                 row:state.row,snapshot:state.frame,frozen:!!state.frozen,history:state.history,
+                explore:state.explore,page:state.page||0,path:state.path,
+                openFields:mode=>update(()=>{state.explore=mode;state.page=0;state.path=null;})(),
+                inspect:path=>update(()=>{state.path=path;})(),
+                move:page=>update(()=>{state.page=page;})(),
                 access:state.access,
                 showAccess:update(()=>{state.access=!state.access;state.history=false;}),
                 select:i=>update(()=>{
@@ -511,7 +533,12 @@ mgu.run({
                     state.row=i;state.history=false;state.access=!!(a.error || a.readError);
                 })(),
                 toggle:update(()=>{state.access=false;state.history=!state.history;}),
-                back:update(()=>{if(state.row>=0)state.row=-1;else diagnostic=null;}),
+                back:update(()=>{
+                    if(state.path)state.path=null;
+                    else if(state.explore)state.explore=null;
+                    else if(state.row>=0)state.row=-1;
+                    else leaveDiagnostic();
+                }),
                 freeze:update(()=>{state.frozen=state.frozen?null:state.frame;}),
                 clear:update(()=>{sync.monitor.clear();state.frozen=null;})
             });
@@ -530,6 +557,7 @@ mgu.run({
                     if(drag){clearTimeout(drag.timer);drag=null;}
                     sliding=null;manualSide=0;
                     diagnostic={row:-1,frozen:null};
+                    control.sync.reader.diagnostic(true);
                     return render();
                 },
                 demo(side) {
@@ -1083,7 +1111,7 @@ mgu.run({
             sliding = null;
             if (drag) { clearTimeout(drag.timer); drag = null; }
             if (i < 0 || i >= tabs().length) return;
-            diagnostic=null;
+            leaveDiagnostic();
             leverDraft=null;
             demoSide = 0;
             manualSide = 0;

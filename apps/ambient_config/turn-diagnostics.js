@@ -43,8 +43,12 @@ function draw(cv,ui){
         cv.text(v,x,y,size,c,label);
     };
     cv.roundRect(0,36,1600,484,0,'#060a10');
-    cv.text(selected?selected.field:'Диагностика поворотников',30,79,31,white,label);
-    fit(selected?(selected.i<2?'Направление поворота':'Ритм ламп')+'   /   '+status[selected.status]:explain(s),
+    const scan=s.fields,all=ui.explore==='all';
+    const heading=ui.path?'Параметр BMW':ui.explore?(all?'Все поля света':'Поиск изменений'):
+        selected?selected.field:'Диагностика поворотников';
+    const stats='Полей '+scan.all.length+'   ·   Со значением '+scan.seen+'   ·   Изменились '+scan.changed.length;
+    cv.text(heading,30,79,31,white,label);
+    fit(ui.explore?stats+(scan.limited?'   ·   Список ограничен':''):selected?(selected.i<2?'Направление поворота':'Ритм ламп')+'   /   '+status[selected.status]:explain(s),
         497,77,820,24,s.side?green:ice);
     cv.circle(1362,68,6,ui.frozen?gold:green);
     cv.text(ui.frozen?'Кадр зафиксирован':'Наблюдение',1381,76,21,ui.frozen?gold:green,label);
@@ -54,6 +58,59 @@ function draw(cv,ui){
         cv.card(22,y,1556,69,3,[[0,'#17212c'],[1,'#0e151e']]);
         return y;
     };
+    const button=(id,x,w,name,fn,active)=>{
+        keycap('diag-'+id,x,446,w,60,fn,active);
+        cv.text(name,x+w/2,485,24,!fn?'#78889a':active?ice:white,mid);
+    };
+    if(ui.explore){
+        const rows=all?scan.all:scan.changed;
+        const pages=Math.max(1,Math.ceil(rows.length/4)), page=Math.min(ui.page,pages-1);
+        const detail=ui.path && scan.all.find(r=>r.path===ui.path);
+        const val=x=>x===undefined?'—':x;
+        const split=(str,x,y,w,c)=>{
+            let a=0,b=str.length+1;
+            while(a+1<b){const m=(a+b)>>1;if(cv.textWidth(str.slice(0,m),21,label)<w)a=m;else b=m;}
+            fit(str.slice(0,a),x,y+29,w,21,c);
+            if(a<str.length)fit(str.slice(a),x,y+55,w,21,dim);
+        };
+        if(detail){
+            title(44,'Путь и значения');
+            fit('Изменений '+detail.count+'    ·    Возвратов к исходному '+detail.returns,410,123,1110,21,dim);
+            const values=[['Поле BMW',detail.path],['Исходное',val(detail.first)],
+                ['Предыдущее',val(detail.previous)],['Последнее',val(detail.last)]];
+            values.forEach((v,i)=>{
+                const y=card(i);
+                cv.text(v[0],44,y+41,23,white,label);
+                split(v[1],314,y,1220,i===3?green:ice);
+            });
+        }else if(!rows.length){
+            cv.text(all?'Нет доступных описаний и значений':scan.seen?'Изменений пока нет':'Ждём значения BMW',800,223,32,white,mid);
+            cv.text(all?'Поля появятся после ответа автомобиля':'На стоянке включите поворотник и выключите его',800,280,25,ice,mid);
+            cv.text('Поиск идёт автоматически. Экранные пробы не учитываются.',800,331,21,dim,mid);
+        }else{
+            title(44,'Поле BMW');title(811,'Было');title(1080,'Сейчас');title(1350,'Изменений');
+            rows.slice(page*4,page*4+4).forEach((r,i)=>{
+                const y=card(i),k=r.path.indexOf('.',r.path.indexOf('.')+1);
+                target('diag-field-'+i,22,y,1556,69,()=>ui.inspect(r.path));
+                fit(k<0?r.path:r.path.slice(k+1),44,y+29,743,23,white);
+                fit(k<0?(r.access||'Данные BMW'):r.path.slice(0,k),44,y+55,743,18,dim);
+                fit(val(r.previous===undefined?r.first:r.previous),811,y+41,245,21,dim);
+                fit(r.seen?r.last:'Нет данных',1080,y+41,245,21,r.seen?ice:dim);
+                fit(String(r.count),1350,y+29,159,23,r.count?green:dim);
+                fit(r.returns?'Возвратов '+r.returns:r.seen?'Наблюдение':'По схеме',1350,y+55,173,18,dim);
+                cv.polyline([[1540,y+26],[1549,y+34],[1540,y+42]],3,dim);
+            });
+        }
+        button('back',22,237,detail?'К списку':'К источникам',ui.back,false);
+        button('freeze',270,282,ui.frozen?'Продолжить':'Зафиксировать',ui.freeze,true);
+        if(!detail){
+            button('filter',563,310,all?'Только изменения':'Все поля света',()=>ui.openFields(all?'changes':'all'),false);
+            button('prev',884,205,'Назад',page>0?()=>ui.move(page-1):null,false);
+            cv.text((page+1)+' / '+pages,1227,485,24,white,mid);
+            button('next',1367,211,'Далее',page+1<pages?()=>ui.move(page+1):null,false);
+        }else fit('Изменение само по себе не подтверждает направление поворота',600,484,960,22,dim);
+        return;
+    }
     if(!selected){
         title(44,'Источник BMW');title(423,'Приём');title(730,'Последнее значение');
         title(1092,'Левый · код');title(1324,'Правый · код');
@@ -88,13 +145,13 @@ function draw(cv,ui){
         title(44,'Доступ к сигналам');title(420,'Состояние и последняя ошибка');
         line(0,'Подписка','Событий '+a.events,a.error ||
             (a.events?'Получены уведомления BMW':a.notifier?'Уведомления предусмотрены конфигурацией':'В описании поля нет уведомлений'),!!a.error);
-        line(1,'Прямое чтение','Чтений '+a.reads,a.readError ||
+        line(1,'Прямое чтение','Чтений '+a.reads+(selected.i>=2?'  ·  до 3000 мс':''),a.readError ||
             (!a.getter?'В описании поля нет чтения':a.available===false?'Сервис недоступен':
             a.reads?'Получен ответ BMW':'Ожидание ответа BMW'),!!a.readError);
         line(2,selected.i<2?'Направление':'Ритм ламп','Последнее значение',
             selected.last?selected.last.key+' = '+selected.last.code:
             selected.i<2?'Проверяем activeFunctionIndicateDirection и controlIndicateDirection':'Без направления лампы не запускают мигание');
-        line(3,'Vehicle2 · проверка','statusLightStatus  ·  Чтений '+v.reads,
+        line(3,'Vehicle2 · проверка','Чтений '+v.reads+'  ·  Событий '+v.events,
             v.readError||v.error||v.sample||(!v.getter?'Чтение недоступно':v.available===false?'Сервис недоступен':'Ожидание ответа BMW'),!!(v.error||v.readError));
     }else{
         title(44,ui.history?'Последние изменения':'Событие');title(368,'Обработка');title(752,'Исходные данные BMW');
@@ -119,15 +176,14 @@ function draw(cv,ui){
             fit(raw.slice(split),752,y+55,793,20,dim);
         });
     }
-    const button=(id,x,w,name,fn,active)=>{
-        keycap('diag-'+id,x,446,w,60,fn,active);
-        cv.text(name,x+w/2,485,24,active?ice:white,mid);
-    };
     button('back',22,327,selected?'Все источники':'К настройкам',ui.back,false);
     button('freeze',360,336,ui.frozen?'Продолжить':'Зафиксировать',ui.freeze,true);
     if(!selected)button('clear',707,300,'Сбросить данные',ui.clear,false);
     else button('history',707,300,ui.history?'По сторонам':'История значений',ui.toggle,false);
     if(selected)button('access',1018,560,ui.access?'Значения по сторонам':'Доступ и ошибки',ui.showAccess,ui.access);
-    else cv.text(ui.frozen?'На экране снимок · приём данных продолжается':'Нажмите на строку для проверки доступа и ошибок',1570,483,21,dim,right);
+    else {
+        button('all',1018,247,'Все поля',()=>ui.openFields('all'),false);
+        button('search',1276,302,'Изменения · '+scan.changed.length,()=>ui.openFields('changes'),true);
+    }
 }
 module.exports={draw,describe,explain};

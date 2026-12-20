@@ -2,6 +2,7 @@
 // Bounded diagnostics. Keep transport errors separate from actual BMW values.
 const fields=['StatusFunctionsIndicators','StatusFunctionsIndicators2','Indicators','statusIndicate'];
 const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
+const {TurnFields}=require('./turn-fields');
 function errorText(e){
     const text=e && typeof e==='object' ?
         [e.code,e.errno,e.message||e.reason||e.description||e.name].filter(x=>x!=null).join(' · ') || 'Нет описания ошибки' : String(e);
@@ -27,13 +28,16 @@ class TurnMonitor {
     constructor(){
         this.rows=fields.map((field,i)=>({field,i}));
         this.vehicle={field:'statusLightStatus',i:4};
+        this.scan=new TurnFields();
         this.clear();
     }
     clear(){
+        this.scan.reset();
         this.generation=(this.generation||0)+1;
         for(const row of this.rows.concat(this.vehicle)){
             row.count=0; row.last=row.left=row.right=row.both=row.other=null;
             row.events=row.reads=0;
+            row.retry=0;
             row.readError=row.sample=null;
             row.history=[];
         }
@@ -72,7 +76,10 @@ class TurnMonitor {
         if(!g.signals || typeof g.signals.loadConfig!=='function')return;
         try {
             const cfg=g.signals.loadConfig(g.iface);
-            if(cfg && cfg.fields && !Array.isArray(cfg.fields))g.fields=cfg.fields;
+            if(cfg && cfg.fields && !Array.isArray(cfg.fields)){
+                g.fields=cfg.fields;
+                this.scan.describe(g.iface.split('.').pop(),g.fields);
+            }
         }catch(e){g.noConfig=errorText(e);}
     }
     definition(row){
@@ -81,8 +88,15 @@ class TurnMonitor {
         this.config(g);
         return g.fields && g.fields[row.field];
     }
+    vehicleValue(value,now,read){
+        const r=this.vehicle;
+        if(!read){r.serial=(r.serial||0)+1;r.events++;}
+        r.sample=this.scan.observe(4,value,now)||'Нет полей поворотника в ответе';
+    }
     record(i,v,key,value,side,reason,time,read){
         const row=this.rows[i];
+        this.scan.observe(i,v,time);
+        if(!read)row.serial=(row.serial||0)+1;
         const event={time,side,reason,key,read:!!read,code:display(value),raw:details(v,key)};
         row.count++;
         if(!read)row.events++;
@@ -124,7 +138,7 @@ class TurnMonitor {
             field:r.field,i:r.i,status:this.status(r),count:r.count,access:this.access(r),
             last:r.last,left:r.left,right:r.right,both:r.both,other:r.other,history:r.history.slice()
         }));
-        return {now,rows,vehicle:this.access(this.vehicle),side:sync.side,away:!!c._away,enabled:sync.settings.get('turnGlow')===true,
+        return {now,rows,vehicle:this.access(this.vehicle),fields:this.scan.snapshot(),side:sync.side,away:!!c._away,enabled:sync.settings.get('turnGlow')===true,
             held:!!(lights && lights.held),blind:!!(lights && lights.blind)};
     }
 }
