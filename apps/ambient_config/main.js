@@ -7,7 +7,7 @@
  *                  brightness, and the car from above lit as the car is; Original colour gives the light back
  *   Animations     Solid, Breathing, Rainbow, Smooth fade, Colour wave, how fast, shown moving on the car picture;
  *                  Turn signal glow (that side's door lines blink in a chosen colour), Open door red (its line blinking) and
- *                  Hazard red (every light pulses red while the hazards are on), each off until switched on
+ *                  Hazard red (red pulse while the hazards are on), each off until switched on
  *   Driving modes  for each driving mode the car has: Choose colour (the Colour and Animations tabs change that mode's
  *                  look until Done), the animation button stepping through them, or Original colour (BMW's); with
  *                  nothing chosen, the Colour tab's colour; welcome sweep, Sport pulse, Redline's shift flash
@@ -190,7 +190,7 @@ async function background(bg) {
         if (key === 'nightDim' || key === 'dayOff') control.night(null);
         if (key === 'decorWith') { S.setDecor(settings.get('decorWith')); lights.redraw(); }
         if (key === 'follow') control.apply();
-        if (key === 'turnGlow' || key === 'turnRgb' || key === 'doorRed' || key === 'hazardRed' || key === 'drive' || key === 'blinkBoth' || key === 'footwellDoor' || key === 'footwellCar') control.signals();
+        if (key === 'turnGlow' || key === 'turnRgb' || key === 'turnFrontOnly' || key === 'doorRed' || key === 'hazardRed' || key === 'drive' || key === 'blinkBoth' || key === 'footwellDoor' || key === 'footwellCar') control.signals();
         if (key === 'doorCar') control.carDoorSetting();
     });
     const others = new Others({ log }).start();
@@ -308,7 +308,7 @@ mgu.run({
         // editing: null (the driver's own look) or a driving mode whose look the Colour and Animations tabs change
         let page = 0, part = 'all', dirty = true, editing = null;
         // A separate draft keeps ring gestures away from the cabin look and the settings file.
-        let turnDraft = null, syncDraft = true, shiftDraft = 0, lastTiming;
+        let turnDraft = null, frontDraft = false, syncDraft = true, shiftDraft = 0, lastTiming;
         const T0 = Date.now();
 
         const look = () => (editing ? control.modeLook(editing) || control.look() : control.look());
@@ -405,14 +405,19 @@ mgu.run({
             G.panel(cv, t, 572, 44, 1004, 468, 'Quick colours');
             QUICK.forEach(([name, value], i) => {
                 const rgb = name === 'Green' ? GLOW : value;
-                const x = 598 + i % 5 * 194, y = 104 + Math.floor(i / 5) * 124;
+                const x = 598 + i % 5 * 194, y = 98 + Math.floor(i / 5) * 90;
                 const selected = S.hex(rgb) === S.hex(turnDraft);
-                cv.roundRect(x, y, 176, 108, 8, withAlpha(rgb, selected ? 0.22 : 0.07));
-                cv.roundRect(x + 12, y + 12, 152, 46, 5, rgb);
-                cv.text(name, x + 88, y + 90, 22, t.text, { align: 'center' });
-                if (selected) cv.strokeRoundRect(x, y, 176, 108, 8, 2, rgb);
-                cv.target(x, y, 176, 108, () => setRgb(rgb), 'turn-' + name, 8);
+                cv.roundRect(x, y, 176, 78, 8, withAlpha(rgb, selected ? 0.22 : 0.07));
+                cv.roundRect(x + 12, y + 9, 152, 32, 5, rgb);
+                cv.text(name, x + 88, y + 67, 22, t.text, { align: 'center' });
+                if (selected) cv.strokeRoundRect(x, y, 176, 78, 8, 2, rgb);
+                cv.target(x, y, 176, 78, () => setRgb(rgb), 'turn-' + name, 8);
             });
+            cv.text('Blinking doors', 598, 317, 23, t.text);
+            G.segment(cv, t, 896, 282, 654, 56, [
+                { label: 'Front doors only', key: 'turn-front', on: frontDraft, run: () => { frontDraft = true; return redraw(); } },
+                { label: 'Front and rear doors', key: 'turn-all', on: !frontDraft, run: () => { frontDraft = false; return redraw(); } },
+            ]);
             G.button(cv, t, 598, 352, 288, 54, syncDraft ? 'Turn sync on' : 'Turn sync off', () => {
                 syncDraft = !syncDraft;
                 return redraw();
@@ -428,6 +433,7 @@ mgu.run({
             G.button(cv, t, 598, 424, 232, 60, 'Cancel colour', () => { turnDraft = null; return redraw(); }, { key: 'turn-cancel' });
             G.button(cv, t, 1254, 424, 296, 60, 'Save colour', () => {
                 if (!turnDraft) return;
+                if (frontDraft !== (settings.get('turnFrontOnly') === true)) settings.set('turnFrontOnly', frontDraft, 'user');
                 if (S.hex(turnDraft) !== S.hex(control.turnColour())) settings.set('turnRgb', turnDraft, 'user');
                 if (shiftDraft !== shiftOf(settings.get('turnShift'))) settings.set('turnShift', shiftDraft, 'user');
                 if (syncDraft !== (settings.get('turnSync') !== false)) settings.set('turnSync', syncDraft, 'user');
@@ -519,8 +525,9 @@ mgu.run({
             cv.text('Colours: on the Colour tab', x, 214, 18, t.dim);
             if (editing) return editBar(cv, t, x);
             G.button(cv, t, x, 240, 180, 48, 'Original colour', () => { control.carColour(); return redraw(); }, { primary: !control.on(), key: 'car2' });
-            G.button(cv, t, x + 192, 240, 208, 48, 'Blink colour', () => {
+            G.button(cv, t, x + 192, 240, 208, 48, 'Colour and doors', () => {
                 turnDraft = control.turnColour().slice();
+                frontDraft = settings.get('turnFrontOnly') === true;
                 syncDraft = settings.get('turnSync') !== false;
                 shiftDraft = shiftOf(settings.get('turnShift'));
                 return redraw();

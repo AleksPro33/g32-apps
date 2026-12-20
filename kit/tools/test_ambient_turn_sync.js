@@ -144,6 +144,65 @@ check(m.at(0).bright === 100, 'writer frames do not change the synced phase');
 m.prefs.turnSync = false; m.sync.refresh();
 check(m.at(0).bright === 0, 'switching back restores writer timing immediately');
 
+// A front-only turn must not select a rear strip, a pillar or the dash even when
+// the corresponding front line was not found. Use real location names for both BDCs.
+function selected(r) {
+    return r.lights.lights.filter((l) => r.lights.at(l)).map((l) => l.loc);
+}
+function expectDoors(r, ids, msg) {
+    assert.deepStrictEqual(selected(r), ids, msg);
+    checks++;
+}
+for (const sync of [true, false]) {
+    const r = rig({ turnSync: sync, turnFrontOnly: true });
+    r.direction(7);
+    expectDoors(r, [5], 'G11 left front only');
+    r.direction(8);
+    expectDoors(r, [12], 'G11 right front only');
+    r.direction(1);
+    expectDoors(r, [5, 12], 'hazards on both front doors');
+    r.prefs.turnFrontOnly = false; r.control.signals();
+    expectDoors(r, [5, 9, 12, 16], 'both rows during hazards');
+    r.direction(7);
+    expectDoors(r, [5, 9], 'both rows on the left');
+    r.direction(8);
+    expectDoors(r, [12, 16], 'both rows on the right');
+    r.prefs.drive = 'rhd'; r.prefs.turnFrontOnly = true; r.control.signals();
+    expectDoors(r, [5], 'RHD right turn uses driver front');
+    r.prefs.blinkBoth = true; r.control.signals();
+    expectDoors(r, [5, 7], 'second strip does not enable rear doors');
+    r.prefs.hazardRed = true; r.direction(1);
+    expectDoors(r, [5, 7, 12], 'front-only red hazard');
+    check(r.at(0).rgb.join() === '255,0,0', 'red hazard colour');
+    r.prefs.turnFrontOnly = false; r.control.signals();
+    expectDoors(r, [5, 7, 9, 12, 16, 19], 'original red cabin mode');
+    r.prefs.turnFrontOnly = true; r.control.signals();
+    expectDoors(r, [5, 7, 12], 'front-only switch during red hazard');
+    r.direction(0);
+    expectDoors(r, [], 'cancellation releases all selected doors');
+}
+const front = rig({ turnFrontOnly: true });
+front.lights.lights = [5, 7, 9, 12, 16, 19, 25, 98, 99].map((id) => L.place(id));
+front.direction(7); front.lamp(1);
+expectDoors(front, [5], 'G05 front line only');
+front.prefs.blinkBoth = true; front.control.signals();
+expectDoors(front, [5, 98], 'G26 second front line only');
+front.advance(275); front.lamp(0);
+front.prefs.turnFrontOnly = false; front.control.signals();
+check(front.at(2).bright === 0 && front.sync.fall === 275, 'switch keeps the current unlit phase');
+front.advance(385); front.lamp(1);
+check(front.at(2).rgb.join() === '255,100,0', 'the rear rejoins with the same colour');
+front.prefs.doorRed = true; front.control.doors(['driver front', 'driver rear']);
+front.lights._phase = true;
+front.prefs.turnFrontOnly = true; front.control.signals();
+check(front.at(0).rgb.join() === '255,0,0' && front.at(2).rgb.join() === '255,0,0', 'both open-door warnings keep priority');
+front.control.doors([]);
+front.lights.lights = [9, 16, 19, 25].map((id) => L.place(id));
+expectDoors(front, [], 'missing front line never spills to the rear or dash');
+front.lights.lights = [7, 9, 19, 25].map((id) => L.place(id));
+expectDoors(front, [7], 'fallback is confined to the front door');
+front.control.stop();
+
 async function slow() {
     const queue = [], writes = [];
     const diag = { physical: (addr, sid, bytes) => new Promise((resolve) => {
@@ -163,6 +222,17 @@ async function slow() {
     check(queue.length === 1 && writes[writes.length - 1][3] === 0, 'first write completed after cancel is released');
     await finish(); h.lights.stop();
     check(!queue.length && !h.lights._last.size, 'no leftover command or retained lamp');
+    const r = rig({}, diag);
+    r.direction(7);
+    await finish();
+    check(writes[writes.length - 1][2] === 3, 'rear write is in flight');
+    r.prefs.turnFrontOnly = true; r.control.signals();
+    await finish();
+    const release = writes[writes.length - 1];
+    check(release[2] === 3 && release[3] === 0, 'release rear after its late acknowledgement');
+    await finish();
+    check(!queue.length && r.lights._last.size === 1 && r.lights._last.has(r.lights.lights[0]), 'front stays on');
+    r.direction(0); await finish(); r.lights.stop();
     console.log('ambient turn sync: ' + checks + ' checks passed');
 }
 slow().catch((err) => { console.error(err); process.exitCode = 1; });

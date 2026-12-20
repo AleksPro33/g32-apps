@@ -307,7 +307,8 @@ class Lights extends EventEmitter {
             // with no colour of ours on, those lights go back to the car's
             if (!this.scene && !this._overs.size) this._giveBack();
         } else {
-            this._overs.delete(key);
+            // Replacing a turn's door selection must not overtake a later open-door warning.
+            if (key !== 'turn' && key !== 'hazard') this._overs.delete(key);
             this._overs.set(key, { test, at, t0: this.now(), synced });
         }
         if (!this.scene && this._overs.size) this._releaseUnused();
