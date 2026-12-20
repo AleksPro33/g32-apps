@@ -96,9 +96,7 @@ function load(signals, callback, io = fs) {
             catch (_) { result = {state: 'format'}; }
             state = result.state;
         }
-        // Without a catalog only the installed profile can attest any rights.
-        if (state !== 'ok') result = {state, interfaces: 0,
-            rows: channels.map((q, index) => row(q.iface, q.field, access[index], access))};
+        if (state !== 'ok') result = {state, interfaces: 0,rows:[]};
         callback(result);
     }
     io.stat(PATH, (err, stat) => {

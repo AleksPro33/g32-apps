@@ -31,8 +31,9 @@ function open(dir) {
         if(!Array.isArray(src)||src.length>KEEP||!src.every(valid))throw Error('format');
         items=src;
     } catch(e) { if(e.code!=='ENOENT')locked=true; }
+    const measured=rec=>rec.trace.some(e=>e[2]!==null);
     function save(rec) {
-        if(!valid(rec))return false;
+        if(!valid(rec)||!measured(rec))return false;
         items=[rec].concat(items.filter(x=>x.id!==rec.id)).slice(0,KEEP);
         if(locked)return false;
         try {
@@ -44,7 +45,7 @@ function open(dir) {
             return true;
         }catch(e){failed=true;return false;}
     }
-    return {save,list:()=>items,next:()=>items.length?items[0].id+1:1,
+    return {save,list:()=>items.filter(measured),next:()=>items.length?items[0].id+1:1,
         warning:()=>locked?'Журнал повреждён или недоступен. Новые записи только в памяти.':
             failed?'Не удалось сохранить файл. Запись только в памяти.':''};
 }

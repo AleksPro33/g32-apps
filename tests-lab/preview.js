@@ -5,7 +5,6 @@ const {headUnit}=require('../kit/tools/hu-stub');
 process.env.MGU_RENDERER='software';
 const stage=path.resolve(__dirname,'../dist/g32_lab');
 const js=path.join(stage,'source/javascript');
-const dest=process.argv[2]&&path.resolve(process.argv[2]);
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'g32-lab-'));
 const model=require(path.join(js,'experiment'));
 const {iface,keys}=require(path.join(js,'receiver'));
@@ -51,13 +50,8 @@ catalog.load=(signals,fn)=>{
         createReadStream:(_,opts)=>fs.createReadStream(file,opts)
     }));
 };
-const hu=headUnit(stage,{fresh:true,dataDir:dir,image(name,image){
+const hu=headUnit(stage,{fresh:true,dataDir:dir,image(name){
     assert.strictEqual(name,'MAIN_GFX');frames++;
-    if(save&&dest){
-        image.roundRect(886,2,270,32,8,'#492e23');
-        image.text('Данные стенда',1021,26,21,'#ffd3a0',{literal:true,align:'center'});
-        fs.writeFileSync(path.join(dest,save+'.png'),image.png());
-    }
     save=null;
 }});
 const canvas=hu.ctx.canvas;
@@ -109,7 +103,16 @@ async function main(){
     await hu.ctx.background.ready;
     hu.start();await draw(1,'trips');await press('BTN_FIND','home');
     await press('BTN_CATALOG','catalog');
-    await press('row2','field');await press('back');await press('move5');await press('move-5');
+    await press('row2','field');await press('back');
+    for(let i=0;i<5;i++){
+        await press('row'+i);
+        if(hit('observe'))break;
+        await press('back');
+    }
+    await press('observe');assert(hit('heat')||hit('record'));
+    for(let i=0;i<channels.length&&hit('before');i++)await press('before');
+    await press('sub0');await press('BTN_CATALOG');
+    await press('move5');await press('move-5');
     for(let i=1;i<=5;i++)await press('group'+i);
     await press('refresh');assert.strictEqual(subscriptions,0);
     await press('BTN_RECORDS','empty');await press('new');
@@ -176,7 +179,6 @@ async function main(){
     for(let i=1;i<channels.length;i++)await press('after',i===9?'map':i===3?'seatmap':null);
     await press('sub3','events');await press('past');await press('recent');await press('sub0');await press('disable');
     assert.strictEqual(off,1);assert(!hu.ctx.background.snapshot().running);
-    if(dest)fs.writeFileSync(path.join(dest,'report.md'),'**Данные стенда. Искусственная поездка.**\n\n'+require('./report').report(dir)+'\n');
     console.log('OK: '+frames+' frames, 7 steps, 3 subscriptions closed, catalog, history, hidden, panic.');
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

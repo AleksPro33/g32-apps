@@ -2,7 +2,7 @@
   "id": "g32_lab",
   "title": "G32 Lab",
   "description": "Запись поездок по выбору владельца, карта сигналов BMW и проверка кнопок. Только чтение.",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "autostart": true,
   "vendor": "custom",
   "loggingId": "G3LB",
