@@ -22,6 +22,7 @@
  * the driver's side on a left-hand drive car.
  */
 const fs = require('fs');
+const { Parking } = require('./parking');
 
 const FLASH_FILE = process.env.MGU_AMBIENT_FLASH || '/dev/shm/mgu-ambient-flash.json';
 const FAVS = 6;
@@ -67,6 +68,9 @@ class Control {
         this.settings = o.settings; this.lights = o.lights; this.ambient = o.ambient; this.log = o.log;
         this._mode = null; this._night = false; this._away = false; this._shown = null; this._flashAt = 0; this._poll = null;
         this._turn = null; this._doors = [];
+        this.parking = new Parking(() => {
+            if (!this._away && this.settings.get('follow') !== false) this.apply();
+        });
         this._carDoors = {}; this._carDoorTimer = null; this._carDoorNo = false; this._carOwn = ''; this._fw = '';
     }
 
@@ -76,9 +80,15 @@ class Control {
     modeOriginal(m) { return this.settings.get('mode_' + m) === 'original'; }
     favs() { const f = this.settings.get('favs'); return Array.isArray(f) ? f.filter(valid).slice(0, FAVS) : []; }
 
-    /** The look on now (null: the car's colour), and why: 'mode' or 'own'. */
+    cabinUntilMoving() { return this.parking.cabin && this.settings.get('follow') !== false; }
+
+    /** The look on now. Never persist the temporary solid look over a saved effect. */
     target() {
         if (this._away) return { look: null, why: 'away' };
+        if (this.cabinUntilMoving()) {
+            return this.on() ? { look: Object.assign(this.look(), { kind: 'solid' }), why: 'cabin' }
+                : { look: null, why: 'car' };
+        }
         const follow = this.settings.get('follow') !== false && this._mode;
         if (follow && this.modeOriginal(this._mode)) return { look: null, why: 'mode' };
         const m = follow ? this.modeLook(this._mode) : null;
@@ -110,6 +120,7 @@ class Control {
         if (m === this._mode) return;
         const was = this._mode;
         this._mode = m;
+        if (this._away || this.cabinUntilMoving()) return;
         const t = this.target();
         if (m === 'sport' && was && was !== 'sport' && this.settings.get('sportPulse')) {
             this._show(Object.assign(copy(t.look || this.look()), { kind: 'pulse', then: t.look }));
@@ -123,6 +134,7 @@ class Control {
         on = !!on;
         if (on === this._away) return;
         this._away = on;
+        if (on) this.parking.reset();
         if (on && this.sync) this.sync.stop();
         if (this.sync && this.sync.reader) this.sync.reader.update();
         this.log.info('ambient: ' + (on ? 'the car is parked: the car\'s own light' : 'someone is in the car: our colour again'));

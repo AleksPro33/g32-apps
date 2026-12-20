@@ -18,7 +18,7 @@
  */
 const MAX_KMH = 3;
 
-function watch(ctx, log) {
+function watch(ctx, log, onSample) {
     let speed = null, sampledAt = null;
     ctx.signals.watch('de.bmw.infotainment.vehicle.Vehicle2', '1', {
         statusCarSpeed2: (v) => {
@@ -27,6 +27,7 @@ function watch(ctx, log) {
             // Keep the original moving() policy intact. Lever start requires fresh, valid data.
             sampledAt = v && Number.isFinite(v.speedVehicleCentreOfGravity) &&
                 k >= 0 && k * 0.015625 < 400 ? Date.now() : null;
+            if (onSample) onSample(v);
         },
     }, log, { pollMs: 2000 }).then((s) => log && log.info('parked check: speed ' + (s.error ? 'error: ' + s.error : 'subscribed')));
     return {

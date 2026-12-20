@@ -67,6 +67,7 @@ function draw(cv,t,v){
     cv.text('LIGHT',101,83,32,dim,label);
     cv.text((demo?'Просмотр   /   ':'')+name.toUpperCase(),782,81,28,c,right);
     const note=v.conflict?'Светом управляет Comfort. Здесь доступен просмотр.':
+        v.cabin && !demo && !v.offline?(v.manual?'Цвет салона':'Штатный свет BMW')+' до начала движения':
         !scene?'Штатный свет BMW. Цвет на схеме условный.':
         !v.flags.follow?'Автосмена выключена. Показан выбранный профиль.':
         v.offline?'Нет данных от подсветки. Показан пример.':null;

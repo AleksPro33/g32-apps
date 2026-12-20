@@ -167,12 +167,13 @@ function dashboard(cv, t, v) {
     };
     cv.roundRect(0,36,1600,484,0,'#000000');
     const detailed=!v.rhd && fonts.has('g32cabin');
+    const model=v.modelLook?Object.assign({},v,{look:v.modelLook}):v;
     if(detailed){
-        touring(cv,v);
+        touring(cv,model);
         cv.text('G32',30,83,32,text,regular);
         cv.text('LIGHT',101,83,32,dim,regular);
     }else{
-        cabin(cv,v);
+        cabin(cv,model);
         target('map-dash',262,161,176,42,()=>v.pick(v.decorLower?'lower':'upper'));
         for(const side of [-1,1]){
             target('map-door-'+side,side===1?425:225,203,50,207,()=>v.pick('upper'));

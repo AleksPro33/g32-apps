@@ -12,7 +12,7 @@
       "description": "Цвет и яркость двух зон, поворотники, эффекты и профили езды для G32"
     }
   },
-  "version": "2.9.9",
+  "version": "2.9.10",
   "vendor": "custom",
   "loggingId": "OAA4",
   "iconGlyph": "ambient",
@@ -50,6 +50,11 @@
     "de.bmw.infotainment.vehicle.Vehicle": {
       "_optional": "day or night: dimmer at night",
       "statusDayNightChangeOver": "rs"
+    },
+    "de.bmw.infrastructure.VehicleInformation": {
+      "_optional": "Use the cabin colour from confirmed P until the car moves",
+      "statusGearboxDrive": "rs",
+      "DataPowerTrain2": "rs"
     },
     "de.bmw.infrastructure.VehicleCondition": {
       "_optional": "the car locked and left: the car's own light",

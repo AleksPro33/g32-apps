@@ -236,7 +236,10 @@ async function background(bg) {
     // the high beam strobe and the light show (strobe.js): only for use on private property, behind its setting,
     // with someone in the car; the light show also with the car standing still (kit/parked.js, checked again on every
     // step: it stops when the car moves off); why not, or null
-    const parked = Parked.watch(bg, log);
+    const parked = Parked.watch(bg, log, v => {
+        if (!control._away) control.parking.speed(v);
+    });
+    control.parking.watch(signals, log, () => !control._away);
     const checks = () => gateChecks({ setting: settings.get('strobe') === true, stealth: settings.get('stealth') === true, away: control._away, moving: parked.moving() });
     // Stop all (kit/panic.js) from any app: nothing new starts until it ends
     let panicked = false;
@@ -485,14 +488,17 @@ mgu.run({
             const status = others.comfort ? 'Управление приостановлено. Светом управляет Comfort.'
                 : offline ? 'Предпросмотр. Нет данных от подсветки.'
                 : lights.blind ? 'Для всего салона доступен один цвет'
-                : target.why === 'mode' ? 'Сейчас действует профиль режима езды'
+                : target.why === 'mode' ? (target.look ? 'На схеме — ' : 'Штатный свет BMW в режиме ') +
+                    MODE_NAMES[ambient.mode()] + '. Справа — цвет для стоянки'
+                : target.why === 'cabin' ? 'Цвет салона до начала движения'
                 : target.why === 'away' ? 'Управление приостановлено'
                 : !on ? 'Выбран штатный свет. На схеме ваш сохранённый цвет.'
                 : 'Нажмите на подсветку в салоне, чтобы выбрать цвет';
             const cabinLook = control.look();
             if (sliding) cabinLook[sliding.zone].bright = sliding.bright;
             Studio.dashboard(cv, t, {
-                look: cabinLook, on, rhd: rhd(), status, warn: others.comfort || offline || lights.blind,
+                look: cabinLook, modelLook: !sliding && target.why === 'mode' && target.look,
+                on, rhd: rhd(), status, warn: others.comfort || offline || lights.blind,
                 adjust(zone, step) { return setHomeBright(zone, control.look()[zone].bright + step); },
                 decorLower: settings.get('decorWith') === 'lower',
                 rgb: control.turnColour(), enabled: !!settings.get('turnGlow'),
@@ -623,8 +629,9 @@ mgu.run({
                 : offline ? 'Нет связи с подсветкой'
                 : lights.state === 'finding' ? 'Идёт поиск подсветки'
                 : lights.blind ? 'Один цвет для всего салона'
+                : control.target().why === 'mode' ? 'Цвет для стоянки  /  сейчас ' + MODE_NAMES[ambient.mode()]
+                : control.target().why === 'cabin' ? 'Цвет салона до начала движения'
                 : !control.on() ? 'Штатный свет  /  сохранённые цвета'
-                : control.target().why === 'mode' ? 'Действует профиль режима езды'
                 : 'Найдено модулей   ' + lights.lights.length;
             Colour.draw(cv,t,{
                 look:l, part, model:view, rhd:rhd(), decorLower:settings.get('decorWith')==='lower',
@@ -667,6 +674,7 @@ mgu.run({
                 :lights.error?lights.notice
                 :lights.blind?'Для всего салона доступен один цвет'
                 :!editing && control.target().why==='mode'?'Сейчас действует отдельный профиль режима езды'
+                :!editing && control.target().why==='cabin'?'До начала движения горит постоянный цвет салона'
                 :!editing && !control.on() && !effectDraft?'Включён штатный цвет BMW. На экране сохранённый эффект.'
                 :!editing && !alerts && !effectDraft && lights.state==='ours' && S.moves(lights.scene) && lights.rate>0
                     ?'Команд в секунду — '+lights.rate.toFixed(0)+'     Кадров — '+lights.fps.toFixed(1):null;
@@ -724,6 +732,7 @@ mgu.run({
             const show=draft=>{modeDraft=draft;modeStart=Date.now();return render();};
             Modes.draw(cv,t,{
                 selected:m,rows,current:MODE_NAMES[current],flags,ms,draft:modeDraft,
+                cabin:control.cabinUntilMoving(), manual:control.on(),
                 rhd:rhd(),lights:lights.lights,decorLower:settings.get('decorWith')==='lower',
                 conflict:others.comfort,offline:!lights.lights.length || lights.state==='none',
                 drawModel(scene){
@@ -1033,8 +1042,12 @@ mgu.run({
         setInterval(pauseCheck, 250);
         // moving lights redraw MOVE_DRAW_MS apart (the lights' writes share the app's one thread), the rest when something
         // changes
-        let movedAt = 0, lastDiagWrites = -1;
+        let movedAt = 0, lastDiagWrites = -1, cabin = control.cabinUntilMoving();
         const tick = () => {
+            if (cabin !== control.cabinUntilMoving()) {
+                cabin = control.cabinUntilMoving();
+                dirty = true;
+            }
             if (lightDetails && lights.writes !== lastDiagWrites) {
                 lastDiagWrites = lights.writes;
                 dirty = true;
