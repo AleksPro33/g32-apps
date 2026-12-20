@@ -63,7 +63,8 @@ const server = net.createServer().listen(sock, () => {
     server.close(() => {
         o.check();
         ok(o.comfort === false && o.running === false && changes === 6 && said.some((s) => /no longer running/.test(s)), 'stopped: ours, said once more');
-        fs.rmSync(dir, { recursive: true, force: true });
+        fs.unlinkSync(data);
+        fs.rmdirSync(dir);
         console.log(`test_ambient_others: ${checks - fails}/${checks} checks pass`);
         process.exit(fails ? 1 : 0);
     });

@@ -30,7 +30,7 @@ const exact = {
     'no lamp control found yet':'Блок управления светом пока не найден',
     'FLM02 headlights give a channel back after 2 s and take one channel a request, so they cannot be held dark':'Блок FLM02 восстанавливает состояние через 2 секунды. Режим недоступен.',
     'Lever: start / stop':'Рычаг света','Only for use on private property.':'Только на закрытой территории.',
-    'Start show':'Запустить шоу','Another ambient app is running':'Светом управляет Comfort',
+    'Start show':'Запустить волну огней','Another ambient app is running':'Светом управляет Comfort',
     'Open door red':'Дверь красным', 'Hazard red':'Аварийка красным',
     'Turn signal glow':'Мигание при повороте', 'By driving mode':'Свет по режиму езды',
     'On':'Вкл.', 'Off':'Выкл.', 'Empty':'Свободно', 'Tap to save the look on now':'Нажмите, чтобы сохранить текущий свет',

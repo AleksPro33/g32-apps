@@ -642,14 +642,26 @@ const writes = (diag, a) => diag.sent.filter((x) => x.indexOf(hex([a]) + ' 31 01
         await b.s.start({});
         ok(asked.has('strobe') && /held for the test/.test(b.s.note), 'the strobe asks for strobe');
     }
-    // the Strobe tab's police line and its three double flashes (main.js policeLook, at ~200 ms a request)
+    // Measure the actual preview steps instead of parsing a translated caption.
     {
-        const src = require('fs').readFileSync(require('path').join(__dirname, '../../apps/ambient_config/main.js'), 'utf8');
-        const policeLook = new Function(src.slice(src.indexOf('const REQ_MS'), src.indexOf('/* The strobe\'s options')) + '; return policeLook;')();
-        ok(policeLook(2, 60, 'lbr') === 'On 60 · dark 140 · on 60 ms a side, then 340 ms dark', 'Sharp: ' + policeLook(2, 60, 'lbr'));
-        ok(policeLook(2, 100, 'lbr') === 'On 100 · dark 100 · on 100 ms a side, then 300 ms dark', 'Even: ' + policeLook(2, 100, 'lbr'));
-        ok(policeLook(2, 150, 'lbr') === 'On 150 · dark 50 · on 150 ms a side, then 250 ms dark', 'Short gap: ' + policeLook(2, 150, 'lbr'));
-        ok(/then 540 ms dark$/.test(policeLook(2, 60, 'lr')) && /then 340-540 ms dark$/.test(policeLook(3, 60, 'lrb')), 'left / right only: two requests a change');
+        const {program} = require('../../apps/ambient_config/strobe-preview');
+        function times(flashMs,order,burst) {
+            const {steps} = program({pattern:'police',every:0,flashMs,order,burst},'fn',true);
+            const gaps=[];
+            steps.forEach((s,i)=>{
+                if(!s.lamp)return;
+                let next=i+1;
+                while(next<steps.length && !steps[next].lamp)next++;
+                gaps.push([s.until-(i?steps[i-1].until:0),steps[next-1].until-s.until]);
+            });
+            return gaps;
+        }
+        for(const ms of [60,100,150]){
+            const gaps=times(ms,'lbr',2);
+            ok(gaps.length===8 && gaps.every((p,i)=>p[0]===ms && p[1]===(i%2?400:200)-ms),'double flashes at '+ms+' ms');
+        }
+        const lr=times(60,'lr',2), lrb=times(60,'lrb',3);
+        ok(lr[1][1]===540 && lrb[2][1]===540 && lrb[5][1]===340,'left / right only: two requests a change');
     }
     console.log('ambient strobe: ' + checks + ' checks, ' + fails + ' failed');
     process.exit(fails ? 1 : 0);

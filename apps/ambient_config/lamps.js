@@ -76,6 +76,12 @@ class Lamps extends Strobe {
                 const at = this.now();
                 for (const name of seq[k % seq.length] || []) {
                     if (F[name] === undefined) continue;
+                    // A previous command in this same beat can await a response.
+                    const blocked = this.allowed('sequence');
+                    if (blocked || this._stop) {
+                        end = blocked ? ['Sequence stopped: ' + blocked, 'warn'] : ['Sequence stopped', 'dim'];
+                        break;
+                    }
                     const res = await this._fn(name, ticks);
                     used[name] = true;
                     if (res !== true) { end = ['Sequence stopped: refused (' + res + ')', 'warn']; break; }
@@ -92,7 +98,7 @@ class Lamps extends Strobe {
             for (const name of Object.keys(used)) await this._fn(name, 0);
             await this._ask(0x40, 0x10, [0x01]);
             this.running = null; this.beat = null;
-            if (beats > 0) this._rest(t0);
+            if (beats > 0 || Object.keys(used).length) this._rest(t0);
             if (!end) end = ['Sequence stopped', 'warn'];
             this.log.info('lamps: ' + end[0] + ' after ' + beats + ' beats');
             this._say(end[0], end[1]);

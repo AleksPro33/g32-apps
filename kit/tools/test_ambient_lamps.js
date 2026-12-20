@@ -62,6 +62,20 @@ const log = { info() {}, warn() {}, error() {} };
     ok(back.length > 0 && sent[sent.length - 1][1] === 0x10 && sent[sent.length - 1][2] === 0x01, 'sequence: the used functions back at 0, the session left');
     ok(l.running === null, 'sequence: done');
 
+    // Losing standstill during the first lamp must prevent a second one on the same beat.
+    const interrupted = new Lamps({diag:diag('flm'),log,allowed});
+    interrupted.kind='fn';
+    const seen=[];
+    interrupted._fn=async (name,ticks)=>{
+        seen.push([name,ticks]);
+        if(ticks)gateNo='lost standstill';
+        return true;
+    };
+    await interrupted.play([['high','fog'],['fog']],{beatMs:250});
+    ok(seen.length===2 && seen[0][0]==='high' && seen[0][1]>0 &&
+        seen[1][0]==='high' && seen[1][1]===0 && interrupted.running===null &&
+        /lost standstill/.test(interrupted.note),'lost standstill between commands stops and releases the first lamp');
+
     // the gate says no: nothing written
     gateNo = 'the car standing still (sequence): no';
     sent = [];
