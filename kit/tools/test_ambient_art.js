@@ -1,0 +1,30 @@
+'use strict';
+// Run after build.py ambient_config --language ru --preview-only.
+// Check both rendering paths in the staged app without the old standalone JSON.
+const fs = require('fs'), path = require('path'), assert = require('assert');
+const root = path.resolve(__dirname, '../..');
+const stage = path.join(root, 'dist/ambient_config/source/javascript');
+const load = name => require(path.join(stage, name));
+const fonts = load('kit/fonts');
+const {Recorder, atlasById, play} = load('kit/record');
+const {Canvas} = load('kit/canvas');
+const label = fonts.get('label', 24, 'A');
+assert(!fs.existsSync(path.join(stage,'kit/fonts/g32cabin.json')));
+assert(!fonts.has('g32cabin'));
+load('studio');
+assert(fonts.has('g32cabin'));
+assert.strictEqual(fonts.get('label',24,'A'),label);
+const original = require(path.join(root,'apps/ambient_config/g32-runtime/fonts/g32cabin.json'));
+assert.deepStrictEqual(load('g32-model'), original);
+const model = fonts.get('g32cabin',380,'C');
+assert.strictEqual(model.alpha.length,952*384);
+const draw = cv => load('exterior').car(cv,16,84,.78,new Set(['parkL','parkR','brake']));
+const rec = new Recorder(1600,520);
+draw(rec);
+assert(Array.from(rec.atlases).some(id=>atlasById(id)===model));
+const frame = new Canvas(1600,520);
+play(rec.words(),frame);
+const direct = new Canvas(1600,520);
+draw(direct);
+for(const f of [direct, frame])assert(f.png().length>50000);
+console.log('PASS G32 model: no JSON in package, embedded asset matches source, Canvas and Recorder, standard fonts');

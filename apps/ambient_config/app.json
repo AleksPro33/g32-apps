@@ -12,7 +12,7 @@
       "description": "Цвет и яркость двух зон, поворотники, эффекты и профили езды для G32"
     }
   },
-  "version": "2.9.0",
+  "version": "2.9.1",
   "vendor": "custom",
   "loggingId": "OAA4",
   "iconGlyph": "ambient",
@@ -264,6 +264,14 @@
       "label": "Lever start of the strobe also while driving (only for use on private property)",
       "type": "bool",
       "default": false
+    },
+    {
+      "key": "strobeSeconds",
+      "label": "Время работы стробоскопа",
+      "type": "choice",
+      "hidden": true,
+      "default": "30",
+      "options": [["5", "5 с"], ["10", "10 с"], ["15", "15 с"], ["20", "20 с"], ["30", "30 с"]]
     },
     {
       "key": "strobeLights",

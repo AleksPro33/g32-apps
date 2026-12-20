@@ -19,7 +19,7 @@ const fields={
     blinkBoth:[1,'Обе полосы в двери','Для поворотника и открытой двери'],
     strobe:[2,'Стробоскоп и светошоу','Показывать дополнительные вкладки'],
     stealth:[2,'Скрытый режим фар','Только для стоянки'],
-    strobeLeverDriving:[2,'Запуск рычагом в движении','Разрешить запуск стробоскопа'],
+    strobeLeverDriving:[2,'Режим рычага «В дороге»','Только для закрытой площадки'],
     drive:[3,'Расположение руля','Сторона водителя на схеме'],
     layout:[3,'Компоновка экрана','Режим отображения в iDrive'],
     history:[3,'История настроек',''],
@@ -91,7 +91,14 @@ function saved(s){
         ?raw:require('./control').DEFAULT_LOOK;
 }
 function install(sh,settings,entries,version){
-    const base=sh.draw,scroll=sh.scroll,release=sh.release;
+    const base=sh.draw,scroll=sh.scroll,release=sh.release,choose=sh.choose;
+    const roadLocked=()=>!settings.get('strobeLeverDriving') &&
+        (!settings.canEnableRoad || !settings.canEnableRoad());
+    sh.choose=function(){
+        const entry=!this.open&&!this.child&&!this.group&&entries(null)[this.focus];
+        if(entry&&entry.key==='strobeLeverDriving'&&roadLocked())return null;
+        return choose.call(this);
+    };
     const sections=()=>entries(null).map(e=>(fields[keyOf(e)]||[3])[0]);
     const current=g=>g[Math.max(0,sh.focus)]||0;
     let drag=0,moved=false;
@@ -156,6 +163,7 @@ function install(sh,settings,entries,version){
                 else if(resume){title='Возобновить управление';hint='Команды всех приложений приостановлены';}
             }
             if(key==='history')hint=translate(row.value);
+            if(key==='strobeLeverDriving'&&roadLocked())hint='Для включения нужна скорость 0 км/ч';
             if(key==='footwellDoor'&&settings.get('footwellCar'))hint='Сейчас светом в ногах управляет BMW';
             if(key==='decorWith'&&open)r.circle(863,cy,14,saved(settings)[i?'lower':'upper'].rgb);
             else icon(r,key,864,cy,c);

@@ -104,6 +104,14 @@ const DISCO = [0x45, 0x30];
 // at least this long for half a flash (on, or off), by rate; the writes take what they take (~200 ms each)
 const HALF_MS = { fast: 0, normal: 200, slow: 500 };
 const MAX_MS = 30000;            // one press: at most this long
+const DURATIONS = Object.freeze([5, 10, 15, 20, 30]);
+function secondsOf(value) {
+    return DURATIONS.find(n => value === n || value === String(n)) || MAX_MS / 1000;
+}
+function clockMs() {
+    const t = process.hrtime();
+    return t[0] * 1000 + Math.floor(t[1] / 1e6);
+}
 const SHOW_MS = 15000;           // the light show's length
 const KEEP_MS = 2000;            // 3E 00 this often when nothing else is sent
 const LEARN_MS = 15000;          // how long learn() waits for the high beam
@@ -127,7 +135,9 @@ class Strobe extends EventEmitter {
         super();
         this.diag = o.diag; this.log = o.log;
         this.allowed = o.allowed || (() => 'not set up');        // allowed('strobe' | 'show' | 'learn'): null, may run; else why not
-        this.now = o.now || Date.now;
+        this.now = o.now || clockMs;
+        this.leverReady = o.leverReady;
+        this.timer = null;
         this.sleep = o.sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
         this.learned = Array.isArray(o.channels) && o.channels.length ? o.channels : null;   // [{ ch, cur, pwm }]
         this.kind = null; this.sides = [];
@@ -141,9 +151,13 @@ class Strobe extends EventEmitter {
         if (this.running || this._starting) return null;
         if (!this.hold) return fn();
         this._starting = true;
+        this._stop = false;
         try { await this.hold(true); } catch (e) { this.log.warn('strobe: hold: ' + (e && e.message || e)); }
         this._starting = false;
-        try { return await fn(); } finally {
+        try {
+            if (this._stop) return null;
+            return await fn();
+        } finally {
             try { await this.hold(false); } catch (e) { this.log.warn('strobe: hold: ' + (e && e.message || e)); }
         }
     }
@@ -295,6 +309,7 @@ class Strobe extends EventEmitter {
     async _setEach(a, chans) {
         const last = (this._each = this._each || {})[a] || [];
         for (const i of chans.touch || chans.map((c, k) => k)) {
+            if (this.running === 'strobe' && (this._stop || this._expired())) break;
             const pwm = chans[i].cur > 0 ? Math.min(chans[i].pwm, 100) : 0;
             if (last[i] === pwm && pwm === 0) continue;          // dark stays dark; a lit one is renewed (its 2 s)
             const r = await this._ask(a, 0x31, [0x01, 0xA5, 0x4B, i + 1, pwm, FLM2_SECS]);
@@ -412,9 +427,21 @@ class Strobe extends EventEmitter {
         return r && r[0] === 0x6E ? true : r ? 'NRC ' + hex([r[2]]) : 'no answer';
     }
 
+    // The controller owns the deadline. The display never starts or extends it.
+    countdown() {
+        if (this.running !== 'strobe' || !this.timer) return null;
+        const {until, total, fromLever, pattern} = this.timer;
+        return {total, fromLever, pattern, left: Math.max(0, Math.min(total, until - this.now())), stopping: this._stop};
+    }
+    _expired() { return this.timer && this.now() >= this.timer.until; }
+    _limitWait(ms) {
+        return this.timer ? Math.max(0, Math.min(ms, this.timer.until - this.now())) : ms;
+    }
+    restSeconds() { return Math.max(0, Math.ceil(((this.restUntil || 0) - this.now()) / 1000)); }
+
     /** Flash the functions in seq round and round until stop, ms, a refusal or allowed() saying no. */
     async _runFn(seq, flash, ms, what) {
-        const t0 = this.now(), used = {};
+        const t0 = this.timer ? this.timer.start : this.now(), used = {};
         let step = 0, end = null;
         try {
             const r = await this._ask(BDC, 0x10, [0x03]);
@@ -422,21 +449,22 @@ class Strobe extends EventEmitter {
             while (!this._stop) {
                 const stopWhy = this.allowed(this.running);
                 if (stopWhy) { end = [what + ' stopped: ' + stopWhy, 'warn']; break; }
-                if (this.now() - t0 > ms) { end = [what + ' done (' + Math.round(ms / 1000) + ' s)', 'dim']; break; }
+                if (this.timer ? this._expired() : this.now() - t0 > ms) { end = [what + ' done (' + Math.round(ms / 1000) + ' s)', 'dim']; break; }
                 const at = this.now(), name = seq[step % seq.length];
-                if (name === 'pause') { step++; await this.sleep(Math.max(200, flash.gap)); continue; }
+                if (name === 'pause') { step++; await this.sleep(this._limitWait(Math.max(200, flash.gap))); continue; }
                 const res = await this._fn(name, flash.on);
                 used[name] = true;
                 if (res !== true) { end = [what + ' stopped: refused (' + res + ')', 'warn']; break; }
                 if (step === 0) this._say(what + ' on');
                 step++;
-                const left = flash.gap - (this.now() - at);
+                const left = this._limitWait(flash.gap - (this.now() - at));
                 if (left > 0) await this.sleep(left);
             }
             if (!end) end = [what + ' stopped', 'dim'];
         } finally {
             for (const name of Object.keys(used)) await this._fn(name, 0);
             await this._ask(BDC, 0x10, [0x01]);
+            this.timer = null;
             this.running = null;
             if (step > 0) this._rest(t0);
             this.log.info('strobe: ' + (end ? end[0] : 'ended') + ' after ' + step + ' flashes');
@@ -450,7 +478,8 @@ class Strobe extends EventEmitter {
      * POLICE_BURST flashes, then the other way round; a held side is let go with 31 02 3000.
      */
     async _runPolice(flash, ms, o) {
-        const t0 = this.now(), m = this.mask, H = m.head;
+        const t0 = this.timer.start, m = this.mask, H = m.head;
+        const done = ['Strobe done (' + ms / 1000 + ' s)', 'dim'];
         const phases = POLICE_ORDERS[o && o.order] || POLICE_ORDERS.lbr;
         const burst = Math.max(1, Math.min(4, +(o && o.burst) || POLICE_BURST));
         const base = {};
@@ -470,6 +499,7 @@ class Strobe extends EventEmitter {
                 for (let i = 0; i < H.n; i++) base[a].push({ cur: r[3 + 2 * i], pwm: r[4 + 2 * i] });
             }
             for (let k = 0; !end && !this._stop; k++) {
+                if (this._expired()) { end = done; break; }
                 if (this.now() - hotT > HOT_FN_EVERY_MS) {
                     const hot = await this._hottest();
                     hotT = this.now();
@@ -481,6 +511,8 @@ class Strobe extends EventEmitter {
                 if (held !== hold) {
                     if (held !== null) await this._ask(held, 0x31, [0x02, 0x30, 0x00]);
                     held = null;
+                    if (this._stop) break;
+                    if (this._expired()) { end = done; break; }
                     if (hold !== null) {
                         const r = await this._setChannels(hold, base[hold]);
                         if (r !== true) { end = ['Strobe stopped: refused (' + r + ')', 'warn']; break; }
@@ -491,13 +523,13 @@ class Strobe extends EventEmitter {
                     if (this._stop) break;
                     const stopWhy = this.allowed(this.running);
                     if (stopWhy) { end = ['Strobe stopped: ' + stopWhy, 'warn']; break; }
-                    if (this.now() - t0 > ms) { end = ['Strobe done (' + Math.round(ms / 1000) + ' s)', 'dim']; break; }
+                    if (this._expired()) { end = done; break; }
                     const at = this.now();
                     const r = await this._fn('high', flash.on);
                     if (r !== true) { end = ['Strobe stopped: refused (' + r + ')', 'warn']; break; }
                     if (step === 0) this._say('Strobe on · police');
                     step++;
-                    const left = flash.gap - (this.now() - at);
+                    const left = this._limitWait(flash.gap - (this.now() - at));
                     if (left > 0) await this.sleep(left);
                 }
             }
@@ -507,6 +539,7 @@ class Strobe extends EventEmitter {
             await this._fn('high', 0);
             for (const a of m.sides) await this._ask(a, 0x10, [0x01]);
             await this._ask(BDC, 0x10, [0x01]);
+            this.timer = null;
             this.running = null;
             if (step > 0) this._rest(t0);
             this.log.info('strobe: ' + (end ? end[0] : 'ended') + ' after ' + step + ' flashes (police)');
@@ -548,26 +581,35 @@ class Strobe extends EventEmitter {
     start(o) { return this._held(() => this._start(o)); }
     async _start(o) {
         if (this.running) return;
+        if (o && o.fromLever && (!this.leverReady || !this.leverReady())) {
+            this._say('Запуск с рычага отменён', 'warn');
+            return;
+        }
         const why = this._why();
         if (why) { this._say('Strobe not started: ' + why, 'warn'); return; }
+        const ms = secondsOf(o && o.seconds) * 1000;
+        const t0 = this.now();
+        this.timer = {start: t0, until: t0 + ms, total: ms, fromLever: !!(o && o.fromLever), pattern: o && o.pattern};
+        const done = ['Strobe done (' + ms / 1000 + ' s)', 'dim'];
         if (this.kind === 'fn') {
             const pat = FN_PATTERNS[o && o.pattern] || FN_PATTERNS.police;
             this.running = 'strobe'; this._stop = false; this._say('Strobe starting...');
             const base = FLASH[o && o.rate] || FLASH.fast;
             // every: the time from one flash to the next (ms; 0 or less than a request takes: as fast as it goes)
             const flash = { on: o && o.flashMs ? flashTicks(o.flashMs) : base.on, gap: o && o.every != null ? Math.max(0, Math.min(2000, +o.every || 0)) : base.gap };
-            if ((!o || !o.pattern || o.pattern === 'police') && this.mask) return this._runPolice(flash, MAX_MS, o);
+            if ((!o || !o.pattern || o.pattern === 'police') && this.mask) return this._runPolice(flash, ms, o);
             const seq = o && o.pattern === 'police' || !(o && o.pattern) ? fnPolice(o && o.burst) : pat[o && o.lights === 'high' ? 'high' : 'all'];
-            return this._runFn(seq, flash, MAX_MS, 'Strobe');
+            return this._runFn(seq, flash, ms, 'Strobe');
         }
         const head = !!this.head;
         // police: one headlight flashes, then the other, one write each (the fastest there is: ~200 ms a write)
         const pattern = o && (o.pattern === 'alternate' || o.pattern === 'police') ? (o.pattern === 'police' && !head ? 'alternate' : o.pattern) : 'both';
         const lights = o && o.lights === 'high' ? 'high' : 'all';
+        this.timer.pattern = pattern;
         const half = o && HALF_MS[o.rate] !== undefined ? HALF_MS[o.rate] : HALF_MS.normal;
         this.running = 'strobe'; this._stop = false; this._say('Strobe starting...');
-        const t0 = this.now(), t = { keep: this.now() };
-        let step = 0, end = null, states = null;
+        const t = { keep: this.now() };
+        let step = 0, end = null, states = null, attempted = false;
         try {
             if (head) {
                 if (!(await this._sessions(0x03))) { end = ['Strobe: the headlights refused the diagnostic session', 'warn']; return; }
@@ -576,6 +618,10 @@ class Strobe extends EventEmitter {
                     before[a] = await this._channels(a);
                     if (!before[a]) { end = ['Strobe: no channel reading from the headlight ' + hex([a]), 'warn']; return; }
                 }
+                if (this._stop) return;
+                if (this._expired()) { end = done; return; }
+                // The first fitting test can illuminate lamps even if no flash follows.
+                attempted = !this.fitted && !this.head.each;
                 if (!(await this._fitted())) { end = ['Strobe: the headlights\' lamp test did not answer', 'warn']; return; }
                 if (lights === 'high' && !this.high.some((h) => this.fitted[this.sides[0]][h.ch - 1] && this.fitted[this.sides[0]][h.ch - 1].cur)) {
                     end = ['Strobe not started: the lamp test does not light the high beam\'s channels (Learn again)', 'warn']; return;
@@ -587,6 +633,8 @@ class Strobe extends EventEmitter {
                 for (const a of this.sides) states[a] = this._states(before[a], a, lights);
                 // back to the channels as they were at the end
                 for (const a of this.sides) states[a].back = before[a];
+                if (this._stop) return;
+                if (this._expired()) { end = done; return; }
                 // police starts from dark
                 if (pattern === 'police') {
                     const rs = await Promise.all(this.sides.map((a) => this._setChannels(a, states[a].off)));
@@ -601,7 +649,8 @@ class Strobe extends EventEmitter {
             while (!this._stop) {
                 const stopWhy = this.allowed(this.running);
                 if (stopWhy) { end = ['Strobe stopped: ' + stopWhy, 'warn']; break; }
-                if (this.now() - t0 > MAX_MS) { end = ['Strobe done (' + MAX_MS / 1000 + ' s)', 'dim']; break; }
+                if (this._expired()) { end = done; break; }
+                attempted = true;
                 const on = step % 2 === 0, at = this.now();
                 // both: both on, both off; alternate: left on right off, then the other way round
                 const want = (i) => (pattern === 'both' ? on : (i === 0) === on);
@@ -616,11 +665,13 @@ class Strobe extends EventEmitter {
                     if (bad) { end = ['Strobe stopped: refused (' + bad + ')', 'warn']; break; }
                 } else {
                     for (let i = 0; i < targets.length; i++) {
+                        if (this._stop || this._expired()) break;
                         const r = await this._set(targets[i], want(i));
                         if (r !== true) { end = ['Strobe stopped: refused (' + r + ')', 'warn']; break; }
                     }
                 }
-                if (end) break;
+                if (end || this._stop) break;
+                if (this._expired()) { end = done; break; }
                 if (step === 0) {
                     // the first flash: the reading must say the high beams followed
                     let ok, seen = '';
@@ -645,7 +696,7 @@ class Strobe extends EventEmitter {
                 }
                 if (half - (this.now() - at) > 0) {
                     await this._keep(t);
-                    const left = half - (this.now() - at);
+                    const left = this._limitWait(half - (this.now() - at));
                     if (left > 0) await this.sleep(left);
                 }
             }
@@ -658,8 +709,9 @@ class Strobe extends EventEmitter {
             } else {
                 await this._giveBack([FL_L, FL_R]);
             }
+            this.timer = null;
             this.running = null;
-            if (step > 0) this._rest(t0);
+            if (attempted) this._rest(t0);
             this.log.info('strobe: ' + (end ? end[0] : 'ended') + ' after ' + step + ' steps');
             this._say(end ? end[0] : 'Strobe stopped', end ? end[1] : 'dim');
         }
@@ -801,4 +853,4 @@ function gateChecks(o) {
 }
 const gateWhy = (checks, what) => { const c = checks.find((x) => !x[1] && (!x[3] || x[3] === what)); return c ? c[0].toLowerCase() + ': no' : null; };
 
-module.exports = { gateChecks, gateWhy, Strobe, KINDS, HEAD, F, FN_PATTERNS, FLASH, POLICE_ORDERS, flashTicks, SIDES, FL_L, FL_R, HALF_MS, MAX_MS, SHOW_MS, statusIndex };
+module.exports = { DURATIONS, secondsOf, gateChecks, gateWhy, Strobe, KINDS, HEAD, F, FN_PATTERNS, FLASH, POLICE_ORDERS, flashTicks, SIDES, FL_L, FL_R, HALF_MS, MAX_MS, SHOW_MS, statusIndex };

@@ -712,7 +712,8 @@ def build(app_id, language='en', preview_only=False):
             shutil.copy(p, os.path.join(src, 'javascript', 'kit', f))
     if app_id == 'ambient_config':
         # Keep the G32 Light artwork and menu changes local to this app.
-        for name in ('i18n.js', 'kitpages.js', 'qrlog.js', 'sheet.js', 'fonts/g32cabin.json'):
+        # The G32 model is embedded in the app's g32-model.js module.
+        for name in ('i18n.js', 'kitpages.js', 'qrlog.js', 'sheet.js'):
             shutil.copy(os.path.join(adir, 'g32-runtime', name),
                         os.path.join(src, 'javascript', 'kit', name))
     if missing:

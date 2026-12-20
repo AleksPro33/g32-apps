@@ -3,6 +3,8 @@
 // Nothing in this view can command a lamp. The two preview buttons only select a side.
 const { withAlpha: alpha } = require('./kit/canvas');
 const fonts = require('./kit/fonts');
+// Both Canvas and Recorder resolve the same app-local fonts module.
+require('./cabin-art')(fonts);
 const art = { font: 'g32cabin', literal: true };
 const middle = { align: 'center', literal: true };
 const regular = { literal: true };

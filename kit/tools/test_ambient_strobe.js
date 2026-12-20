@@ -94,6 +94,7 @@ function make(car, o) {
     const s = new Strobe({ diag, log, channels: o && o.channels, allowed: (o && o.allowed) || (() => null), now: () => clock.t,
         sleep: (ms) => new Promise((r) => { clock.t += Math.max(ms, 1); setImmediate(r); }) });
     s._clock = clock;
+    s.leverReady = () => true;
     return { s, diag };
 }
 const backOf = (did) => ['40 2F ' + did + ' 03 07 00', '40 2F ' + did + ' 00 07 00', '40 2F ' + did + ' 03 08 00', '40 2F ' + did + ' 00 08 00', '40 10 01'];
@@ -104,6 +105,49 @@ const stopAfter = (s, diag, n) => { const tick = () => (diag.sent.length >= n ? 
 const writes = (diag, a) => diag.sent.filter((x) => x.indexOf(hex([a]) + ' 31 01 30 00') === 0).map((x) => x.split(' ').slice(5).map((b) => parseInt(b, 16)));
 
 (async () => {
+    for (const reason of ['speed','stop','missing']) {
+        const {s,diag}=make('fn');
+        await s.find();
+        const before=diag.sent.length, holds=[];
+        s.hold=async on=>{holds.push(on);};
+        const pending=s.start({fromLever:true,seconds:5});
+        if(reason==='speed')s.leverReady=()=>false;
+        if(reason==='missing')s.leverReady=null;
+        if(reason==='stop')s.stop();
+        await pending;
+        ok(diag.sent.length===before && holds.join()==='true,false' && !s.running && !s.countdown(),
+            'no output when lever start cancelled during hold: '+reason);
+    }
+    {
+        const {s,diag}=make('flm');
+        await s.find();
+        const original=diag.physical.bind(diag);
+        diag.physical=async (a,sid,data)=>{
+            const result=await original(a,sid,data);
+            if(sid===0x31 && data[1]===0xA5)s.stop();
+            return result;
+        };
+        await s.start({seconds:5});
+        ok(s.note==='Strobe stopped' && s.restSeconds()>=10 && headBack(diag),
+            'hand back lamps and apply cooldown after stop during fitting');
+    }
+    // Each run takes one duration snapshot, including when started with the stalk.
+    for (const [kind, pattern] of [['fn','both'],['fnflm','police'],['bdc','both'],['flm','alternate']]) {
+        for (const seconds of [5,10,15,20,30]) {
+            const { s, diag } = make(kind);
+            await s.find();
+            const t0 = s._clock.t, input = { seconds, pattern, fromLever: true, rate:'normal' };
+            const run = s.start(input);
+            input.seconds = 30;
+            const snapshot = s.countdown();
+            await run;
+            const elapsed = s._clock.t - t0;
+            ok(snapshot && snapshot.total === seconds * 1000 && snapshot.fromLever &&
+                s.countdown() === null && s.running === null && s.note === 'Strobe done (' + seconds + ' s)' &&
+                elapsed >= seconds * 1000 && elapsed <= seconds * 1000 + 2200 && s.restSeconds() >= 10,
+                kind + ' timer ' + seconds + ' s including cleanup ' + elapsed + ' ms (' + s.note + ')');
+        }
+    }
     // which way to the lamps (reads only)
     for (const [car, want] of [['fn', 'fn'], ['flm', 'flm'], ['fle', 'fle'], ['bdc', 'bdc'], ['g05', 'g05'], ['none', null]]) {
         const { s, diag } = make(car);

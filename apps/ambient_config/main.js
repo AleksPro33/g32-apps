@@ -31,13 +31,13 @@ const { Lights } = require('./lights');
 const { Control, GLOW, FAVS } = require('./control');
 const { TurnSync, shiftOf } = require('./turn-sync');
 const { Others } = require('./others');
-const { gateChecks, gateWhy } = require('./strobe');
+const { gateChecks, gateWhy, secondsOf } = require('./strobe');
 // the strobe with your own light sequence and Stealth (lamps.js, presets.js, seqview.js: from Exterior Lights, PR #254)
 const { Lamps, stealthWhy, playWhy } = require('./lamps');
 const Presets = require('./presets');
 const { drawSequencer, drawStealth } = require('./seqview');
-const { Lever, beamOf, pullsOf, holdOf, HOLDS } = require('./lever');
-const Parked = require('./kit/parked');
+const { Lever, beamOf, pullsOf, holdOf } = require('./lever');
+const Parked = require('./lever-speed');
 const Effects = require('./effects');
 const Modes = require('./modes');
 const { drawCarView, MAX_PITCH, MAX_ROLL } = require('./carview');
@@ -86,12 +86,14 @@ function policeLook(burst, on, order, format) {
 }
 
 /* The strobe's options as the Strobe page has them (its buttons' settings), for its Start and the flasher lever. */
-function strobeOptions(settings, strobe) {
+function strobeOptions(settings, strobe, fromLever) {
     const cyc = (key, vals, def) => { const v = String(settings.get(key) || def); return vals.indexOf(v) >= 0 ? v : def; };
     const pattern = ['both', 'alternate', 'police'].indexOf(settings.get('strobePattern')) >= 0 ? settings.get('strobePattern') : 'police';
     const o = { lights: strobe && strobe.patterns && settings.get('strobeLights') === 'high' ? 'high' : 'all', pattern,
         rate: settings.get('strobeRate') || 'normal', burst: cyc('policeBurst', ['1', '2', '3', '4'], '2'),
         flashMs: cyc('strobeFlashMs', ['50', '60', '80', '100', '150'], '60'), order: cyc('policeOrder', ['lbr', 'lrb', 'lr'], 'lbr') };
+    o.seconds=secondsOf(settings.get('strobeSeconds'));
+    o.fromLever=fromLever===true;
     if (strobe && strobe.kind === 'fn') o.every = +cyc('strobeEvery', ['0', '250', '333', '500', '1000'], '0');
     return o;
 }
@@ -226,7 +228,8 @@ async function background(bg) {
     try { channels = chFile ? JSON.parse(fs.readFileSync(chFile, 'utf8')) : null; } catch (e) { channels = null; }
     // while the strobe runs, the ambient lights stop writing (the gateway takes one request at a time: theirs in
     // between got the strobe's refused)
-    const strobe = new Lamps({ diag, log, allowed: gate, channels, hold: (on) => lights.hold('strobe', on) });
+    const strobe = new Lamps({ diag, log, allowed: gate, channels, hold: (on) => lights.hold('strobe', on),
+        leverReady: () => leverReady(Date.now()) });
     strobe.on('learned', (c) => { try { if (chFile) fs.writeFileSync(chFile, JSON.stringify(c)); } catch (e) { log.warn('strobe: ' + e); } });
     // the headlight units for Stealth (reads only), only with its setting on
     let headsAsked = false;
@@ -246,11 +249,29 @@ async function background(bg) {
     // is shorter than a slower read)
     const lever = new Lever({ pulls: settings.get('strobeLeverPulls'), hold: settings.get('strobeLeverHold') });
     let leverWatch = null, leverRun = false;
+    let lastBeam=null, lastBeamAt=null;
+    const leverMotion=t=>{
+        const speed=parked.freshSpeed(t);
+        return speed===null?null:speed!==0;
+    };
+    // The existing Settings toggle and the lever editor use the same live check.
+    settings.canEnableRoad=()=>leverMotion(Date.now())===false;
+    function leverReady(t) {
+        const moving=leverMotion(t);
+        return settings.get('strobeLever')===true && moving!==null &&
+            (!moving || settings.get('strobeLeverDriving')===true);
+    }
+    const roadSelected=()=>settings.get('strobeLeverDriving')===true;
+    const roadActive=()=>roadSelected() && settings.get('strobeLever')===true && settings.get('strobe')===true;
+    let wasSelected=roadSelected(), wasActive=roadActive();
+    const leverStatus=()=>({moving:leverMotion(Date.now()),on:lastBeam,
+        seen:lastBeam!==null && Date.now()>=lastBeamAt && Date.now()-lastBeamAt<2500});
     const watchLever = () => {
         if (leverWatch || settings.get('strobeLever') !== true) return;
         leverWatch = Promise.resolve(signals.watch('de.bmw.infotainment.vehicle.Vehicle2', '1', {
             statusLightStatus: (v) => {
                 const t = Date.now(), on = beamOf(v && v.statusMainBeam_headlightFlasher);
+                lastBeam=on; lastBeamAt=t;
                 // while the lights flash the signal follows them: the lever held stops it (however it was started;
                 // stopping needs no checks), and their flashes are no pulls, then or just after
                 if (strobe.running) {
@@ -265,20 +286,30 @@ async function background(bg) {
                         + ' reads, longest on ' + (seen.onMax / 1000).toFixed(1) + ' s, hold needed ' + (seen.hold / 1000).toFixed(1) + ' s');
                     leverRun = false; lever.flashEnd(t);
                 }
-                if (!lever.beam(on, t)) return;
-                // (while driving only with its setting, for private property)
-                const parkedOk = parked.moving() === false || settings.get('strobeLeverDriving') === true;
-                if (settings.get('strobeLever') !== true || !strobe.kind || strobe.running || gate('strobe') !== null || !parkedOk) return;
+                if (!leverReady(t) || !strobe.kind || gate('strobe') !== null) {
+                    lever.beam(null,t);
+                    return;
+                }
+                if (!lever.beam(on, t) || strobe.running) return;
                 lever.cool(t);
                 log.info('strobe: started with the flasher lever');
-                strobe.start(strobeOptions(settings, strobe)).catch((e) => log.warn('strobe: ' + e));
+                strobe.start(strobeOptions(settings, strobe, true)).catch((e) => log.warn('strobe: ' + e));
             },
         }, log, { pollMs: 100 })).catch((e) => { leverWatch = null; log.warn('flasher lever: ' + (e && e.message || e)); });
     };
     watchLever();
     settings.onChange((key) => {
+        // Native settings and history restores also go through this listener.
+        if (key==='strobeLeverDriving' || key==='strobeLever' || key==='strobe') {
+            if (((roadSelected() && !wasSelected) || (roadActive() && !wasActive)) && !settings.canEnableRoad()) {
+                settings.set('strobeLeverDriving',false,'app');
+                log.warn('strobe: road mode requires a fresh stationary speed');
+            }
+            wasSelected=roadSelected(); wasActive=roadActive();
+        }
         if (key === 'strobe') { if (settings.get('strobe') === true) findStrobe(); else strobe.stop(); }
         if (key === 'stealth') { if (settings.get('stealth') === true) findStrobe(); else if (strobe.running === 'stealth') strobe.stop(); }
+        if (key === 'strobeLever' || key === 'strobeLeverPulls' || key === 'strobeLeverDriving') lever.beam(null,Date.now());
         if (key === 'strobeLever') watchLever();
         if (key === 'strobeLeverPulls') lever.pulls = pullsOf(settings.get('strobeLeverPulls'));
         if (key === 'strobeLeverHold') lever.hold = holdOf(settings.get('strobeLeverHold'));
@@ -292,7 +323,7 @@ async function background(bg) {
         });
     }
     // (the car locked and left mid-flash: the gate says no at the next step and the strobe stops)
-    return { ambient, lights, control, active, others, strobe, checks, lookAgain: () => lights.find({ force: true }).then(counted) };
+    return { ambient, lights, control, active, others, strobe, checks, leverStatus, lookAgain: () => lights.find({ force: true }).then(counted) };
 }
 
 const nearest = (rgb) => {
@@ -309,7 +340,8 @@ mgu.run({
     background,
     async start(ctx) {
         const { ui, settings, log } = ctx;
-        const { ambient, lights, control, active, others, strobe, checks, lookAgain } = ctx.background || await background(ctx);
+        const { ambient, lights, control, active, others, strobe, checks, leverStatus, lookAgain } = ctx.background || await background(ctx);
+        let leverDraft=null;
         // the Strobe tab only with its experimental setting on
         // and Sequencer with it; Stealth only with its own setting as well
         const tabs = () => TABS.concat(settings.get('strobe') === true ? ['Стробоскоп', 'Сценарии'].concat(settings.get('stealth') === true ? ['Стоянка'] : []) : []);
@@ -693,11 +725,43 @@ mgu.run({
             const lever=settings.get('strobeLever')===true,pulls=pullsOf(settings.get('strobeLeverPulls'));
             const hold=holdOf(settings.get('strobeLeverHold'));
             const available=strobe&&strobe.kind,check=checks();
+            const driving=settings.get('strobeLeverDriving')===true;
+            const LeverView=require('./lever-view');
+            // A real run always takes precedence over the editor and its simulated gestures.
+            if(running)leverDraft=null;
+            if(leverDraft){
+                const d=leverDraft;
+                const close=()=>{leverDraft=null;return redraw();};
+                return LeverView.draw(cv,d,Object.assign(leverStatus(),{
+                    unit:available, enabled:lever, driving,
+                    close,redraw,save:()=>{
+                        if(d!==leverDraft || strobe.running || settings.get('strobe')!==true)return close();
+                        // Recheck on commit, including a speed change since the last frame.
+                        if(d.driving && (!driving || (d.enabled && !lever)) && !settings.canEnableRoad())return redraw();
+                        if(!d.enabled&&lever)settings.set('strobeLever',false);
+                        if(d.driving!==driving)settings.set('strobeLeverDriving',d.driving);
+                        if(d.pulls!==pulls)settings.set('strobeLeverPulls',String(d.pulls));
+                        if(d.hold!==hold)settings.set('strobeLeverHold',String(d.hold));
+                        if(d.enabled&&!lever)settings.set('strobeLever',true);
+                        return close();
+                    }
+                }));
+            }
             const tuning=timed&&strobe.mask&&o.pattern==='police';
             const set=(key,v)=>{settings.set(key,v);return redraw();};
             const cycle=(key,values,v)=>()=>set(key,values[(values.indexOf(v)+1)%values.length]);
-            V.header(cv,showing?'Световое шоу':on?'Стробоскоп включён':'Схема света',655,ice);
-            V.car(cv,16,84,.78,new Set(['parkL','parkR','brake']));
+            const timerView=require('./strobe-view');
+            const timer=on&&strobe.countdown&&strobe.countdown();
+            const rest=!running&&strobe&&strobe.restSeconds?strobe.restSeconds():0;
+            V.header(cv,showing?'Световое шоу':on?'Стробоскоп включён':rest?'Пауза после работы':'Схема света',655,ice);
+            if(running)V.car(cv,16,84,.78,new Set(['parkL','parkR','brake']));
+            else {
+                V.car(cv,80,79,.62,rest?new Set():new Set(['parkL','parkR','brake']));
+                timerView.select(cv,o.seconds,seconds=>{
+                    if(!strobe||!strobe.running)return set('strobeSeconds',String(seconds));
+                    return null;
+                });
+            }
             const name=!strobe?'Блок недоступен':!available?'Поиск блока управления фарами…':
                 timed?'Управление через блок кузова':strobe.kindName+(strobe.head?(strobe.high?'   /   '+strobe.high.map(c=>c.ch).join(', '):'   /   Каналы не определены'):'');
             fit(cv,name,27,403,605,21,available?white:gold);
@@ -708,8 +772,11 @@ mgu.run({
                 cv.text(['В настройках','В салоне','Стоянка для шоу'][i],x+22,437,19,v[1]?dim:red,label);
             });
             cv.text('Только на закрытой территории. Вспышки могут ослепить.',26,472,20,gold,label);
-            const notice=strobe&&strobe.note;
+            const notice=timerView.message(strobe&&strobe.note);
             fit(cv,notice||(paused?'Обновление света салона на паузе до выхода из раздела.':'Мигание фар может ослепить других водителей.'),26,501,615,19,notice&&strobe.noteType==='warn'?red:dim);
+            if(timer)return timerView.active(cv,t,timer,o,lever,LeverView.sec(hold),()=>{
+                strobe.stop();return redraw();
+            });
             const group=(key,items,x,y,w,current,setting)=>{
                 const cell=w/items.length;
                 items.forEach(([v,title],i)=>choice(cv,key+v,x+i*cell,y,cell-8,48,title,()=>set(setting,v),current===v,false,ice));
@@ -750,29 +817,31 @@ mgu.run({
                 cv.text(available?'Дальний свет':'Выбор появится после подключения',869,208,22,dim,label);
             }
             cv.line(679,253,1571,253,1,seam);
-            text('Рычаг света',263);
-            choice(cv,'strobe-lever',867,263,215,48,lever?'Включён':'Выключен',()=>set('strobeLever',!lever),lever,!strobe);
-            choice(cv,'strobe-pulls',1091,263,225,48,'Пуск × '+pulls,()=>set('strobeLeverPulls',String(pulls>=5?2:pulls+1)),false,!lever);
             const holdS=hold/1000+' с';
-            choice(cv,'strobe-hold',1325,263,245,48,'Стоп   '+holdS,()=>{
-                settings.set('strobeLeverHold',String(HOLDS[(HOLDS.indexOf(hold)+1)%HOLDS.length]));
+            text('Рычаг света',263);
+            cv.text(!lever?'Выключен':driving?'В дороге':'На стоянке',877,295,22,!lever?dim:driving?gold:ice,label);
+            cv.text('Пуск × '+pulls+'     /     Стоп '+LeverView.sec(hold),1036,295,21,white,label);
+            choice(cv,'strobe-lever',1325,262,245,50,'Настроить',()=>{
+                if(strobe.running)return redraw();
+                leverDraft={enabled:lever,pulls,hold,driving,trial:null};
                 return redraw();
-            },false,!lever);
+            },false,!strobe||!!running);
             cv.line(679,324,1571,324,1,seam);
             const rate=settings.get('showRate')==='fast'?'fast':'normal';
             text('Световое шоу',336);
             group('srate-',[['fast','Быстро'],['normal','Обычно']],867,336,710,rate,'showRate');
             const hint=lever?'Lever start: flash the high beam ' + pulls + ' times quickly while parked to start it. Hold the stalk on ' + holdS + ' to stop it.':
                 strobe&&strobe.head?'Фары по очереди   /   15 секунд':'Наружное освещение   /   15 секунд';
-            fit(cv,hint,688,413,872,19,dim);
-            action(cv,t,'strobe-go',664,448,447,'Запустить стробоскоп',()=>{
+            fit(cv,lever&&driving?'В дороге   /   Только на закрытой площадке. Удержание для остановки от '+LeverView.sec(hold)+'.':hint,
+                688,413,872,19,lever&&driving?gold:dim);
+            action(cv,t,'strobe-go',664,448,447,rest?'Пауза ещё '+rest+' с':'Запустить стробоскоп',()=>{
                 if(on)strobe.stop();else strobe.start(strobeOptions(settings,strobe)).catch(e=>log.warn('strobe: '+e));
                 return redraw();
-            },on,!available||running&&!on);
+            },on,!available||rest>0||running&&!on);
             action(cv,t,'show-go',1125,448,459,'Запустить шоу',()=>{
                 if(showing)strobe.stop();else strobe.show({rate}).catch(e=>log.warn('light show: '+e));
                 return redraw();
-            },showing,!available||running&&!showing);
+            },showing,!available||rest>0||running&&!showing);
         }
 
         /*
@@ -822,6 +891,7 @@ mgu.run({
             const cv = ctx.canvas(W, H).clear(t.bg);
             const names = tabs();
             if (ORDER.indexOf(page) >= names.length) page = HOME;
+            if(page!==4)leverDraft=null;
             if (turnDraft) drawTurnColour(cv, t);
             else if (page === HOME) drawHome(cv, t);
             else [drawColour, drawAnimations, drawModes, drawFavs, drawStrobe, drawSeq, drawStealthTab][page](cv, t);
@@ -965,6 +1035,7 @@ mgu.run({
             sliding = null;
             if (drag) { clearTimeout(drag.timer); drag = null; }
             if (i < 0 || i >= tabs().length) return;
+            leverDraft=null;
             demoSide = 0;
             manualSide = 0;
             if (page===1 && ORDER[i]!==1) clearEffects();
@@ -991,7 +1062,11 @@ mgu.run({
         ambient.on('change', () => { dirty = true; });
         others.on('change', () => { dirty = true; });
         if (strobe) strobe.on('change', () => { dirty = true; });
-        settings.onChange(() => { dirty = true; });
+        settings.onChange((key) => {
+            // Do not reapply a stale draft after an edit from Settings or history.
+            if (key==='strobe' || /^strobeLever/.test(key)) leverDraft=null;
+            dirty=true;
+        });
         ctx.loop('MAIN', 8, tick);
         render().then(() => log.info('first frame done')).catch((e) => log.warn('first render: ' + e));
     },
