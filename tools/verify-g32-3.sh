@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 node --version
+echo "Vehicle source test harness: $("${HOST_NODE:-node}" --version)"
 python3 --version
 if [[ -n "${G32_PREVIEW:-}" ]]; then mkdir -p "$G32_PREVIEW"; fi
 bash tests-light-maps/verify.sh "$@"
