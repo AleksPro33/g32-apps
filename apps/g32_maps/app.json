@@ -1,0 +1,55 @@
+{
+  "id": "g32_maps",
+  "title": "G32 Maps",
+  "description": "Тест ID7 с установленной службой «Карты на приборах» 0.17.1. Вывод, масштаб и положение HUD, тема CarPlay и карточка. Обрезка и контраст только в предпросмотре.",
+  "version": "0.1.0",
+  "vendor": "custom",
+  "loggingId": "G32M",
+  "mguHmi": [
+    "ID7"
+  ],
+  "requires": {
+    "idrive7-renderd": "2.1.18",
+    "mgu-inputgate": "1.1.0"
+  },
+  "signals": {
+    "de.bmw.infotainment.vehicle.Vehicle2": {
+      "_optional": "Скорость для проверки стоянки перед изменением настроек карты",
+      "statusCarSpeed2": "rs"
+    }
+  },
+  "screens": [
+    {
+      "name": "MAIN",
+      "kind": "canvas",
+      "title": "G32 Maps",
+      "buttons": [
+        [
+          "BTN_CAR",
+          "Автомобиль"
+        ],
+        [
+          "BTN_BOTH",
+          "Оба экрана"
+        ],
+        [
+          "BTN_CLUSTER",
+          "Приборка"
+        ],
+        [
+          "BTN_HUD",
+          "Проекция"
+        ],
+        [
+          "BTN_CYCLE",
+          "Выбор"
+        ],
+        [
+          "BTN_OK",
+          "ОК"
+        ]
+      ]
+    }
+  ],
+  "settings": []
+}
