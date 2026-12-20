@@ -1,8 +1,8 @@
 {
   "id": "g32_comfort",
   "title": "Комфорт G32",
-  "description": "Подготовка управления пятью регулировками обоих кресел. Проверка приводов, селектора и скорости. Физические команды заблокированы.",
-  "version": "0.4.0",
+  "description": "Подогрев и вентиляция обоих кресел. Сверка ступеней со штатной панелью BMW. Выбор уровня в демо. Команды автомобилю заблокированы.",
+  "version": "0.5.0",
   "vendor": "custom",
   "loggingId": "G32C",
   "mguHmi": [
@@ -18,7 +18,8 @@
       "statusSeatHeatingDR": "rs",
       "statusSeatHeatingPS": "rs",
       "statusSeatClimateDR": "rs",
-      "statusSeatClimatePS": "rs"
+      "statusSeatClimatePS": "rs",
+      "statusACFunctionsAvailibility": "rs"
     },
     "de.bmw.infotainment.misc.ComfortFunction2": {
       "_optional": "Показания массажа передних кресел",

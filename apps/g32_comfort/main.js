@@ -2,12 +2,13 @@
 const mgu=require('./kit/mgu');
 const {frame}=require('./kit/gauges');
 const {create}=require('./monitor');
+const parking=require('./parking');
 const comfort=require('./comfort-probe');
 const {createReview,surface,menu}=require('./interface');
 
 mgu.run({
     async start(ctx){
-        const ui=ctx.ui, monitor=create(ctx.signals,Date.now,ui.isVisible('MAIN'));
+        const ui=ctx.ui, monitor=create(ctx.signals,parking.time,ui.isVisible('MAIN'));
         const storage={
             getItem:()=>ctx.settings.get('localDemoM1'),
             setItem:(key,value)=>ctx.settings.set('localDemoM1',value)
@@ -24,6 +25,22 @@ mgu.run({
             dirty=true;
             if(loop&&shown)loop.kick();
         });
+        let climate=false, panic=!ctx.onPanic, revision=0;
+        const park=parking.monitor(ctx.signals,()=>climateControl.cancel());
+        const climateControl=require('./climate-control').create(ctx.signals,monitor,()=>
+            climate && shown && model===bmw && page===0 && !panic && ui.hasFocus &&
+            ui.hasFocus('MAIN') && ui.isVisible('MAIN') && park.status().ready);
+        function climatePage(on) {
+            revision++;
+            climateControl.cancel();
+            monitor.resetCheck(false);
+            park.stop();
+            climate=on;
+            if(on&&model===bmw&&climateControl.enabled)park.start();
+            dirty=true;
+        }
+        if(ctx.onPanic)ctx.onPanic(on=>{panic=!!on;if(on)climatePage(false);});
+        if(ui.onFocus)ui.onFocus((name,on)=>{if(name==='MAIN'&&!on)climatePage(false);});
         const motion=[];
         let held=null, steps=[], fallback=[], focus=-1;
         const inside=(t,x,y)=>x>=t.x&&y>=t.y&&x<t.x+t.w&&y<t.y+t.h;
@@ -54,6 +71,25 @@ mgu.run({
             if(!/^step-/.test(id))held=null;
             focus=-1;
             if(!shown||!ui.isVisible('MAIN'))return;
+            if(/^climate(-[0134])?$/.test(id)&&page===0){
+                climatePage(true);
+                if(loop)loop.kick();
+                return;
+            }
+            if(climate && (id==='compare'||/^temp-[0134]-[0-3]$/.test(id))){
+                if(id==='compare'){
+                    if(model===bmw&&!climateControl.enabled){
+                        if(monitor.snapshot().checking)monitor.finishCheck();
+                        else monitor.resetCheck(true);
+                    }
+                }else if(model===demo)demo.act(id);
+                else climateControl.request(Number(id[5]),Number(id[7]));
+                dirty=true;
+                if(loop)loop.kick();
+                return;
+            }
+            if(climate && !['toggle','demo','read'].includes(id))climatePage(false);
+            if(id==='climate-back')id='page-0';
             if(id==='manual'||id==='manual-back'||/^(axis|owner)-/.test(id)){
                 if(model!==bmw||page!==1)return;
                 manual.select(id);
@@ -71,7 +107,9 @@ mgu.run({
             }else if(id==='toggle'||id==='demo'){
                 model=id==='demo'||model===bmw?demo:bmw;
                 model.act('page-'+page);
+                if(climate)climatePage(true);
             }else if(id==='read'){
+                if(climate)climatePage(true);
                 if(model===bmw)monitor.restart();
                 else {demo.act('read');demo.act('ready');}
             }else{
@@ -112,18 +150,18 @@ mgu.run({
         ui.onVisible((name,on)=>{
             if(name!=='MAIN')return;
             shown=!!on;
-            if(!shown){manual.close();probe.clear();}
+            if(!shown){climatePage(false);manual.close();probe.clear();}
             monitor.show(shown);
             if(!on){held=null;focus=-1;steps=[];fallback=[];model=bmw;page=0;bmw.act('page-0');}
             dirty=true;
         });
-        ctx.onLayout(()=>{manual.brake();dirty=true;});
+        ctx.onLayout(()=>{if(climate)climatePage(false);manual.brake();dirty=true;});
         loop=ctx.loop('MAIN',8,()=>{
             const time=Date.now(), live=model===bmw;
             if(held&&time>held.expires)held=null;
             if(held&&time>=held.next){demo.act(held.t.key);held.next=time+250;dirty=true;}
             const moving=!live&&page===1&&motion.some(m=>m.end>=last);
-            const delay=manual.isOpen()||held||moving||(!live&&(page===0||page===2))?110:600;
+            const delay=climate||manual.isOpen()||held||moving||(!live&&(page===0||page===2))?110:600;
             if(!dirty&&time>=last&&time-last<delay)return;
             last=time;dirty=false;
             const r=ctx.canvas(1600,520);
@@ -131,19 +169,21 @@ mgu.run({
             const cv=surface(r,time);
             const snap=live?monitor.snapshot():null;
             if(snap){snap.comfort=probe.snapshot();snap.manual=manual.view();}
-            const result=model.render(cv,snap,(s,p)=>animate(s,p,time));
+            const screen=revision;
+            const state=climate?(live?climateControl.view(snap):{}):null;
+            const result=model.render(cv,snap,(s,p)=>animate(s,p,time),state);
             const owner=model, current=page;
             const controlPage=manual.isOpen();
             for(const h of result.hits)cv.target(h,()=>{
                 if(/^hold-/.test(h.id))return; // direct touch phases only, no tap or iDrive shortcut
-                if(model===owner&&current===page&&controlPage===manual.isOpen())action(h.id);
+                if(screen===revision&&model===owner&&current===page&&controlPage===manual.isOpen())action(h.id);
             });
             manual.bind(r.targets);
             steps=r.targets.filter(t=>/^step-/.test(t.key));
             fallback=r.own?[]:r.targets.filter(t=>!/^picture-|^toggle$|^read$|^hold-/.test(t.key));
             const chosen=fallback[focus];
             if(chosen)r.strokeRoundRect(chosen.x,chosen.y,chosen.w,chosen.h,8,3,'#60d7ff');
-            frame(r,ctx.theme(),menu,page,[{text:live?(controlPage?'Проверка':'Только чтение'):'Демо',color:live?'#76dfde':'#ffc680'}]);
+            frame(r,ctx.theme(),menu,page,[{text:live?(controlPage?'Проверка':climate&&climateControl.enabled?'Климат':'Только чтение'):'Демо',color:live?'#76dfde':'#ffc680'}]);
             return ui.image('MAIN_GFX',r);
         });
     }

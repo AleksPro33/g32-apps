@@ -461,10 +461,55 @@ function status(cv,rows,text){
         text(side?'Пассажир':'Водитель',x,122,37,WHITE);
         cv.roundRect(x,160,364,118,10,'#152438');
         text('Массаж',x+20,203,26,MUTED);
-        text(row.label,x+20,248,29,active(row)?TINT[2]:WHITE);
+        text(row.label,x+20,248,29,active(row)||(!row.stale&&row.data&&row.data.reportedStrength)?TINT[2]:WHITE);
         text('Смените программу',x,349,26,MUTED);
         text('штатной кнопкой',x,386,26,MUTED);
         text('или откройте демо.',x,423,26,MUTED);
+    }
+}
+
+function climatePage(cv,rows,text,hit,live,state){
+    cv.gradientRect(0,60,1600,460,[[0,'#060c14'],[.76,'#0c1c2e'],[1,'#050a12']]);
+    glyph(cv,'B',300,62,'#19457289',4.1);
+    glyph(cv,'F',260,302,'#157bd95c',2.97);
+    const checking=live&&live.checking;
+    if(live&&!state.enabled){
+        const label=checking?'Завершить сверку':live.summary?'Новая сверка':'Начать сверку';
+        cv.roundRect(752,6,320,48,9,checking?'#154763':'#142b42');
+        text(label,912,39,25,'#79d4ff','center');
+        hit('compare',label,752,4,320,52);
+    }else if(live)text(state.result,906,39,23,WHITE,'center');
+    for(let s=0;s<2;s++){
+        const x=s?1194:42, a=s*3, name=s?'Пассажир':'Водитель';
+        seat(cv,s,[active(rows[a]),active(rows[a+1]),0]);
+        text(name,x,115,36,WHITE);
+        if(live)text(live.modes[s]==='AUTO'?'AUTO':live.modes[s]==='manual'?'Вручную':'Режим —',
+            x+360,113,22,live.modes[s]? '#7ae3dc':MUTED,'right');
+        for(let k=0;k<2;k++){
+            const i=a+k,r=rows[i],y=139+154*k,c=TINT[k];
+            const valid=r.data&&r.data.known&&!r.stale;
+            const can=!live||state.allowed.includes(i);
+            cv.roundRect(x,y,364,138,13,'#101e2e');
+            symbol(cv,k,x+34,y+33,c);
+            text(r.field.kind,x+68,y+43,28,WHITE);
+            if(!valid&&live&&live.summary)text('Нет данных',x+352,y+42,19,MUTED,'right');
+            if(!valid&&!(live&&live.summary))text(r.label,x+182,y+106,25,MUTED,'center');
+            else for(let n=0;n<4;n++){
+                const on=valid&&r.data.level===n, u=x+10+(n?110+(n-1)*80:0), w=n?74:104;
+                const ink=on?(n?c:'#c3cfda'):(can?WHITE:MUTED);
+                const label=n?String(n):'Выкл.';
+                cv.roundRect(u,y+63,w,60,8,on?(n?(k?'#143f5b':'#4a2a23'):'#294056'):can?'#1b334d':'#142536');
+                text(label,u+w/2,y+103,n?29:24,ink,'center');
+                if(on)cv.roundRect(u+11,y+118,w-22,4,2,ink);
+                if(live&&(checking||live.summary)&&(r.seen&(1<<n)))cv.circle(u+w-10,y+73,4,'#6ce1ce');
+                if(can)hit('temp-'+i+'-'+n,name+' · '+r.field.kind+' · '+label,u,y+60,w,68,on);
+            }
+        }
+        if(live){
+            const count=[a,a+1].reduce((sum,i)=>sum+[0,1,2,3].filter(n=>rows[i].seen&(1<<n)).length,0);
+            const hint=checking?'Точки отмечают изменения':live.summary?'Отмечено уровней  '+count+' из 8':state.enabled?'По данным BMW':'Меняйте штатной кнопкой';
+            text(hint,x+182,477,23,checking?'#78e2d4':MUTED,'center');
+        }
     }
 }
 
@@ -571,7 +616,8 @@ function home(cv, rows, text) {
         cv.fillRect(x, 148, 68, 2, '#65bfff');
         group.forEach((row, j) => {
             const y = 202 + 107*j, n = levels[j], d = row.data;
-            const colour = n ? TINT[j] : MUTED;
+            const reported = j === 2 && !row.stale && d && d.reportedStrength;
+            const colour = n || reported ? TINT[j] : MUTED;
             const known = d && d.known && !row.stale;
             if (n) glow(cv,x+23,y,85,TINT[j]+'44');
             symbol(cv, j, x+23, y, colour);
@@ -580,9 +626,9 @@ function home(cv, rows, text) {
             if (n && j !== 2) detail = 'Уровень ' + n;
             if (n && j === 2) detail = d.intensity ? 'Сила ' + d.intensity : 'Вкл.';
             text(detail, x+66, y+34, 24, colour, 'left', known ? 172 : 290);
-            if (known && (j !== 2 || !n || d.intensity)) {
+            if (reported || (known && (j !== 2 || !n || d.intensity))) {
                 for (let k = 0; k < 3; k++) {
-                    cv.roundRect(x+238+43*k,y+19,37,8,2,k < n ? colour : '#344658');
+                    cv.roundRect(x+238+43*k,y+19,37,8,2,k < (reported || n) ? colour : '#344658');
                 }
             }
             if (j < 2) cv.fillRect(x, y+63, 364, 1, '#25384b');
@@ -590,7 +636,7 @@ function home(cv, rows, text) {
     }
 }
 
-return {home,status,programs,picker,setting};})();
+return {home,status,programs,picker,setting,climatePage};})();
 function seatMemory(storage){
     const key='comfort-g32.preview.seating.v1';
     const valid=s=>s&&Array.isArray(s.m1)&&s.m1.length===10&&
@@ -716,7 +762,7 @@ const demos=[
 function createReview(clock=Date.now,storage=null){
     let page=0, side=0, preset=0, values=[], history=[], start, pending=false, zones, positions;
     let expired, missing, details=false, tab=0, picker=-1, programs;
-    const describe=d=>!d.known?'Не распознано':d.active===undefined?d.label:
+    const describe=d=>!d.known?(d.label||'Не распознано'):d.active===undefined?d.label:
         d.active&&!d.intensity?'Вкл.':d.active?['Вкл.','Слабый','Средний','Сильный'][d.intensity]:'Выкл.';
     const memory=seatMemory(storage);
     function unpack(i,n){
@@ -793,7 +839,7 @@ function createReview(clock=Date.now,storage=null){
         if(type==='reset')reset();
         if(page!==3)tab=0;
         if(page!==3||tab!==0)details=false;
-        if(type==='level'&&!pending){
+        if(/^temp-[0134]-[0-3]$/.test(key)&&!pending){change(n,Number(key.slice(-1)));preset=-1;}if(type==='level'&&!pending){
             const prev=values[n];
             change(n,Number.isInteger(prev)&&prev>=0&&prev<=3?(prev+1)%4:1);
             preset=-1;
@@ -822,7 +868,7 @@ function createReview(clock=Date.now,storage=null){
             else if(preset===5)preset=-1;
         }
     }
-    function render(cv,live,animate){
+    function render(cv,live,animate,climate){
         const hits=[];
         const snap=live||state(), historyRows=snap.history;
         const seen=snap.rows.filter(r=>r.data&&!r.stale).length;
@@ -867,8 +913,15 @@ function createReview(clock=Date.now,storage=null){
             memoryControls(cv,hit,text,memory.view(side,positions));
         }else{
             cv.fillRect(0,0,1600,520,'#080f19');
-            title(picker>=0?'Программы массажа  ·  '+seatNames[picker]:page===0?'Передние сиденья':menu[page]);
+            title(picker>=0?'Программы массажа  ·  '+seatNames[picker]:page===0?(climate?'Климат сидений':'Передние сиденья'):menu[page]);
             if(page===0){
+                box(1094,6,230,48,false);
+                const label=climate?'Назад':'Климат';
+                center(label,1209,39,26,cyan);
+                hit(climate?'climate-back':'climate',label,1094,4,230,52);
+            }
+            if(page===0&&climate)seats.climatePage(cv,snap.rows,text,hit,live,climate);
+            else if(page===0){
                 seats.home(cv,snap.rows,text);
                 for(let s=0;s<2;s++){
                     const x=s?1194:42;
@@ -877,7 +930,7 @@ function createReview(clock=Date.now,storage=null){
                     hit('picture-'+s,seatNames[s]+' · кресло',s?833:424,66,343,440);
                     for(let k=0;k<3;k++){
                         const i=3*s+k, r=snap.rows[i];
-                        if(!live&&!pending)hit('level-'+i,seatNames[s]+' · '+r.field.kind+' · '+r.label,x-9,157+107*k,383,101);
+                        if(live&&k<2)hit('climate-'+i,r.field.kind,x-9,157+107*k,383,101);if(!live&&!pending)hit('level-'+i,seatNames[s]+' · '+r.field.kind+' · '+r.label,x-9,157+107*k,383,101);
                     }
                 }
             }
@@ -941,7 +994,11 @@ function createReview(clock=Date.now,storage=null){
                     text(details?r.field.name:r.field.kind,296,y,26,accents[r.field.kind]);
                     let label=r.data&&!r.stale?describe(r.data):r.label;
                     if(!live&&!r.stale&&r.data&&r.data.active)label=seats.programs[r.program][0]+' · '+label;
-                    text(details&&r.data?fit(cv,r.data.raw,24,602):label,756,y,details?24:27,r.data&&!r.stale?paper:grey);
+                    if(details&&r.data&&r.data.codeLines){
+                        const lines=r.data.codeLines;
+                        text(fit(cv,lines[0],22,675),756,y-12,22,r.stale?grey:paper);
+                        text(fit(cv,lines[1],22,675),756,y+11,22,r.stale?grey:paper);
+                    }else text(details&&r.data?fit(cv,r.data.raw,24,675):label,756,y,details?24:27,r.data&&!r.stale?paper:grey);
                     text(r.data?r.age+' с':'—',1558,y,26,grey,'right');
                 });
             }
