@@ -372,6 +372,7 @@ mgu.run({
         let turnDraft = null, frontDraft = false, syncDraft = true, shiftDraft = 0, lastTiming;
         let diagnostic=null;
         const leaveDiagnostic=()=>{
+            if(diagnostic && diagnostic.report)diagnostic.report.cancel();
             if(diagnostic)control.sync.reader.diagnostic(false);
             diagnostic=null;
         };
@@ -511,16 +512,40 @@ mgu.run({
             });
         }
 
+        function openCatalog(state){
+            if(diagnostic!==state)return;
+            if(state.report)state.report.cancel();
+            const fixed=!state.report && state.frozen;
+            const job=state.report={page:0,more:false,fixed,after:control.sync.clock.now()+(fixed?0:3500)};
+            job.cancel=require('./turn-catalog').start(ctx.signals,result=>{
+                if(diagnostic!==state || state.report!==job)return;
+                job.result=result;
+            });
+        }
+
         function diagnosticScreen(cv){
             const state=diagnostic, sync=control.sync;
             state.rendered=sync.clock.now();
-            state.frame=state.frozen || sync.monitor.snapshot(sync);
+            const job=state.report;
             const update=change=>()=>{
-                if(diagnostic!==state)return;
+                if(diagnostic!==state || state.report!==job)return;
                 change();
                 return render();
             };
+            if(job){
+                return require('./turn-report-view').draw(cv,{
+                    state:job,refresh:update(()=>openCatalog(state)),
+                    more:update(()=>{job.more=true;job.page=0;}),
+                    move:page=>update(()=>{job.page=page;})(),
+                    back:update(()=>{
+                        if(job.more)job.more=false;
+                        else {job.cancel();state.report=null;}
+                    })
+                });
+            }
+            state.frame=state.frozen || sync.monitor.snapshot(sync);
             require('./turn-diagnostics').draw(cv,{
+                catalog:update(()=>openCatalog(state)),
                 row:state.row,snapshot:state.frame,frozen:!!state.frozen,history:state.history,
                 explore:state.explore,page:state.page||0,path:state.path,
                 openFields:mode=>update(()=>{state.explore=mode;state.page=0;state.path=null;})(),
@@ -999,6 +1024,13 @@ mgu.run({
         const tick = () => {
             control.sync.reader.diagnostic(!!diagnostic);
             if(diagnostic){
+                if(diagnostic.report){
+                    const job=diagnostic.report,sync=control.sync;
+                    if(!job.result || job.data || sync.clock.now()<job.after)return null;
+                    job.data=job.result;
+                    job.frame=job.fixed || sync.monitor.snapshot(sync);
+                    return render();
+                }
                 const elapsed=control.sync.clock.now()-diagnostic.rendered;
                 return !diagnostic.frozen && (elapsed>=250 || elapsed<0) ? render() : null;
             }

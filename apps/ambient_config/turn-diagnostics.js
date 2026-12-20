@@ -176,14 +176,18 @@ function draw(cv,ui){
             fit(raw.slice(split),752,y+55,793,20,dim);
         });
     }
-    button('back',22,327,selected?'Все источники':'К настройкам',ui.back,false);
-    button('freeze',360,336,ui.frozen?'Продолжить':'Зафиксировать',ui.freeze,true);
-    if(!selected)button('clear',707,300,'Сбросить данные',ui.clear,false);
-    else button('history',707,300,ui.history?'По сторонам':'История значений',ui.toggle,false);
-    if(selected)button('access',1018,560,ui.access?'Значения по сторонам':'Доступ и ошибки',ui.showAccess,ui.access);
-    else {
-        button('all',1018,247,'Все поля',()=>ui.openFields('all'),false);
-        button('search',1276,302,'Изменения · '+scan.changed.length,()=>ui.openFields('changes'),true);
+    if(selected){
+        button('back',22,327,'Все источники',ui.back,false);
+        button('freeze',360,336,ui.frozen?'Продолжить':'Зафиксировать',ui.freeze,true);
+        button('history',707,300,ui.history?'По сторонам':'История значений',ui.toggle,false);
+        button('access',1018,560,ui.access?'Значения по сторонам':'Доступ и ошибки',ui.showAccess,ui.access);
+    }else{
+        button('back',22,227,'К настройкам',ui.back,false);
+        button('freeze',259,254,ui.frozen?'Продолжить':'Зафиксировать',ui.freeze,false);
+        button('clear',523,190,'Сбросить',ui.clear,false);
+        button('all',723,180,'Все поля',()=>ui.openFields('all'),false);
+        button('search',913,280,'Изменения · '+scan.changed.length,()=>ui.openFields('changes'),false);
+        button('catalog',1203,375,'Каталог и QR',ui.catalog,true);
     }
 }
 module.exports={draw,describe,explain};
