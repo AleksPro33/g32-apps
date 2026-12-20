@@ -82,7 +82,8 @@ function create(options){
             s=data.seats;parked=data.parked;
             if(!s||s.job===undefined||s.moving===undefined)throw Error();
         }catch(_){return finish('invalid');}
-        if(s.job!==null)return finish('busy',true);
+        if(s.job!==null||s.jobSeat!=null)return finish('busy',true);
+        if(s.roomOut||(s.pre&&(s.pre.driver||s.pre.passenger)))return finish('busy');
         if(s.moving!==null){
             if(!j.sent)return finish('busy',true);
             if(!s.moving||s.moving.seat!==j.seat||s.moving.axis!==j.axis)return finish('changed',true);

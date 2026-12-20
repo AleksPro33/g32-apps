@@ -133,9 +133,9 @@ mgu.run({
             if(page===2&&liveSession.isOpen()){liveSession.close();revision++;}
             if(climate && !['toggle','demo','read'].includes(id))climatePage(false);
             if(id==='climate-back')id='page-0';
-            if(id==='manual'||id==='manual-back'||/^(axis|owner)-/.test(id)){
+            if(id==='manual'||id==='manual-back'||/^(axis|owner|preset)-/.test(id)){
                 if(model!==bmw||page!==1)return;
-                manual.select(id);
+                revision++;focus=-1;manual.select(id);
                 dirty=true;
                 if(loop)loop.kick();
                 return;
@@ -227,7 +227,7 @@ mgu.run({
             fallback=r.own?[]:r.targets.filter(t=>!/^picture-|^toggle$|^read$|^hold-/.test(t.key));
             const chosen=fallback[focus];
             if(chosen)r.strokeRoundRect(chosen.x,chosen.y,chosen.w,chosen.h,8,3,'#60d7ff');
-            frame(r,ctx.theme(),menu,page,[{text:live?(controlPage?'Проверка':liveSession.isOpen()?'Тест BMW':'Только чтение'):'Демо',color:live?'#76dfde':'#ffc680'}]);
+            frame(r,ctx.theme(),menu,page,[{text:live?(controlPage||liveSession.isOpen()?'Тест BMW':'Только чтение'):'Демо',color:live?'#76dfde':'#ffc680'}]);
             return ui.image('MAIN_GFX',r);
         });
     }

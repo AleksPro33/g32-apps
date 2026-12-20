@@ -5,21 +5,33 @@ const parking=require('./parking');
 function create(ctx,probe,changed){
     let open=false,index=0,zone=0,contact=null,buttons=[],panic=!ctx.onPanic;
     let focused=!!(ctx.ui.onFocus&&ctx.ui.hasFocus);
-    const brake=()=>{contact=null;control.cancel();};
-    const park=parking.monitor(ctx.signals,brake);
-    function reason(){
+    let presets=null;
+    const lock={blocked:false,after:0};
+    const brake=()=>{contact=null;control.cancel();if(presets)presets.cancel();};
+    const park=parking.monitor(ctx.signals,brake,parking.time,true);
+    function base(){
         const ui=ctx.ui;
         if(!open||!focused||!ui.isVisible('MAIN')||!ui.hasFocus('MAIN'))return 'Экран не активен';
         if(panic)return 'Блокировка системы';
+        if(lock.blocked)return 'Проверьте остановку кресла';
+        if(parking.time()<lock.after)return 'Подождите несколько секунд';
+        if(ctx.display.sheet||!ctx.display.own()||!ctx.display.active('MAIN'))return 'Нужен сенсорный экран';
+        if(!park.status().ready)return 'Нужны P и нулевая скорость';
+        return '';
+    }
+    function presetGuard(){
+        const c=control.status();
+        if(c.blocked||c.running||c.cooldown)return 'Проверьте остановку кресла';
+        return base();
+    }
+    function reason(){
         const sample=probe.snapshot(),axis=drive.AXES[zone];
         if(sample.state!=='snapshot')return 'Обновите данные кресел';
         const s=sample.sides[index];
         if(s.state!=='ok'||s.drives[axis]===undefined)return 'Нет данных привода';
         if(!Number.isInteger(s.drives[axis]))return 'Нет показаний положения';
         if(!drive.allowed(index,axis))return 'Направление не проверено';
-        if(!ctx.display.own()||!ctx.display.active('MAIN'))return 'Нужен сенсорный экран';
-        if(!park.status().ready)return 'Нужны P и нулевая скорость';
-        return '';
+        return base();
     }
     const control=drive.create({
         guard:(s,a)=>s===index&&drive.AXES[zone]===a&&!reason(),
@@ -27,11 +39,29 @@ function create(ctx,probe,changed){
     });
     function close(){
         brake();buttons=[];open=false;park.stop();
+        if(presets)presets.close();
+        presets=null;
     }
     function select(id){
         brake();buttons=[];
+        if(open&&id==='preset-open'&&!presets){
+            presets=require('./seat-presets').create(index,presetGuard,changed,lock);
+            return;
+        }
+        if(presets){
+            if(id==='preset-back'){presets.close();presets=null;return;}
+            if(/^owner-[01]$/.test(id)){
+                presets.close();index=Number(id.slice(-1));
+                presets=require('./seat-presets').create(index,presetGuard,changed,lock);
+                return;
+            }
+            if(id==='manual-back')close();
+            else if(/^preset-/.test(id))presets.select(id);
+            return;
+        }
         if(id==='manual'){
             if(probe.snapshot().state!=='snapshot')return;
+            focused=!!(ctx.ui.onFocus&&ctx.ui.hasFocus&&ctx.ui.hasFocus('MAIN'));
             open=true;park.start();
         }else if(!open&&/^owner-[01]$/.test(id)){
             index=Number(id.slice(-1));zone=0;
@@ -43,7 +73,7 @@ function create(ctx,probe,changed){
         if(!open)return null;
         const s=control.status(), v=park.status();
         const why=s.blocked?'Нужна проверка остановки':reason();
-        return {zone,index,gear:v.gear,speed:v.speed,direction:s.direction,
+        return {zone,index,presets:presets&&presets.view(),gear:v.gear,speed:v.speed,direction:s.direction,
             enabled:!why&&!s.cooldown,reason:why||s.message||'Удерживайте направление'};
     }
     function touch(phase,x,y){
@@ -53,7 +83,9 @@ function create(ctx,probe,changed){
             if(contact||control.status().running){brake();return true;}
             const t=buttons.find(inside);
             if(!t)return false;
-            if(t.index===index&&t.zone===zone&&view().enabled){
+            if(presets){
+                if(t.index===index&&presets.press(t.key,t.rev))contact=t;
+            }else if(t.index===index&&t.zone===zone&&view().enabled){
                 contact=t;
                 if(!control.press(index,drive.AXES[zone],t.key==='hold-plus'?1:-1))contact=null;
             }
@@ -61,13 +93,17 @@ function create(ctx,probe,changed){
         }
         if(!contact)return false;
         if(phase!==2||!inside(contact)){
+            const commit=phase===3&&inside(contact);
             contact=null;
-            control.release();
+            if(presets){if(commit)presets.release();else presets.cancel();}
+            else control.release();
         }
         return true;
     }
     function bind(targets){
-        buttons=targets.filter(t=>/^hold-(plus|minus)$/.test(t.key)).map(t=>Object.assign({index,zone},t));
+        const keys=presets?/^hold-(confirm|recall)$/:/^hold-(plus|minus)$/;
+        const rev=presets&&presets.view().rev;
+        buttons=targets.filter(t=>keys.test(t.key)).map(t=>Object.assign({index,zone,rev},t));
     }
     if(ctx.onPanic)ctx.onPanic(on=>{panic=!!on;if(on)brake();changed();});
     if(ctx.ui.onFocus&&ctx.ui.hasFocus)ctx.ui.onFocus((name,on)=>{

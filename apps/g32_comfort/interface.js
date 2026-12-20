@@ -107,9 +107,18 @@ function controlView(cv,text,hit,v){
         hit('owner-'+i,label,x,0,213,60);
     });
     cv.roundRect(1100,6,220,48,8,'#14304b');
-    center('К проверке',1210,39,24,blue);
-    hit('manual-back','К проверке',1100,3,220,53);
-    items.forEach((item,i)=>{
+    const back=v.presets?'К стрелкам':'К проверке';
+    center(back,1210,39,24,blue);
+    hit(v.presets?'preset-back':'manual-back',back,1100,3,220,53);
+    function button(id,label,x,y,w,h,enabled,highlight){
+        const color=enabled?(highlight?amber:blue):'#8295a9';
+        cv.roundRect(x,y,w,h,10,enabled?(highlight?'#433222':'#153b59'):'#112233');
+        cv.strokeRoundRect(x,y,w,h,10,2,enabled?color:'#2d4458');
+        center(label,x+w/2,y+h/2+9,26,color);
+        if(enabled)hit(id,label,x,y,w,h);
+    }
+    const p=v.presets;
+    if(!p)items.forEach((item,i)=>{
         const y=87+82*i,on=v.zone===i;
         cv.roundRect(30,y,453,73,9,on?'#164571':'#102035');
         if(on)cv.fillRect(30,y,5,73,blue);
@@ -122,6 +131,51 @@ function controlView(cv,text,hit,v){
     cv.sprite('F',sx-23,447,'#2d6fab99',1);
     cv.sprite(v.index?'T':'S',sx,sy,'#02050aec',424/80);
     cv.sprite(v.index?'R':'L',sx,sy,'#e1ecff',1);
+    if(p){
+        const m='M'+(p.slot+1),who=v.index?'Пассажир':'Водитель';
+        const scope=p.wheel?'Кресло и рулевая колонка':'Положение кресла';
+        const on=p.auto===null?'—':p.auto?'Вкл.':'Выкл.';
+        if(p.arm){
+            const save=p.arm==='save',auto=p.arm==='auto';
+            const occupied=save?p.slots[p.slot]:p.exits[v.index];
+            const action=auto?(p.auto?'Отключить':'Включить')+' авто для обоих':
+                (occupied?'Заменить ':'Сохранить ')+(save?m:'положение выхода');
+            center(auto?'Оба кресла':who,280,136,35,white);
+            center(auto?'Лёгкий выход':scope,280,185,28,blue);
+            center(auto?'При открытии своей двери':occupied?'Старая позиция будет потеряна':'Запись текущей позиции',280,252,25,amber);
+            center(auto?(p.auto?'Начатый возврат может продолжиться':'Возможно движение кресел и руля'):'Общая память с «Сиденьями»',280,293,23,muted);
+            center('Подтверждение',1260,140,34,white);
+            center('Удерживайте 1,2 с и отпустите',1260,192,25,muted);
+            button('hold-confirm',action,985,228,555,91,auto?p.toggle:save?p.save:p.exit,true);
+            button('preset-cancel','Отменить',985,342,555,68,true);
+        }else{
+            text('Память',42,117,32,white);
+            text(scope,538,115,23,muted,'right');
+            p.slots.forEach((used,i)=>{
+                const x=40+170*i,sel=p.slot===i;
+                cv.roundRect(x,143,156,98,10,sel?'#164571':'#102035');
+                if(sel)cv.fillRect(x+8,236,140,4,blue);
+                center('M'+(i+1),x+78,182,29,sel?white:blue);
+                center(used===null?'—':used?'Занято':'Свободно',x+78,219,22,used?green:muted);
+                hit('preset-slot-'+i,'M'+(i+1),x,143,156,98,sel);
+            });
+            button('hold-recall',p.slot<0?'Вызвать · удерживать':'Вызвать '+m+' · удерживать',40,268,496,74,p.recall);
+            button('preset-save',p.slot<0?'Записать позицию':p.slots[p.slot]?'Заменить '+m:'Записать в '+m,40,360,496,65,p.save);
+            center('Память общая с «Сиденьями»',288,481,22,muted);
+            text('Лёгкий выход',990,117,32,white);
+            text('Авто · '+on,1537,116,26,p.auto?green:muted,'right');
+            p.exits.forEach((stored,i)=>{
+                const y=164+i*38;
+                text(i?'Пассажир':'Водитель',991,y,25,i===v.index?white:muted);
+                text(stored===null?'—':stored?'Сохранено':'Нет позиции',1537,y,24,stored?green:muted,'right');
+            });
+            button('preset-exit',p.exits[v.index]?'Заменить позицию выхода':'Записать позицию выхода',986,226,555,68,p.exit);
+            button('preset-auto',(p.auto?'Отключить':'Включить')+' авто для обоих',986,309,555,68,p.toggle);
+            center(p.auto?'Для записи отключите авто':p.exits.every(Boolean)?'Выход при открытии своей двери':'Для авто запишите обе позиции',1260,415,23,muted);
+        }
+        center(p.message,1260,479,23,blue);
+        return;
+    }
     cv.sprite(items[v.zone][1],sx,sy,'#33bcff',1,v.index);
     const indicator=(x,label,value)=>{
         cv.roundRect(x,88,269,56,8,'#11283b');
@@ -145,13 +199,8 @@ function controlView(cv,text,hit,v){
         center(label,x+134,y+92,29,c);
         if(v.enabled)hit(positive?'hold-plus':'hold-minus',label,x,y,269,115);
     }
-    center(v.reason,1260,413,27,v.enabled?blue:amber);
-    if(v.enabled){
-        center('Одно нажатие с удержанием',1260,453,23,muted);
-        center('Отпустите для остановки',1260,483,23,muted);
-    }else{
-        center('Управление заблокировано',1260,460,24,muted);
-    }
+    center(v.reason,1260,403,25,v.enabled?blue:amber);
+    button('preset-open','Память и выход',984,429,551,66,true);
 }
 
 const pose=(()=>{

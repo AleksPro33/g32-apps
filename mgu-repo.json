@@ -438,8 +438,8 @@
       "id": "g32_comfort",
       "kind": "app",
       "title": "Комфорт G32",
-      "description": "Тест на стоянке. Подогрев, вентиляция и массаж двух передних кресел с проверкой ответа BMW. QR-отчёт.",
-      "version": "0.7.0",
+      "description": "Тест на стоянке. Пять регулировок обоих кресел, память и лёгкий выход через Comfort. Подогрев, вентиляция и массаж.",
+      "version": "0.8.0",
       "path": "apps/g32_comfort",
       "manifest": "app.json",
       "icon": "icon.png",
@@ -469,7 +469,8 @@
       },
       "requires": {
         "idrive7-renderd": "2.1.18",
-        "mgu-inputgate": "1.1.0"
+        "mgu-inputgate": "1.1.0",
+        "iteriodev-comfort": "0.6.13"
       }
     },
     {

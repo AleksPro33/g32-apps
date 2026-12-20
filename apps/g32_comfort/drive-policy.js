@@ -1,7 +1,5 @@
 'use strict';
-// No driver or passenger direction has been verified on this car.
-// No activation via settings, socket replies, demo data or URL parameters.
-module.exports=Object.freeze({
-    driver:Object.freeze({}),
-    passenger:Object.freeze({})
-});
+// Same positive button bindings as iteriodev_seats 1.6.7 and 1.6.8.
+// This is the service convention, not a measured Hall sensor polarity.
+const axes=Object.freeze({SLV:1,SHV:1,LNV:1,SNV:1,KHV:1});
+module.exports=Object.freeze({driver:axes,passenger:axes});

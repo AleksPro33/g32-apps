@@ -51,7 +51,7 @@ function panel(cv,text,hit,probe,details) {
             center('Дождитесь остановки обоих кресел.',800,316,28,muted);
             center(details?'Откройте «Регулировки» для проверки.':'Нажмите «Проверить оба кресла».',800,365,26,blue);
         }
-        if(!details)center('Приложение не отправляет команды движения.',800,489,24,blue);
+        if(!details)center('Проверка только читает данные.',800,489,24,blue);
         return;
     }
     const sides=probe.sides;
