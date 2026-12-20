@@ -175,6 +175,9 @@ class Control {
         // Restrict the candidate set before the fallback for a car without line lights.
         // A dashboard strip, pillar or an unidentified bus is never a front door.
         const turnLines = (sides) => linesOf(all, (l) => {
+            // A missing upper strip must not redirect an upper-only turn
+            // to a lower strip on a partially discovered door.
+            if (!both && / door (bottom|line 2)$/i.test(l.name)) return false;
             if (!front) return sides.indexOf(sideOf(l)) >= 0;
             const door = doorOf(l);
             return sides.some((s) => door === s + ' front');

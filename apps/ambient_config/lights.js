@@ -302,7 +302,7 @@ class Lights extends EventEmitter {
 
     show(scene) {
         const once = S.lasts(scene);
-        this.scene = scene; this.t0 = this.now(); this._frame = null; this._traceFrom();
+        this.scene = scene; this.t0 = this.now(); this._sceneChanged(); this._traceFrom();
         clearTimeout(this._onceTimer);
         // a once-only scene (welcome, pulse) runs, then its "then" (null: the car's colour), else its still colour
         if (once) {
@@ -320,10 +320,17 @@ class Lights extends EventEmitter {
         this._kick();
     }
 
+    // A profile change can arrive while a door pair is in flight. Drop
+    // obsolete background work, but finish the second strip of this phase.
+    _sceneChanged() {
+        if (this._frame && this._frame.mate) this._frame.todo = [this._frame.mate];
+        else this._frame = null;
+    }
+
     carColour() {
         clearTimeout(this._onceTimer);
         this.scene = null;
-        this._frame = null; this._traceFrom();
+        this._sceneChanged(); this._traceFrom();
         this._giveBack();
         if (this.lights.length) this.state = 'car';
         this.emit('change');
@@ -345,8 +352,7 @@ class Lights extends EventEmitter {
     // plan samples the latest phase. A side/selection change, stop or warning
     // still invalidates the entire frame via overlay() or carOwn().
     turnEdge() {
-        if (this._frame && this._frame.mate) this._frame.todo = [this._frame.mate];
-        else this._frame = null;
+        this._sceneChanged();
         this._kick();
     }
 
@@ -361,6 +367,12 @@ class Lights extends EventEmitter {
             // Replacing a turn's door selection must not overtake a later open-door warning.
             if (key !== 'turn' && key !== 'hazard') this._overs.delete(key);
             this._overs.set(key, { test, at, t0: this.now(), synced });
+            if (key === 'turn') {
+                // A pending whole-bus release or confirmation would undo a blink.
+                this._release = this._ownRelease();
+                this._checkAt = 0;
+                this._gave = [];
+            }
         }
         if (!this.scene && this._overs.size) this._releaseUnused();
         this._frame = null;
@@ -369,7 +381,8 @@ class Lights extends EventEmitter {
 
     // With BMW colours there is no underlying scene to repaint the old side.
     _releaseUnused() {
-        for (const l of this._last.keys()) {
+        for (const [l, previous] of this._last) {
+            if (this._overs && this._overs.has('turn') && !previous.temporary && !this.carOwns(l)) continue;
             if (!this.at(l) && !this._release.some((r) => r.light === l || r.bus === l.bus)) this._release.push({ light: l });
         }
     }
@@ -405,6 +418,12 @@ class Lights extends EventEmitter {
 
     /** Every bus with a light of ours on it given back (one write each), then once more. */
     _giveBack() {
+        if (this._overs && this._overs.has('turn')) {
+            this._release = this._ownRelease();
+            this._checkAt = 0;
+            this._releaseUnused();
+            return;
+        }
         const buses = [];
         this.lights.forEach((l) => { if (this._last.has(l) && buses.indexOf(l.bus) < 0) buses.push(l.bus); });
         this._release = buses.map((bus) => ({ bus }));
@@ -438,7 +457,12 @@ class Lights extends EventEmitter {
                 // renewed in time for its hold, which may be a shorter one than now's (#197: a blink's writes hold 5 s,
                 // and the still colour after it was renewed only after 40 s: the car's own colour in between)
                 const due = it.each.some((e) => { const had = this._last.get(e.light); return !same(e.want, had) || now - had.at > Math.min(renew, had.hold * 1000 - 2000); });
-                if (!due) continue;
+                if (!due) {
+                    // A matching colour also completes restoration, even if
+                    // the controller can skip a redundant physical write.
+                    it.each.forEach(e => { this._last.get(e.light).temporary = e.temporary; });
+                    continue;
+                }
                 this._frame.mate = it.mate;
                 this._frame.wrote = true;
                 const bus = it.lights[0].bus;
@@ -461,12 +485,28 @@ class Lights extends EventEmitter {
      */
     _plan(t) {
         const whole = [], singles = [], now = this.now(), key = (w) => w.rgb.join() + '/' + w.bright;
+        const turn = this._overs && this._overs.get('turn');
+        const overlays = this._overs ? Array.from(this._overs.values()) : [];
+        const flash = this._flash && now < this._flash.until;
         for (let bus = 0; bus < BUSES.length; bus++) {
             // (no scene: only the lights an overlay or a flash colours; the others keep the car's own colour)
             const all = this.lights.filter((l) => l.bus === bus);
-            const at = all.map((l) => this.at(l, null, t)), on = all.filter((l, i) => at[i]), wants = at.filter((w) => w);
+            const each = [];
+            for (const light of all) {
+                let want = this.at(light, null, t);
+                if (!want) continue;
+                const temporary = !!flash || overlays.some(o => o.test(light));
+                const previous = this._last.get(light);
+                if (turn && !temporary && !(previous && previous.temporary)) {
+                    // Keep the last confirmed background. Only renew an expiring
+                    // colour. Never queue animation frames behind a turn.
+                    if (!previous || now - previous.at <= previous.hold * 1000 - 2000) continue;
+                    want = { rgb: previous.rgb, bright: previous.bright };
+                }
+                each.push({light, want, temporary});
+            }
+            const on = each.map(e => e.light), wants = each.map(e => e.want);
             if (!on.length) continue;
-            const each = on.map((l, i) => ({ light: l, want: wants[i] }));
             // (NAD 0 reaches every light of the bus: only when all of them take a colour of ours)
             const every = on.length === all.length && on.length > 1;
             if (every && wants.every((w) => key(w) === key(wants[0]))) { whole.push({ lights: on, each, want: wants[0], nad: ALL }); continue; }
@@ -481,8 +521,19 @@ class Lights extends EventEmitter {
         // colours that follow each other fast (a drag on the ring) reach every light in turn, not the front ones only
         const since = (it) => { const had = this._last.get(it.lights[0]); return had ? had.at : -Infinity; };
         singles.sort((a, b) => (since(a) - since(b)) || ((a.lights[0].y || 0) - (b.lights[0].y || 0)));
-        const turn = this._overs && this._overs.get('turn');
-        if (!turn) return whole.concat(singles);
+        if (!turn) {
+            // Return the previous door(s) to the current scene first. This
+            // includes acknowledgements that arrived after cancellation.
+            const restore = [], rest = [];
+            for (const it of whole.concat(singles)) {
+                const wasTemporary = it.lights.some(l => {
+                    const previous = this._last.get(l);
+                    return previous && previous.temporary;
+                });
+                (wasTemporary ? restore : rest).push(it);
+            }
+            return restore.concat(rest);
+        }
         // Keep individual addresses, even if the strips live on different
         // buses. Group only two matching strips owned by this turn overlay.
         const pairs = new Map(), paired = new Set(), ordered = [];
@@ -504,15 +555,13 @@ class Lights extends EventEmitter {
             for (const it of pair) { paired.add(it); ordered.push(it); }
         }
         const plan = ordered.concat(whole, singles.filter((it) => !paired.has(it)));
-        if (!turn.synced) return plan;
-        // Prioritise the front strips on a slow gateway. Keep the existing order
-        // for the rest, including the oldest pending animation writes.
-        const front = [], rest = [];
+        // Keep both strips adjacent, including with independent timing.
+        const front = [], rear = [], rest = [];
         for (const it of plan) {
             const first = it.lights.some((l) => / front door /i.test(l.name) && turn.test(l));
-            (first ? front : rest).push(it);
+            (first ? front : it.lights.some(turn.test) ? rear : rest).push(it);
         }
-        return front.concat(rest);
+        return front.concat(rear, rest);
     }
 
     /** A still colour's writes once more (a light that missed one takes it now), or the give-back once more. */
@@ -576,7 +625,9 @@ class Lights extends EventEmitter {
                     // A mate already showing the requested colour can be skipped.
                     if (this._cmds.length) continue;
                     // all written: a still colour (or giving back) sent once more a little later
-                    if (this._checks > 0 && !this._checkAt) { this._checks--; this._checkAt = this.now() + (this.checkMs || AGAIN_MS); }
+                    if (this._checks > 0 && !this._checkAt && !(this._overs && this._overs.has('turn'))) {
+                        this._checks--; this._checkAt = this.now() + (this.checkMs || AGAIN_MS);
+                    }
                     // nothing due: a moving scene looks again soon, a still one when its next renewal is due
                     const moving = S.moves(this.scene) || !!(this._flash && this.now() < this._flash.until);
                     const next = this._checkAt ? Math.max(20, this._checkAt - this.now()) : moving ? 40 : 1000;
@@ -603,7 +654,7 @@ class Lights extends EventEmitter {
                     if (w.off && w.r.bus !== undefined && !w.r.again && this._gave.indexOf(w.r.bus) < 0) this._gave.push(w.r.bus);
                     if (w.off) w.lights.forEach((l) => this._last.delete(l));
                     else w.each.forEach((e) => {
-                        this._last.set(e.light, { rgb: e.want.rgb, bright: e.want.bright, at: this.now(), hold: w.hold });
+                        this._last.set(e.light, { rgb: e.want.rgb, bright: e.want.bright, at: this.now(), hold: w.hold, temporary: e.temporary });
                         this._sentNow.add(e.light);
                     });
                     // The signal may have stopped or changed side while the first write was in flight.

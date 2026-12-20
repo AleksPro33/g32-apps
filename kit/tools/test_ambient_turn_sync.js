@@ -20,7 +20,7 @@ function rig(values, diag) {
         time = end;
     };
     const prefs = Object.assign({ turnGlow: true, turnRgb: [255, 100, 0] }, values);
-    const settings = { get: (k) => prefs[k] };
+    const settings = { get: (k) => prefs[k], set: (k,v) => { prefs[k]=v; } };
     const known = [5, 7, 9, 12, 16, 19].map((id, i) => Object.assign(L.place(id, L.BDC_G11), { bus: 0, nad: i + 1 }));
     const lights = new Lights({ log, known, diag, now: clock.now });
     if (!diag) lights._holds.add('simulation');
@@ -269,6 +269,41 @@ front.lights.lights = [7, 9, 19, 25].map((id) => L.place(id));
 expectDoors(front, [7], 'fallback is confined to the front door');
 front.control.stop();
 
+// A primary message applies to one gesture, not the entire wake session.
+for (const name of ['IndicatorSteeringColumn','IndicatorSteeringColumnComplete']) {
+    const r=rig(),emit=r.body[name];
+    r.direction(7); r.advance(100); r.direction(0);
+    r.advance(149); emit(2); expectDoors(r,[],'no primary echo on either stalk');
+    r.direction(0); r.advance(1); emit(2);
+    expectDoors(r,[12,16],'repeated idle does not extend echo guard');
+    r.advance(340); check(r.at(3).bright===0,'stalk dark phase');
+    r.direction(8); check(r.at(3).bright===0,'primary confirmation cannot double flash');
+    emit(0); check(r.sync.side==='right','release cannot cancel fresh primary');
+    r.advance(1199); emit(8); expectDoors(r,[12,16],'fresh direction still wins');
+    r.advance(1); emit(8); expectDoors(r,[5,9],'new gesture after missing primary OFF');
+    emit(0); expectDoors(r,[],'release works after source change');
+    r.direction(6); r.advance(2000); emit(8);
+    expectDoors(r,[5,9,12,16],'stale directional fallback never overrides hazards');
+    r.direction(0); emit(2); expectDoors(r,[12,16],'no guard after hazards');
+    emit(0); r.advance(1000);
+    r.sync.direction(7,1,true); r.advance(1200);
+    expectDoors(r,[],'getter expiry');
+    emit(2); expectDoors(r,[12,16],'stalk after getter expiry');
+    r.service('offline'); r.service('online');
+    r.direction(8); r.advance(1000); r.lamp(2); r.advance(300);
+    emit(8); expectDoors(r,[12,16],'fresh lamp evidence keeps primary');
+    r.direction(0); r.advance(5000); emit(8);
+    expectDoors(r,[5,9],'confirmed regression after five seconds');
+    r.control.stop();
+}
+{
+    const r=rig({turnFrontOnly:true,blinkBoth:false});
+    r.lights.lights=[7,10,14,17].map(id=>L.place(id,L.BDC_G11));
+    r.direction(7); expectDoors(r,[],'missing front upper does not select bottom');
+    r.prefs.turnFrontOnly=false; r.control.signals(); r.direction(8);
+    expectDoors(r,[],'missing upper on either row does not select bottom');
+    r.control.stop();
+}
 async function slow() {
     const queue = [], writes = [];
     const diag = { physical: (addr, sid, bytes) => new Promise((resolve) => {
@@ -392,6 +427,41 @@ async function slow() {
         strip(4,100); await finish(); strip(1,100);
         await finish(); strip(2,100); await finish(); strip(5,100);
         await stop(x);
+    }
+    // Keep an active turn ahead of a changing profile. No real lights or timers.
+    const look=(u,l)=>({kind:'solid',upper:{rgb:[10,25,55],bright:u},lower:{rgb:[40,50,70],bright:l}});
+    for (const both of [false,true]) {
+        const x=rig({turnFrontOnly:true,blinkBoth:both,turnSync:true,follow:true,
+            mode_comfort:look(84,62),mode_sport:look(95,71),mode_eco:look(46,27)},diag);
+        const drain=async()=>{for(let i=0;i<18 && queue.length;i++)await finish();check(!queue.length,'queue drains');};
+        const verify=(u,l)=>x.lights.lights.forEach(light=>{
+            const prev=x.lights._last.get(light);
+            check(prev && prev.bright===(light.part==='upper'?u:l),'both zones restored to latest profile');
+        });
+        x.control.mode('comfort');await drain();verify(84,62);
+        const start=writes.length;
+        x.control.turn('left',true);strip(1,100);
+        x.control.mode('sport');x.control.turn('left',false);await finish();
+        if(both){strip(2,100);await finish();}
+        strip(1,0);await finish();
+        if(both){strip(2,0);await finish();}
+        check(!queue.length,'profile does not occupy dark half');
+        x.control.mode('eco');
+        check(!queue.length && writes.slice(start).every(w=>w[2]===1 || (both && w[2]===2)),
+            'no dashboard or unselected strip writes between edges');
+        if(!both)check(x.lights._last.get(x.lights.lights[1]).bright===62,'bottom kept its previous brightness');
+        x.control.turn('left',true);strip(1,100);
+        x.control.turn(null);await finish();strip(1,46);
+        await drain();verify(46,27);
+        x.control.turn('left',true);await drain();
+        x.control.turn('right',true);strip(4,100);await drain();
+        check(x.lights._last.get(x.lights.lights[0]).bright===46,'old side restored during reversal');
+        x.control.mode('comfort');x.control.turn(null);await drain();verify(84,62);
+        x.control.turn('left',true);x.control.carColour();
+        x.control.mode(null);await drain();
+        check(x.lights._last.get(x.lights.lights[0]).bright===100,'stock selection cannot cancel an active blink');
+        x.control.turn(null);await drain();check(!x.lights._last.size,'stock control returned after cancellation');
+        x.lights.stop();
     }
     console.log('ambient turn sync: ' + checks + ' checks passed');
 }

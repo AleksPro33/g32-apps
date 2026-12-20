@@ -34,6 +34,7 @@ const LAMP = { BLINKER_LINKS_EIN: 1, BLINKER_RECHTS_EIN: 2, BEIDE_BLINKER_EIN: 3
 const mono = () => { const t = process.hrtime(); return t[0] * 1000 + t[1] / 1e6; };
 const shiftOf = (n) => Number.isInteger(n) && Math.abs(n) <= 200 ? n : 0;
 const DEFAULT_MS = 660, DIRECTION_TIMEOUT = 60000;
+const ECHO_MS = 150, PRIMARY_FRESH_MS = 1200;
 
 class TurnSync {
     constructor(control, clock) {
@@ -45,6 +46,7 @@ class TurnSync {
         this.reader = new TurnReader(this);
         this.eventSerial=0;
         this.eventsAt={};
+        this.ignoreStalkUntil = 0;
         this.side = null;
         this.timer = null;
         this.source = null;
@@ -61,15 +63,24 @@ class TurnSync {
             [Stalk.fields[1]]: v=>this.stalk(v,1),
         },state=>{
             if(state==='offline'||state==='error'){
-                this.primarySeen=false;
-                if(this.stalkIndex!=null)this.stop();
+                this.stop();
+                this.ignoreStalkUntil = 0;
+                this.lastStalk = null;
             }
         });
         subscribe(CDS, { statusIndicate: (v) => this.lamp(v, 'CDS2') });
     }
 
-    stop() {
-        if(this.control._away)this.primarySeen=false;
+    stop(explicitOff) {
+        // Only a completed directional gesture has an echo. Polling idle
+        // values must not keep extending the guard or disable the fallback.
+        if (this.side || this.control._away) this.eventSerial++;
+        if (explicitOff && this.side && this.side !== 'both' && this.stalkIndex == null)
+            this.ignoreStalkUntil = this.clock.now() + ECHO_MS;
+        if (this.control._away) {
+            this.ignoreStalkUntil = 0;
+            this.lastStalk = null;
+        }
         this.stalkIndex=null;
         this.readField=null;
         this.owner=null;
@@ -84,14 +95,21 @@ class TurnSync {
     stalk(value,index){
         const signal=Stalk.decode(value);
         this.monitor.stalkValue(index,signal);
-        if(this.control._away || this.reader.closed || this.primarySeen || this.side==='both' ||
+        if(this.control._away || this.reader.closed || this.side==='both' ||
             this.settings.get('turnGlow')!==true)return;
         const group=this.monitor.stalks[index].group;
         if(group && (group.service==='offline'||group.service==='error'))return;
         const now=this.clock.now();
+        if(now < this.ignoreStalkUntil)return;
+        if(this.side && this.stalkIndex==null){
+            // A missing OFF can leave an event-only source selected for a minute.
+            // Only a new valid gesture may replace it, never silence or a release.
+            const last=Math.max(this.lastDirection,this.rise,this.fall || 0);
+            if(!signal || !signal.side || now-last<PRIMARY_FRESH_MS)return;
+        }
         if(this.stalkIndex!=null && this.stalkIndex!==index)return;
         if(this.stalkIndex==null && this.lastStalk && index!==this.lastStalk.index &&
-            now-this.lastStalk.end<150)return;
+            now-this.lastStalk.end<ECHO_MS)return;
         if(!signal){
             if(this.stalkIndex===index)this.stop();
             return;
@@ -143,14 +161,15 @@ class TurnSync {
             (this.eventsAt[field]!=null && now-this.eventsAt[field]<600)))return;
         if(this.stalkIndex!=null && !side)return; // idle or unrelated field
         if(side){
-            if(side!=='both')this.primarySeen=true;
             if(this.stalkIndex!=null){
                 this.stalkIndex=null;
-                this.side=null; // initialise the real direction without a dark pulse
+                // Preserve both phases when the primary confirms this same turn.
+                // A different side is initialised normally below.
+                this.changed=now;
             }
         }
         if(read){
-            if(!side)return this.stop();
+            if(!side)return this.stop(true);
             this.owner=this.readField=field;
             if(side===this.side){
                 this.lastDirection=now;
@@ -163,7 +182,7 @@ class TurnSync {
             this.owner=field;
             this.readField=null;
         }
-        if (!side) return this.stop();
+        if (!side) return this.stop(true);
         const key = JSON.stringify([v.controlIndicateDirection, v.activeFunctionIndicateDirection == null ? v : v.activeFunctionIndicateDirection]);
         if (side !== this.side) {
             this.side = side;
@@ -259,7 +278,7 @@ class TurnSync {
             const advance=sync?Math.min(0,shiftOf(s.get('turnShift'))):0;
             expires=Math.min(expires,this.stalkStart+(this.latched?DIRECTION_TIMEOUT:3*(sync?p:DEFAULT_MS)+advance));
         }
-        if(this.readField)expires=Math.min(expires,this.lastDirection+1200);
+        if(this.readField)expires=Math.min(expires,this.lastDirection+PRIMARY_FRESH_MS);
         if (now >= expires || this.control._away) return this.stop();
         let next = expires, phase;
         if (sync && enabled) {

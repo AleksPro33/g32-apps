@@ -73,6 +73,38 @@ async function test(){
     const f=rig();
     f.l.show(scene([70,80,90]));await f.reply(refusal);
     f.l.stop();f.advance(500);eq(f.history.length,1);
+    // Busy while a profile write is in flight: retry only the latest phase,
+    // then restore the latest background rather than replaying obsolete hues.
+    const g=rig(), green=[0,230,60];
+    g.l.lights.push({bus:0,nad:2,name:'Driver front door bottom',part:'lower'});
+    g.l.show(scene([90,40,30]));
+    let on=true;
+    g.l.overlay('turn',l=>l.nad===1,()=>({rgb:on?green:[0,0,0],bright:on?100:0}),true);
+    await g.reply(refusal);
+    g.l.show(scene([30,60,90]));g.advance(100);
+    eq(g.history[1].bytes.slice(2,3),[1]);eq(g.history[1].bytes.slice(5,8),green);
+    await g.reply(refusal);
+    on=false;g.l.turnEdge();g.advance(200);
+    eq(g.history[2].bytes[4],0);eq(g.history[2].bytes[2],1);
+    await g.reply([0x6e]);eq(g.queue.length,0);
+    g.l.show(scene([70,20,90]));eq(g.history.length,3);
+    g.l.overlay('turn',null);
+    eq(g.history[3].bytes[2],1);eq(g.history[3].bytes.slice(5,8),[70,20,90]);
+    await g.reply([0x6e]);eq(g.history[4].bytes[2],2);
+    await g.reply([0x6e]);eq(g.queue.length,0);g.l.stop();
+    // A long turn can renew an animation's short-lived physical colour
+    // without leaking a new animation frame onto the bus.
+    const h=rig();
+    h.l.lights.push({bus:0,nad:2,name:'Driver front door bottom',part:'lower'});
+    h.l._last.set(h.l.lights[1],{rgb:[20,40,60],bright:45,hold:5,at:1000});
+    h.l.overlay('turn',l=>l.nad===1,()=>({rgb:green,bright:100}),true);
+    h.l.show(Object.assign(scene([30,60,90]),{kind:'wave'}));
+    await h.reply([0x6e]);h.advance(2900);eq(h.queue.length,0);
+    h.advance(101);eq(h.history[1].bytes[2],1);await h.reply([0x6e]);
+    eq(h.history[2].bytes[2],2);eq(h.history[2].bytes.slice(4,8),[45,20,40,60]);
+    await h.reply([0x6e]);h.l.overlay('turn',null);
+    eq(h.history[3].bytes[2],0);eq(h.l.scene.kind,'wave');h.l.stop();
+    await h.reply([0x6e]);
     eq(message('no answer from the body module','write'),'Нет ответа от блока подсветки');
     eq(message(refusal,'read').includes('Канал занят'),true);
     eq(message('internal: secret','write').includes('secret'),false);
