@@ -13,22 +13,24 @@
  *
  * A viewer: it reads Linux /proc and the MGU Store's records (procs.js) and nothing else. It never writes a
  * file of its own besides what the kit keeps for every app (settings, log), never starts a program, signals or
- * ends a process, and opens no connection (kit/tools/test_sys_monitor.js fails the build if it ever does). It
+ * ends a process, and opens no connection. It
  * runs as its own unprivileged uid, so the kernel would refuse it anyway. Foreground only: nothing is read or
  * drawn while the app is off screen, and leaving it lets go of everything it gathered (the process itself stays
- * until MainApp stops it: an app that exits on its own counts as a crash, see kit/runtime/mgu.js). On a computer without /proc (the emulator on Windows) it shows sample data,
- * and says so.
+ * until MainApp stops it: an app that exits on its own counts as a crash, see kit/runtime/mgu.js).
  */
 const path = require('path');
 const mgu = require('./kit/mgu');
 const { withAlpha } = require('./kit/canvas');
 const G = require('./kit/gauges');
-const { t: translate } = require('./kit/i18n');
+
 const { Sampler, group, sortRows, SORT_FIRST, breakdown, fmtBytes, fmtAge } = require('./procs');
-const { SampleSampler } = require('./sample');
+function mono() {
+    const time = process.hrtime();
+    return time[0] * 1000 + time[1] / 1e6;
+}
 
 const W = 1600, H = 520;
-const PAGES = ['Overview', 'Processor', 'Processes'];
+const PAGES = ['Обзор', 'Процессор', 'Процессы'];
 const PG_OVERVIEW = 0, PG_CPU = 1, PG_PROCS = 2;
 const HISTORY_S = 180;                 // the chart's span, and the span growth is measured over
 const TREND_MIN_S = 30;                // growth is shown once a row has been seen this long
@@ -76,13 +78,13 @@ function oapDirOf(dataDir) {
 
 /** What a row is, in a few words: for its details. */
 function kindText(r) {
-    if (r.kind === 'tool') return 'a program of the MGU Store';
-    if (r.kind !== 'app') return 'a program of the head unit';
-    if (r.label === 'MainApp') return 'the app manager, which runs the iDrive apps';
-    if (r.store) return 'an iDrive app installed by the MGU Store';
+    if (r.kind === 'tool') return 'служба MGU Store';
+    if (r.kind !== 'app') return 'служба головного устройства';
+    if (r.label === 'MainApp') return 'диспетчер приложений iDrive';
+    if (r.store) return 'приложение из MGU Store';
     return r.procs[0] && r.procs[0].named === false
-        ? 'an iDrive app (BMW\'s own, or installed without the MGU Store): its name can\'t be read from another app'
-        : 'an iDrive app';
+        ? 'приложение iDrive с закрытым именем'
+        : 'приложение iDrive';
 }
 
 mgu.run({
@@ -91,11 +93,12 @@ mgu.run({
 
         const newSampler = () => new Sampler({ oapDir: oapDirOf(dataDir), self: { title: ctx.spec.title } });
         let sampler = newSampler();
-        const sample = !sampler.available();
-        if (sample) {
-            sampler = new SampleSampler();
-            log.debug('no Linux /proc here: showing sample data');
-        } else log.debug('reading /proc; apps in ' + oapDirOf(dataDir));
+        let lastGood = null, problem = '';
+        function age() {
+            if (!lastGood) return null;
+            const wall = Date.now() - lastGood.wall, elapsed = mono() - lastGood.mono;
+            return wall < 0 || elapsed < 0 ? Infinity : Math.max(wall, elapsed);
+        }
 
         let snap = null, seq = 0, timer = null;
         const history = [];                 // [at, memory used %, processor busy % or null]
@@ -106,10 +109,29 @@ mgu.run({
         /* ---------- sampling: only while the screen shows ---------- */
         // (shown: the HMI says the screen is visible, or the frame loop runs - it runs only then)
         let shown = false;
+        function invalidate(message) {
+            if (message !== problem) log.warn(message);
+            problem = message;
+            snap = null; detail = null; scroll = 0;
+            history.length = 0; trend.clear();
+            sampler = newSampler();
+        }
+        function checkGap() {
+            if (snap && age() >= interval() * 2 + 1000) invalidate('Нет свежих данных');
+        }
         function takeSample() {
+            checkGap();
             try {
                 const t0 = Date.now();
-                snap = sampler.sample();
+                if (!sampler.available()) {
+                    invalidate('Нет доступа к показаниям ГУ');
+                    redraw();
+                    return;
+                }
+                const next = sampler.sample();
+                if (!next || !Number.isFinite(next.at) || !Array.isArray(next.procs) ||
+                    (!next.mem && !next.cpu && !next.procs.length)) throw Error('Empty snapshot');
+                snap = next;
                 seq++;
                 const m = snap.mem, now = snap.at;
                 history.push([now, m ? m.used / m.total * 100 : null, snap.cpu ? snap.cpu.busy : null]);
@@ -129,7 +151,9 @@ mgu.run({
                 if (seq === 1 && !snap.temp && sampler.sensorList) {
                     log.warn('no readable temperature sensor; sensors: ' + (sampler.sensorList().join(', ') || 'none found'));
                 }
-            } catch (e) { log.warn('sample: ' + (e && e.stack || e)); }
+                lastGood = { wall: Date.now(), mono: mono() };
+                problem = '';
+            } catch (e) { invalidate('Ошибка чтения данных ГУ'); }
             redraw();
         }
         /** How much a row's own memory grew over the last minutes; null until it has been seen TREND_MIN_S. */
@@ -138,7 +162,10 @@ mgu.run({
             if (!a || a.length < 2 || a[a.length - 1][0] - a[0][0] < TREND_MIN_S * 1000) return null;
             return a[a.length - 1][1] - a[0][1];
         }
-        const interval = () => (Number(settings.get('interval')) || 2) * 1000;
+        const interval = () => {
+            const seconds = Number(settings.get('interval'));
+            return [1, 2, 5, 10].includes(seconds) ? seconds * 1000 : 2000;
+        };
         function schedule(ms) {
             if (timer) clearTimeout(timer);
             timer = setTimeout(() => {
@@ -164,7 +191,7 @@ mgu.run({
             if (timer) { clearTimeout(timer); timer = null; }
             snap = null; detail = null;
             history.length = 0; trend.clear();
-            if (!sample) sampler = newSampler();        // drops its caches (processes' arguments, app names)
+            sampler = newSampler(); lastGood = null; problem = ''; seq = 0; scroll = 0;
             if (typeof global.gc === 'function') setTimeout(() => { try { global.gc(); } catch (e) { /* ignore */ } }, 0);
         }
         if (ui.onVisible) ui.onVisible((name, visible) => {
@@ -188,14 +215,14 @@ mgu.run({
         function closeDetail() { detail = null; redraw(); }
         /** The head unit lets an app see only its own processes: say so where the list would be. */
         function drawRestricted(cv, t, x, y) {
-            cv.text('This head unit lets an app see only its own processes.', x, y, 26, t.dim);
-            cv.text(page === PG_PROCS ? 'The memory and processor figures on Overview are the whole head unit\'s.'
-                : 'The figures above are the whole head unit\'s.', x, y + 36, 22, t.dim);
+            cv.text('ГУ показывает только процессы этого приложения.', x, y, 26, t.dim);
+            cv.text(page === PG_PROCS ? 'Обзор показывает память и процессор всего ГУ.'
+                : 'Вверху показаны данные всего ГУ.', x, y + 36, 22, t.dim);
         }
         /** A row's name in bold, with "(this app)" and an "MGU Store" tag; cut to w. */
         function drawName(cv, t, r, x, y, w, size) {
             const tag = r.store && r.kind === 'app' && !r.self, tw = tag ? 150 : 0;
-            const name = fitText(cv, r.label + (r.self ? '  (' + translate('this app') + ')' : ''), w - tw, size, processNameStyle);
+            const name = fitText(cv, r.label + (r.self ? '  (' + 'это приложение' + ')' : ''), w - tw, size, processNameStyle);
             cv.text(name, x, y, size, t.text, processNameStyle);
             if (tag) {
                 const nx = x + cv.textWidth(name, size, processNameStyle) + 14;
@@ -235,22 +262,23 @@ mgu.run({
             const m = snap.mem, ex = G.pageBottom(cv) - G.BOTTOM;
             if (m) {
                 const frac = m.used / m.total, parts = breakdown(snap);
-                tile(cv, t, 0, 5, 'Memory in use', pct(frac * 100) + ' %', fmtBytes(m.used) + ' of ' + fmtBytes(m.total), pressure(t, frac));
-                tile(cv, t, 1, 5, 'iDrive apps', fmtBytes(parts.apps), 'and MainApp', t.text);
+                tile(cv, t, 0, 5, 'Занято ОЗУ', pct(frac * 100) + ' %', fmtBytes(m.used) + ' из ' + fmtBytes(m.total), pressure(t, frac));
+                const limited = snap.restricted || snap.hidden > 0;
+                tile(cv, t, 1, 5, 'Приложения iDrive', limited ? '—' : fmtBytes(parts.apps), limited ? 'Часть скрыта' : '+ MainApp', t.text);
                 // (named: the largest of them, as many as fit; none where the head unit hides them)
                 const progs = snap.restricted ? [] : rows(true, 'mem').filter((r) => r.kind !== 'app').map((r) => r.label);
-                tile(cv, t, 2, 5, 'Other programs', fmtBytes(parts.programs), progs.slice(0, 3), t.text);
-                tile(cv, t, 3, 5, 'Available', fmtBytes(m.available), m.swapTotal ? 'swap ' + fmtBytes(m.swapUsed) : 'no swap', t.text);
+                tile(cv, t, 2, 5, 'Прочие программы', limited ? '—' : fmtBytes(parts.programs), limited ? 'Часть скрыта' : progs.slice(0, 3), t.text);
+                tile(cv, t, 3, 5, 'Доступно', fmtBytes(m.available), m.approx ? 'Оценка ОС' : m.swapTotal == null ? '' : m.swapTotal ? 'Есть подкачка' : 'Без подкачки', t.text);
             } else {
-                tile(cv, t, 0, 5, 'Memory', '--', 'not reported', t.dim);
-                tile(cv, t, 1, 5, 'Processes', String(snap.procs.length), '', t.text);
+                tile(cv, t, 0, 5, 'Память', '--', 'Нет данных', t.dim);
+                tile(cv, t, 1, 5, 'Процессы', String(snap.procs.length), '', t.text);
             }
             // the processor, in the colour of its line in the chart below (a tap or press: the Processor page)
-            tile(cv, t, 4, 5, 'Processor', snap.cpu ? pct(snap.cpu.busy) + ' %' : '--', cpuNote(), t.cold);
+            tile(cv, t, 4, 5, 'Процессор', snap.cpu ? pct(snap.cpu.busy) + ' %' : '--', cpuNote(), t.cold);
             if (cv.own) cv.target(24 + 4 * ((1552 - 64) / 5 + 16), 44, (1552 - 64) / 5, 115, () => { page = PG_CPU; redraw(); }, 'tile_cpu', 8);
 
             // left: what uses the most memory (a tap or press: its details)
-            const p = G.panel(cv, t, 24, 176, 760, 336, 'Using the most memory');
+            const p = G.panel(cv, t, 24, 176, 760, 336, 'Больше всего памяти');
             if (snap.restricted) drawRestricted(cv, t, 48, 270);
             else {
                 const top = rows(true, 'mem'), most = top.length ? top[0].mem : 1;
@@ -269,7 +297,7 @@ mgu.run({
             }
 
             // right: memory and processor over the last minutes
-            const q = G.panel(cv, t, 804, 176, 772, 336, 'Last ' + Math.round(HISTORY_S / 60) + ' minutes');
+            const q = G.panel(cv, t, 804, 176, 772, 336, 'За ' + Math.round(HISTORY_S / 60) + ' мин');
             const now = snap.at;
             const memPts = history.filter((h) => h[1] != null).map((h) => [(h[0] - now) / 1000, h[1]]);
             const cpuPts = history.filter((h) => h[2] != null).map((h) => [(h[0] - now) / 1000, h[2]]);
@@ -277,27 +305,27 @@ mgu.run({
             G.chart(cv, t, 820, 226, 740, q.y + q.h - 226 - 52, {
                 xMin: -HISTORY_S, xMax: 0, yMin: 0, yMax: 100, xStep: 60, yStep: 25,
                 // (no label at the left end: it would sit on the 0 %)
-                xFmt: (v) => (v === 0 ? 'now' : v <= -HISTORY_S ? '' : Math.round(-v / 60) + ' min'), yFmt: (v) => v + '%',
+                xFmt: (v) => (v === 0 ? 'сейчас' : v <= -HISTORY_S ? '' : Math.round(-v / 60) + ' мин'), yFmt: (v) => v + '%',
                 series: [
                     { pts: memPts, color: memCol, fill: 0.18, width: 2.5 },
                     { pts: cpuPts, color: t.cold, width: 2 },
                 ],
-                empty: 'Collecting...',
+                empty: 'Сбор данных…',
             });
             const ly = q.y + q.h - 18;
             let lx = 830;
-            lx += legend(cv, t, lx, ly, 'Memory  ' + (m ? pct(m.used / m.total * 100) + ' %' : '--'), memCol) + 30;
-            legend(cv, t, lx, ly, 'Processor  ' + (snap.cpu ? pct(snap.cpu.busy) + ' %' : '--'), t.cold);
-            const facts = [snap.procs.length + (snap.procs.length === 1 ? ' process' : ' processes')];
-            if (snap.ncpu) facts.push(snap.ncpu + ' cores');
-            if (snap.uptime != null) facts.push('up ' + fmtAge(snap.uptime));
+            lx += legend(cv, t, lx, ly, 'ОЗУ  ' + (m ? pct(m.used / m.total * 100) + ' %' : '--'), memCol) + 30;
+            legend(cv, t, lx, ly, 'ЦП  ' + (snap.cpu ? pct(snap.cpu.busy) + ' %' : '--'), t.cold);
+            const facts = ['Процессов ' + snap.procs.length];
+            if (snap.ncpu) facts.push('Ядер ' + snap.ncpu);
+            if (snap.uptime != null) facts.push('Работает ' + fmtAge(snap.uptime));
             cv.text(facts.join('  ·  '), 1552, ly, 20, t.dim, { align: 'right' });
             return ex;
         }
 
         /** The processor in a few words, under its tile: its load, else its cores. */
         function cpuNote() {
-            return snap.load ? 'load ' + snap.load.one.toFixed(1) : snap.ncpu ? snap.ncpu + ' cores' : '';
+            return snap.load ? 'Нагрузка ' + snap.load.one.toFixed(1) : snap.ncpu ? 'Ядер ' + snap.ncpu : '';
         }
         /** A list of rows (the busiest, the largest) in panel p, from y: name, a bar, a value; a tap or press opens its details. */
         function topList(cv, t, p, list, value, frac, keyPrefix) {
@@ -319,22 +347,22 @@ mgu.run({
         /* ---------- Processor ---------- */
         function drawProcessor(cv, t) {
             const c = snap.cpu, load = snap.load, tiles = [];
-            tiles.push(['Processor', c ? pct(c.busy) + ' %' : '--', snap.ncpu ? snap.ncpu + ' cores' : '', t.cold]);
-            if (load) tiles.push(['Load', load.one.toFixed(2), translate('15 min') + ' ' + load.fifteen.toFixed(2), t.text]);
+            tiles.push(['Процессор', c ? pct(c.busy) + ' %' : '--', snap.ncpu ? 'Ядер ' + snap.ncpu : '', t.cold]);
+            if (load) tiles.push(['Нагрузка', load.one.toFixed(2), '15 мин' + ' ' + load.fifteen.toFixed(2), t.text]);
             // (the head unit may keep its sensors from apps: then no tile, rather than a blank one)
-            if (snap.temp) tiles.push(['Temperature', Math.round(snap.temp.c) + ' °C', snap.temp.board ? 'board' : '',snap.temp.c >= 90 ? t.crit : snap.temp.c >= 80 ? t.warn : t.text]);
-            if (snap.freq) tiles.push(['Clock', (snap.freq.hz / 1e9).toFixed(2) + ' GHz', snap.freq.max ? 'max ' + (snap.freq.max / 1e9).toFixed(1) + ' GHz' : '', t.text]);
-            if (load && load.threads) tiles.push(['Threads', String(load.threads), load.running != null ? load.running + ' running' : '', t.text]);
+            if (snap.temp) tiles.push(['Температура', Math.round(snap.temp.c) + ' °C', snap.temp.board ? 'плата' : '',snap.temp.c >= 90 ? t.crit : snap.temp.c >= 80 ? t.warn : t.text]);
+            if (snap.freq) tiles.push(['Частота', (snap.freq.hz / 1e9).toFixed(2) + ' ГГц', snap.freq.max ? 'до ' + (snap.freq.max / 1e9).toFixed(1) + ' ГГц' : '', t.text]);
+            if (load && load.threads) tiles.push(['Потоки', String(load.threads), load.running != null ? 'Активно ' + load.running : '', t.text]);
             tiles.forEach((d, i) => tile(cv, t, i, tiles.length, d[0], d[1], d[2], d[3]));
 
             // left: each core, and what the time went to
-            const p = G.panel(cv, t, 24, 176, 760, 336, 'Cores');
+            const p = G.panel(cv, t, 24, 176, 760, 336, 'Ядра');
             const cores = c && c.cores ? c.cores : [], foot = 84;
-            if (!cores.length) cv.text(c ? 'This head unit doesn\'t say how busy each core is.' : 'Measuring...', 48, 260, 24, t.dim);
+            if (!cores.length) cv.text(c ? 'Нет показаний по ядрам.' : 'Замер…', 48, 260, 24, t.dim);
             const rowH = Math.min(54, (p.y + p.h - foot - 226) / Math.max(1, cores.length));
             cores.forEach((v, i) => {
                 const y = 226 + i * rowH, cy = y + rowH / 2;
-                cv.text('Core ' + (i + 1), 48, cy + 8, 22, t.dim, { font: 'bold' });
+                cv.text('Ядро ' + (i + 1), 48, cy + 8, 22, t.dim, { font: 'bold' });
                 cv.roundRect(170, cy - 5, 480, 10, 5, t.track);
                 if (v != null) cv.roundRect(170, cy - 5, Math.max(10, 480 * v / 100), 10, 5, v >= 90 ? t.warn : t.cold);
                 cv.text(v == null ? '--' : pct(v) + ' %', 760, cy + 9, 24, t.text, { align: 'right', font: 'num' });
@@ -343,7 +371,7 @@ mgu.run({
                 // the whole processor's time: apps' and programs' own work, the kernel's, waiting on storage
                 // as one bar over the whole processor's time (the rest: idle), its legend under it
                 const ly = p.y + p.h - 18, by = ly - 46, cols = [t.cold, withAlpha(t.text, 0.75), t.warn];
-                const parts = [['Programs', c.user], ['System', c.system], ['Waiting on storage', c.iowait]];
+                const parts = [['Программы', c.user], ['Система', c.system], ['Ожидание ввода', c.iowait]];
                 cv.roundRect(48, by, 712, 10, 5, t.track);
                 let bx = 48;
                 parts.forEach((d, i) => {
@@ -356,10 +384,10 @@ mgu.run({
             }
 
             // right: what keeps it busy
-            const q = G.panel(cv, t, 804, 176, 772, 336, 'Using the most processor');
+            const q = G.panel(cv, t, 804, 176, 772, 336, 'Нагрузка по программам');
             if (snap.restricted) return drawRestricted(cv, t, 828, 270);
             const busy = rows(true, 'cpu').filter((r) => r.cpu != null);
-            if (!busy.length) { cv.text(c ? 'Nothing is busy right now.' : 'Measuring...', 828, 270, 24, t.dim); return; }
+            if (!busy.length) { cv.text(c ? 'Нет активных процессов.' : 'Замер…', 828, 270, 24, t.dim); return; }
             const most = Math.max(1, busy[0].cpu);
             topList(cv, t, q, busy, (r) => pct(r.cpu) + ' %', (r) => r.cpu / most, 'cpu_');
         }
@@ -391,9 +419,9 @@ mgu.run({
         }
         function drawProcesses(cv, t) {
             const grouped = !!settings.get('group'), list = rows(grouped, sortBy, sortDir), total = snap.mem ? snap.mem.total : null;
-            const title = (grouped ? 'Apps and programs' : 'Processes') + '  ' + list.length;
+            const title = (grouped ? 'Программы' : 'Процессы') + '  ' + list.length;
             const p = G.panel(cv, t, 24, 44, 1552, 468, title);
-            const note = 'Memory: each one\'s own, without shared files' + (snap.hidden ? '  ·  ' + snap.hidden + ' not readable' : '');
+            const note = 'Память без общих файлов' + (snap.hidden ? '  ·  ' + snap.hidden + ' скрыто' : '');
             cv.text(note, 1552, 80, 20, t.dim, { align: 'right' });
 
             // the column headings: tap one to sort by it, again to turn the order round (the one sorted by in the
@@ -413,12 +441,12 @@ mgu.run({
                     }, 'sort_' + by, 8);
                 }
             };
-            heading('Name', X.name, 'left', 'name');
-            heading(grouped ? 'Processes' : 'PID', X.count, 'right', 'count');
-            heading('Memory', X.mem, 'right', 'mem');
-            heading('% of RAM', X.pct, 'right', 'pct');
-            heading('Last 3 min', X.grow, 'right', 'grow');
-            heading('Processor', X.cpu, 'right', 'cpu');
+            heading('Имя', X.name, 'left', 'name');
+            heading(grouped ? 'Процессы' : 'PID', X.count, 'right', 'count');
+            heading('Память', X.mem, 'right', 'mem');
+            heading('% ОЗУ', X.pct, 'right', 'pct');
+            heading('За 3 мин', X.grow, 'right', 'grow');
+            heading('Процессор', X.cpu, 'right', 'cpu');
             cv.fillRect(48, hy + 12, 1504, 2, withAlpha(t.tick, 0.5));
 
             const listTop = hy + 22, rowH = 46, listBottom = p.y + p.h - 12;
@@ -439,7 +467,7 @@ mgu.run({
                 if (vi < visible - 1 && scroll + vi < list.length - 1) cv.fillRect(48, y + rowH - 3, 1504, 1, withAlpha(t.tick, 0.25));
             });
             if (snap.restricted && list.length <= visible) drawRestricted(cv, t, 72, listTop + list.length * rowH + 44);
-            else if (!list.length) cv.text('No processes could be read.', 800, listTop + 60, 28, t.dim, { align: 'center' });
+            else if (!list.length) cv.text('Не удалось прочитать список процессов.', 800, listTop + 60, 28, t.dim, { align: 'center' });
             // where the list is: a bar at the panel's right edge
             if (list.length > visible) {
                 const vis = listBottom - listTop, bh = Math.max(40, vis * visible / list.length);
@@ -451,23 +479,23 @@ mgu.run({
         function drawDetail(cv, t) {
             const r = rows(detail.key.indexOf('pid:') !== 0, 'mem').find((g) => g.key === detail.key);
             // (cut to leave room for Back after it, and for the chart beside it)
-            const name = fitText(cv, r ? r.label + (r.self ? '  (' + translate('this app') + ')' : '') : detail.label, NAME_W, 26, processNameStyle);
+            const name = fitText(cv, r ? r.label + (r.self ? '  (' + 'это приложение' + ')' : '') : detail.label, NAME_W, 26, processNameStyle);
             if (!r) {
                 const p = G.panel(cv, t, 24, 44, 1552, 468, name, true);
-                G.button(cv, t, 42 + cv.textWidth(name, 26, processNameStyle) + 28, 57, 0, 40, 'Back', closeDetail, { key: 'back' });
-                cv.text('This ' + (detail.key.indexOf('pid:') === 0 ? 'process' : 'program') + ' has ended.', 800, p.y + p.h / 2, 30, t.dim, { align: 'center' });
+                G.button(cv, t, 42 + cv.textWidth(name, 26, processNameStyle) + 28, 57, 0, 40, 'Назад', closeDetail, { key: 'back' });
+                cv.text('Процесс завершён', 800, p.y + p.h / 2, 30, t.dim, { align: 'center' });
                 return;
             }
             const total = snap.mem ? snap.mem.total : null;
-            tile(cv, t, 0, 5, 'Own memory', fmtBytes(r.mem), '', t.text);
-            tile(cv, t, 1, 5, 'Share of RAM', total ? pct(r.mem / total * 100) + ' %' : '--', '', t.text);
-            tile(cv, t, 2, 5, 'Last 3 minutes', fmtGrow(r.grow), '', growCol(t, r.grow, t.text));
-            tile(cv, t, 3, 5, 'Processor', r.cpu == null ? '--' : pct(r.cpu) + ' %', '', t.cold);
-            tile(cv, t, 4, 5, r.count > 1 ? 'Processes' : 'Threads', String(r.count > 1 ? r.count : r.threads), '', t.text);
+            tile(cv, t, 0, 5, 'Своя память', fmtBytes(r.mem), '', t.text);
+            tile(cv, t, 1, 5, 'Доля ОЗУ', total ? pct(r.mem / total * 100) + ' %' : '--', '', t.text);
+            tile(cv, t, 2, 5, 'За 3 мин', fmtGrow(r.grow), '', growCol(t, r.grow, t.text));
+            tile(cv, t, 3, 5, 'Процессор', r.cpu == null ? '--' : pct(r.cpu) + ' %', '', t.cold);
+            tile(cv, t, 4, 5, r.count > 1 ? 'Процессы' : 'Потоки', String(r.count > 1 ? r.count : r.threads), '', t.text);
 
             const p = G.panel(cv, t, 24, 176, 1552, 336, name, true);
             // Back right after the title, as Fault Scanner puts its buttons (where the kit runs the screen; else the bar's page button)
-            G.button(cv, t, 42 + cv.textWidth(name, 26, processNameStyle) + 28, 189, 0, 40, 'Back', closeDetail, { key: 'back' });
+            G.button(cv, t, 42 + cv.textWidth(name, 26, processNameStyle) + 28, 189, 0, 40, 'Назад', closeDetail, { key: 'back' });
             drawDetailChart(cv, t, r, CHART_X, 226, p.x + p.w - 24 - CHART_X, p.y + p.h - 22 - 226);
             detailGeo.count = 0;
             const x = 48, iw = CHART_X - 48 - 48, row = (y, label, value, opts) => {
@@ -476,20 +504,20 @@ mgu.run({
             };
             const uid = r.procs[0] ? r.procs[0].uid : null;
             let y = 262;
-            row(y, 'What it is', kindText(r) + (uid != null && r.kind ? ' (user ' + uid + ')' : ''));
+            row(y, 'Назначение', kindText(r) + (uid != null && r.kind ? ' (пользователь ' + uid + ')' : ''));
             y += 40;
-            row(y, 'With shared files', fmtBytes(r.rss) + '  ·  swapped out ' + fmtBytes(r.swap));
+            row(y, 'Всего в ОЗУ', fmtBytes(r.rss) + '  ·  подкачка ' + fmtBytes(r.swap));
             y += 40;
             if (r.count === 1) {
                 const pr = r.procs[0];
-                const states = { R: 'running', S: 'sleeping', D: 'waiting on a device', T: 'stopped', Z: 'ended (zombie)', I: 'idle' };
-                const facts = ['PID ' + pr.pid, 'parent ' + pr.ppid, states[pr.state] || pr.state];
-                if (pr.age != null) facts.push('running for ' + fmtAge(pr.age));
-                row(y, 'Process', facts.join('  ·  '));
+                const states = { R: 'работает', S: 'сон', D: 'ожидание устройства', T: 'остановлен', Z: 'завершён', I: 'простой' };
+                const facts = ['PID ' + pr.pid, 'родитель ' + pr.ppid, states[pr.state] || pr.state];
+                if (pr.age != null) facts.push('время работы ' + fmtAge(pr.age));
+                row(y, 'Процесс', facts.join('  ·  '));
                 y += 40;
-                if (pr.file != null) { row(y, 'Files, shared', fmtBytes(pr.file) + '  ·  shared memory ' + fmtBytes(pr.shm)); y += 40; }
+                if (pr.file != null) { row(y, 'Файлы', fmtBytes(pr.file) + '  ·  общая память ' + fmtBytes(pr.shm)); y += 40; }
                 const cmd = sampler.command(pr.pid);
-                if (cmd) row(y, 'Command', cmd, { literal: true });
+                if (cmd) row(y, 'Команда', cmd, { literal: true });
                 return;
             }
             // a group: its processes, the largest first; a list that doesn't fit scrolls (a finger, the controller)
@@ -516,7 +544,7 @@ mgu.run({
         }
         /** A row's own memory over the last minutes, in the details' right part (x, y, w, h). */
         function drawDetailChart(cv, t, r, x, y, w, h) {
-            cv.text('OWN MEMORY, LAST ' + Math.round(HISTORY_S / 60) + ' MIN', x, y, 20, t.dim, { font: 'bold', spacing: 1.2 });
+            cv.text('СВОЯ ПАМЯТЬ ЗА ' + Math.round(HISTORY_S / 60) + ' МИН', x, y, 20, t.dim, { font: 'bold', spacing: 1.2 });
             const a = trend.get(r.key) || [], now = snap.at;
             const pts = a.map((e) => [(e[0] - now) / 1000, e[1] / MB]);
             const ys = pts.map((q) => q[1]), lo = ys.length ? Math.min.apply(null, ys) : 0, hi = ys.length ? Math.max.apply(null, ys) : 1;
@@ -526,25 +554,27 @@ mgu.run({
             const e = Math.pow(10, Math.floor(Math.log10(span / 3)));
             const step = [1, 2, 5, 10].map((k) => k * e).find((v) => v >= span / 3) || span / 3;
             const yMin = Math.max(0, Math.floor((mid - span / 2) / step) * step), yMax = Math.ceil((mid + span / 2) / step) * step;
-            const yFmt = (v) => Math.round(v) + ' MB';
+            const yFmt = (v) => Math.round(v) + ' МБ';
             let labelW = 0;
             for (let v = yMin; v <= yMax + 1e-9; v += step) labelW = Math.max(labelW, cv.textWidth(yFmt(v), 16));
             G.chart(cv, t, x, y + 18, w, h - 18, {
                 xMin: -HISTORY_S, xMax: 0, yMin, yMax, xStep: 60, yStep: step, padLeft: Math.ceil(labelW) + 14, yFmt,
-                xFmt: (v) => (v === 0 ? 'now' : v <= -HISTORY_S ? '' : Math.round(-v / 60) + ' min'),
+                xFmt: (v) => (v === 0 ? 'сейчас' : v <= -HISTORY_S ? '' : Math.round(-v / 60) + ' мин'),
                 series: [{ pts, color: growCol(t, r.grow, t.accent), fill: 0.18, width: 2.5 }],
-                empty: 'Collecting...',
+                empty: 'Сбор данных…',
             });
         }
 
         /* ---------- frame ---------- */
         function frameSig() {
-            return [page, detail && detail.key + ':' + detail.scroll, scroll, seq, sortBy, sortDir, settings.get('theme'), settings.get('group')].join('|');
+            return [page, problem, detail && detail.key + ':' + detail.scroll, scroll, seq, sortBy, sortDir, settings.get('theme'), settings.get('group')].join('|');
         }
         let lastSig = '', lastDrawAt = 0;
         function loopFrame() {
             if (!shown) startSampling();
-            if (Date.now() - lastDrawAt < 1000 && frameSig() === lastSig) return Promise.resolve();
+            checkGap();
+            const elapsed = Date.now() - lastDrawAt;
+            if (elapsed >= 0 && elapsed < 1000 && frameSig() === lastSig) return Promise.resolve();
             return render();
         }
         async function render() {
@@ -552,12 +582,27 @@ mgu.run({
             lastDrawAt = Date.now();
             const t = ctx.theme();
             const cv = ctx.canvas(W, H).clear(t.bg);
-            if (!snap) cv.text('Reading memory...', 800, 280, 32, t.dim, { align: 'center' });
+            checkGap();
+            const elapsed = age();
+            const since = elapsed === null ? 'Показаний ещё нет' : !Number.isFinite(elapsed) ? 'Время изменилось' :
+                Math.floor(elapsed / 1000) + ' с назад';
+            const badges = [{ text: 'Сила ГУ', color: t.cold }];
+            if (!snap) {
+                cv.roundRect(180, 118, 1240, 303, 22, withAlpha(t.cold, 0.08));
+                cv.text(problem || 'Читаем данные ГУ', 800, 222, 42, problem ? t.warn : t.text, { align:'center', font:'bold' });
+                cv.text(Number.isFinite(elapsed) ? 'Последний замер · ' + since : since, 800, 287, 28, t.text, { align:'center' });
+                cv.text('Автоматический опрос · интервал ' + interval()/1000 + ' с', 800, 358, 24, t.dim, { align:'center' });
+            }
             else if (detail) drawDetail(cv, t);
             else if (page === PG_OVERVIEW) drawOverview(cv, t);
             else if (page === PG_CPU) drawProcessor(cv, t);
             else drawProcesses(cv, t);
-            G.frame(cv, t, PAGES, page);   // no status chips: the pages show memory themselves
+            if (snap) {
+                if (snap.mem && snap.mem.approx) badges.push({ text:'Оценка ОЗУ', color:t.warn });
+                if (snap.restricted || snap.hidden) badges.push({ text:'Неполный список', color:t.warn });
+                badges.push({ text:elapsed < 1000 ? 'Только что' : since, color:t.ok });
+            }
+            G.frame(cv, t, PAGES, page, badges);
             await ui.image('MAIN_GFX', cv);
         }
         /** Draw now (after a tap, a sample, a setting); a failed frame is logged, the next one tries again. */
@@ -569,6 +614,6 @@ mgu.run({
         if (ctx.onLayout) ctx.onLayout(redraw);
         if (ui.isVisible && ui.isVisible('MAIN')) startSampling();
         await render();
-        log.debug('System Monitor ready (' + (sample ? 'sample data' : '/proc') + ')');
+        log.debug('System Monitor ready (/proc)');
     },
 });

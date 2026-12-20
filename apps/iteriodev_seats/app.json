@@ -1,6 +1,6 @@
 {
   "id": "iteriodev_seats",
-  "version": "1.6.8",
+  "version": "1.6.9",
   "title": "Сиденья",
   "description": "Управление передними сиденьями с экрана: память, лёгкий выход и режим «Джентльмен»",
   "mguHmi": [
@@ -11,7 +11,7 @@
     "renderer"
   ],
   "requires": {
-    "iteriodev-comfort": "0.6.1",
+    "iteriodev-comfort": "0.6.13",
     "mgu-deploy": "0.7.5"
   },
   "texts": {

@@ -106,7 +106,7 @@ class Audio {
         }
         throw new Error('Rücklesen weicht ab: erwartet ' + expected + ', erhalten ' + last);
     }
-    async apply(bindings, draft, base) {
+    async apply(bindings, draft, base, allowed) {
         if (this.writing) throw new Error('Übernahme läuft bereits.');
         const ids = Object.keys(draft), seen = {};
         if (!ids.length) return { count: 0 };
@@ -127,6 +127,7 @@ class Audio {
             for (const id of ids) {
                 // Earlier tone writes can change other controls, even when their original value matched.
                 if (await this.readBinding(bindings[id]) === draft[id]) continue;
+                if (allowed && !allowed()) throw new Error('Экран закрыт или данные устарели');
                 attempted.push(id); // A timed-out write might still have reached the provider.
                 await this.writePoint(bindings[id], draft[id]);
                 await this.verify(bindings[id], draft[id]);

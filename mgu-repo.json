@@ -276,11 +276,12 @@
     {
       "id": "sys_monitor",
       "kind": "app",
-      "title": "Система ГУ",
+      "title": "Сила ГУ",
       "description": "Нагрузка процессора, память и запущенные процессы головного устройства",
-      "version": "1.0.10",
+      "version": "1.0.11",
       "path": "apps/sys_monitor",
       "manifest": "app.json",
+      "icon": "icon.png",
       "mguHmi": [
         "ID7"
       ],
@@ -310,8 +311,8 @@
       "id": "getproger_eq_config",
       "kind": "app",
       "title": "Звук",
-      "description": "Профили эквалайзера и настройка звуковой сцены (Harman Kardon)",
-      "version": "0.0.7",
+      "description": "Эквалайзер, звуковая сцена и объёмный звук по данным аудиосистемы",
+      "version": "0.0.8",
       "path": "apps/getproger_eq_config",
       "manifest": "app.json",
       "icon": "icon.png",
@@ -377,7 +378,7 @@
       "kind": "app",
       "title": "Сиденья",
       "description": "Управление передними сиденьями с экрана: память, лёгкий выход и режим «Джентльмен»",
-      "version": "1.6.8",
+      "version": "1.6.9",
       "path": "apps/iteriodev_seats",
       "manifest": "app.json",
       "icon": "icon.png",
@@ -390,10 +391,10 @@
         "shared": [
           "tools/prebuilt.js"
         ],
-        "output": "apps/iteriodev_seats/iteriodev_seats@1.6.8.tgz"
+        "output": "apps/iteriodev_seats/iteriodev_seats@1.6.9.tgz"
       },
       "requires": {
-        "iteriodev-comfort": "0.6.1",
+        "iteriodev-comfort": "0.6.13",
         "mgu-deploy": "0.7.5"
       }
     },
@@ -402,7 +403,7 @@
       "kind": "app",
       "title": "Регистратор",
       "description": "Непрерывная запись со штатных 4 камер 360° на USB-флешку и защита роликов по сигналу",
-      "version": "0.2.151",
+      "version": "0.2.152",
       "path": "apps/bimmervision",
       "manifest": "app.json",
       "icon": "icon.png",
@@ -414,7 +415,7 @@
         "shared": [
           "tools/prebuilt.js"
         ],
-        "output": "apps/bimmervision/bimmervision@0.2.151.tgz"
+        "output": "apps/bimmervision/bimmervision@0.2.152.tgz"
       },
       "requires": {
         "bimmervision-recorder": "0.2.130"

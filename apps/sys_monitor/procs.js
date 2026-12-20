@@ -45,7 +45,7 @@ const STORE_STATE = '/var/opt/mgu-deploy/state.json';
 const UPLINK_UIDS = '/var/opt/mgu-uplink/uids.d';
 // app and tool ids whose title isn't their id tidied up
 const TITLES = {
-    robertn_store: 'MGU Store', spotify: 'Spotify', m_copilot: 'M-Copilot', sys_monitor: 'System Monitor',
+    robertn_store: 'MGU Store', spotify: 'Spotify', m_copilot: 'M-Copilot', sys_monitor: 'Сила ГУ',
     'mgu-updater': 'MGU Store updater', 'mgu-uplink': 'MGU Store uplink', 'mgu-render': 'MGU renderer', 'mgu-deploy': 'MGU Store installer',
 };
 
@@ -78,13 +78,14 @@ function parseMeminfo(text) {
         const r = /^([\w()]+):\s+(\d+)(\s+kB)?/.exec(line);
         if (r) m[r[1]] = Number(r[2]) * (r[3] ? KB : 1);
     });
-    if (!m.MemTotal) return null;
+    if (!m.MemTotal || !Number.isFinite(m.MemTotal) || (m.MemAvailable == null && m.MemFree == null)) return null;
     const n = (k) => m[k] || 0;
     const cache = Math.max(0, n('Cached') + n('Buffers') + n('SReclaimable') - n('Shmem'));
     // MemAvailable (kernel 3.14 and later): what can be given to programs without swapping
     const available = Math.min(m.MemTotal, m.MemAvailable != null ? m.MemAvailable : n('MemFree') + cache);
     return {
         total: m.MemTotal,
+        approx: m.MemAvailable == null,
         available,
         used: Math.max(0, m.MemTotal - available),
         free: n('MemFree'),
@@ -92,7 +93,7 @@ function parseMeminfo(text) {
         shmem: n('Shmem'),
         anon: m.AnonPages != null ? m.AnonPages : null,    // all processes' private memory, as the kernel counts it
         kernel: n('Slab') + n('KernelStack') + n('PageTables'),
-        swapTotal: n('SwapTotal'),
+        swapTotal: m.SwapTotal == null ? null : m.SwapTotal,
         swapUsed: Math.max(0, n('SwapTotal') - n('SwapFree')),
     };
 }
@@ -459,12 +460,12 @@ class Sampler {
                 cores: cpuNow.cores.map((c, i) => { const s = prev.cpu.cores[i] && cpuShare(prev.cpu.cores[i], c); return s ? s.busy : null; }),
             });
         }
-        if (cpuNow) this.prev = { cpu: cpuNow, ticks };
+        this.prev = cpuNow ? { cpu: cpuNow, ticks } : null;
         // forget command lines of processes that ended
         this.cmdCache.forEach((v, pid) => { if (!ticks.has(pid)) this.cmdCache.delete(pid); });
         if (this.mounts === undefined) this.mounts = readText(path.join(r, 'self', 'mounts'));
         // only this app's own processes to be seen (it runs as an app's uid, as on the car): the others are hidden
-        const restricted = hidepid(this.mounts, r) || (procs.length > 0 && this.selfUid >= FIRST_APP_UID && procs.every((p) => p.uid === this.selfUid));
+        const restricted = !procs.length || hidepid(this.mounts, r) || (this.selfUid >= FIRST_APP_UID && procs.every((p) => p.uid === this.selfUid));
         const pr = this._processor();
         return {
             at: Date.now(), mem, cpu, ncpu: cpuNow ? cpuNow.ncpu : (os.cpus() || []).length || null,
@@ -552,10 +553,10 @@ function breakdown(snap) {
 function fmtBytes(n) {
     if (n == null || !isFinite(n)) return '--';
     const a = Math.abs(n), sign = n < 0 ? '-' : '';
-    if (a >= 1024 * 1024 * 1024) return sign + (a / (1024 * 1024 * 1024)).toFixed(a >= 10 * 1024 * 1024 * 1024 ? 1 : 2) + ' GB';
-    if (a >= 1024 * 1024) return sign + (a / (1024 * 1024)).toFixed(a >= 100 * 1024 * 1024 ? 0 : 1) + ' MB';
-    if (a >= 1024) return sign + Math.round(a / 1024) + ' KB';
-    return sign + Math.round(a) + ' B';
+    if (a >= 1024 * 1024 * 1024) return sign + (a / (1024 * 1024 * 1024)).toFixed(a >= 10 * 1024 * 1024 * 1024 ? 1 : 2) + ' ГБ';
+    if (a >= 1024 * 1024) return sign + (a / (1024 * 1024)).toFixed(a >= 100 * 1024 * 1024 ? 0 : 1) + ' МБ';
+    if (a >= 1024) return sign + Math.round(a / 1024) + ' КБ';
+    return sign + Math.round(a) + ' Б';
 }
 
 /** A duration in seconds as "3 d 4 h", "2 h 13 min", "12 min", "40 s". */
@@ -563,10 +564,10 @@ function fmtAge(s) {
     if (s == null || !isFinite(s)) return '--';
     s = Math.floor(s);
     const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
-    if (d) return d + ' d ' + h + ' h';
-    if (h) return h + ' h ' + m + ' min';
-    if (m) return m + ' min';
-    return s + ' s';
+    if (d) return d + ' д ' + h + ' ч';
+    if (h) return h + ' ч ' + m + ' мин';
+    if (m) return m + ' мин';
+    return s + ' с';
 }
 
 module.exports = {

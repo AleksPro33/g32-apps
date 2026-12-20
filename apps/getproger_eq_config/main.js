@@ -1,128 +1,198 @@
 'use strict';
 const mgu = require('./kit/mgu');
 const C = require('./controls');
-const P = require('./presets');
 const M = require('./profile-model');
-const Audio = require('./audio').Audio;
-const Storage = require('./storage').Storage;
-const ProfileStore = require('./profile-store').ProfileStore;
-const view = require('./view');
+const {Audio} = require('./audio');
+const {Storage} = require('./storage');
+const {ProfileStore} = require('./profile-store');
 const Tabs = require('./tabs');
+const view = require('./view');
 const Observed = require('./observed-controls');
+const EQ = M.controls;
+const ALL = EQ.concat(['balance', 'fader', 'surround', 'surroundLevel']);
+const REFRESH = 5000, EXPIRE = 15000;
+const mode = (v) => v === 'stereo' ? 'stereo' : 'extended';
 
 mgu.run({ start(ctx) {
-    const ui=ctx.ui, log=ctx.log, legacy=new Storage(ctx.dataDir, log), profiles=new ProfileStore(ctx.dataDir), audio=new Audio(ctx.signals, log);
-    const settings=ctx.settings || {get(){return 'harman';},set(){}};
-    const names=P.names.concat(['Custom 1','Custom 2','Custom 3']);
-    const s={tab:'Profiles',audioType:settings.get('audioType') || 'harman',names, selected:names[0],active:null,draft:profiles.get(names[0]),
-        current:{},ticks:{},scene:{},surround:false,surroundLevel:0,available:{},bindings:{},editing:null,profileScroll:0,targets:[],status:'Checking audio...',error:false,writing:false};
-    if(s.audioType==='stereo')s.tab='Scene';
-    let loop, timer, pending=[], eventTimer, lastRefresh=0;
-    const clone=o=>JSON.parse(JSON.stringify(o));
-    const say=(v,e)=>{s.status=String(v);s.error=!!e;if(loop)loop.kick();};
-    const eqIds=['bass','treble'].concat(M.eqIds);
-    function refreshActive() {
-        const ids=eqIds.filter(id=>s.available[id]);
-        if (!ids.length) {s.active=null;return;}
-        const candidates=names.filter(name=>{const p=profiles.get(name);return ids.every(id=>M.value(p,id)===s.ticks[id]);});
-        s.active=candidates.includes(s.selected)?s.selected:(candidates[0]||null);
+    const {ui, settings, log} = ctx;
+    const audio = new Audio(ctx.signals, log), legacy = new Storage(ctx.dataDir, log);
+    let profiles;
+    try { profiles = new ProfileStore(ctx.dataDir); } catch (e) { log.warn(String(e)); }
+    const bindings = Object.assign({}, Observed.bindings(), legacy.state.bindings);
+    const names = M.names.filter((n) => n !== 'Settings');
+    const s = {audioType: mode(settings.get('audioType')), names, profiles: !!profiles,
+        tab: 'Profiles', profileScroll: 0, selected: null, active: null, editing: null, targets: [],
+        current: {}, ticks: {}, draft: {}, base: {}, errors: 0, age: null, writing: false,
+        reading: false, note: '', error: false, blocking: !!legacy.error};
+    if (s.audioType === 'stereo') s.tab = 'Scene';
+    let loop, stamp = null, last = null, serial = 0, drag = null, eventTimer, panic = false;
+    const visible = () => ui.isVisible('MAIN') && (!ui.hasFocus || ui.hasFocus('MAIN')) &&
+        !panic && !(ctx.display && ctx.display.sheet);
+    const kick = () => { if (loop) loop.kick(); };
+    const note = (text, error) => { s.note = text; s.error = !!error; kick(); };
+    const age = () => stamp === null ? Infinity : Date.now() - stamp;
+    const fresh = () => age() >= 0 && age() < EXPIRE;
+    const editable = () => visible() && fresh() && !s.writing && !s.blocking;
+    function discard() {
+        s.draft = {}; s.base = {}; s.selected = null; s.editing = null; drag = null;
     }
-    async function read() {
-        const shot=await audio.snapshot(), points=C.index(shot.points), current={},ticks={},available={};
-        s.bindings=Object.assign({},Observed.bindings(),legacy.state.bindings);
-        for(const id of eqIds.concat(['balance','fader','surround','surroundLevel'])) {
-            const b=s.bindings[id],point=b&&points[b.id];
-            if(!C.validBinding(b)||!point)continue;
-            const normalized=id==='surround'? (point.value===0||point.value===1?point.value:null):C.normalized(b,point.value);
-            if(normalized===null)continue;
-            current[id]=point.value; ticks[id]=id==='surround'?!!point.value:Math.round(normalized*(id==='surroundLevel'?2:10));available[id]=true;
+    function invalidate() {
+        stamp = null; s.current = {}; s.ticks = {}; s.active = null; discard();
+    }
+    function accept(shot, started) {
+        const points = C.index(shot.points), current = {}, ticks = {};
+        const ids = ALL.filter((id) => C.validBinding(bindings[id]) && bindings[id].control === id);
+        for (const id of ids) {
+            const b = bindings[id], p = points[b.id];
+            if (!p || ids.some((key) => key !== id && bindings[key].id === b.id)) continue;
+            const n = C.normalized(b, p.value);
+            if (n === null || (id === 'surround' && ![0, 1].includes(p.value))) continue;
+            current[id] = p.value;
+            ticks[id] = id === 'surround' ? !!p.value : Math.round(n * (id === 'surroundLevel' ? 2 : 10));
         }
-        s.current=current;s.ticks=ticks;s.available=available;lastRefresh=Date.now();
-        if(!s.writing&&!pending.length){s.scene={balance:ticks.balance,fader:ticks.fader};s.surround=!!ticks.surround;s.surroundLevel=ticks.surroundLevel;refreshActive();}
-        return shot;
+        s.errors = shot.errors.length;
+        if (!Object.keys(current).length || Date.now() < started || Date.now() - started >= EXPIRE)
+            throw Error('Нет свежих данных аудиосистемы');
+        stamp = started; s.current = current; s.ticks = ticks;
+        // A subset or several identical presets cannot identify the active profile.
+        const match = profiles && EQ.every((id) => id in ticks) ?
+            names.filter((name) => {
+                const p = profiles.get(name);
+                return EQ.every((id) => M.value(p, id) === ticks[id]);
+            }) : [];
+        s.active = match.length === 1 ? match[0] : null;
     }
-    async function applyValues(values) {
-        await read();
-        const base={},draft={};
-        Object.keys(values).forEach(id=>{
-            const b=s.bindings[id];
-            if(!s.available[id]||!C.validBinding(b)||!C.rawValue(s.current[id]))throw new Error('Audio control unavailable: '+id);
-            base[id]=s.current[id];
-            draft[id]=id==='surround'?(values[id]?1:0):C.rawFromNormalized(b,values[id]/(id==='surroundLevel'?2:10));
-        });
-        if(!Object.keys(draft).length)throw new Error('Audio controls unavailable');
-        await audio.apply(s.bindings,draft,base);
-        await read();
+    async function read(epoch) {
+        const started = Date.now(), shot = await audio.snapshot();
+        if (epoch === serial && visible()) accept(shot, started);
     }
-    async function drain() {
-        if(s.writing)return;
-        s.writing=true;
-        while(pending.length) {
-            const job=pending.shift();
-            try {
-                await applyValues(job.values);
-                if(job.profile) profiles.save(job.profile,job.profileValue);
-                if(!pending.length)say(job.message||'Audio updated');
-            } catch(e) {
-                pending=[];
-                try { await read(); }catch(_){}
-                if(job.profile && s.selected===job.profile)s.draft=profiles.get(job.profile);
-                say(e.message||e,true);log.warn(String(e.stack||e));
+    async function refresh(manual) {
+        if (!visible() || s.reading || s.writing) return;
+        s.reading = true; last = Date.now();
+        const epoch = serial;
+        try {
+            await audio.connect();
+            if (epoch !== serial || !visible()) return;
+            const started = Date.now(), shot = await audio.snapshot();
+            if (epoch !== serial || !visible()) return;
+            accept(shot, started);
+            if (Object.keys(s.base).some((k) => s.current[k] !== s.base[k])) {
+                discard(); note('Настройки BMW изменились. Черновик отменён', true);
+            } else if (manual || s.note === 'Нет свежих данных аудиосистемы' || s.note === 'Показания устарели') note('');
+        } catch (e) {
+            if (epoch === serial) { invalidate(); note('Нет свежих данных аудиосистемы', true); }
+            log.warn(String(e));
+        } finally { s.reading = false; kick(); }
+    }
+    function setValue(id, value) {
+        if (!editable() || !(id in s.ticks)) return;
+        if (!(id in s.base)) s.base[id] = s.current[id];
+        s.draft[id] = id === 'surround' ? !!value : id === 'surroundLevel' ?
+            Math.max(-2, Math.min(2, Math.round(value))) : M.tick(value);
+        note('');
+    }
+    function preset(name, reset) {
+        if (!editable() || !profiles || !names.includes(name)) return;
+        discard();
+        const p = reset ? M.defaults(name) : profiles.get(name);
+        EQ.forEach((id) => setValue(id, M.value(p, id)));
+        if (Object.keys(s.draft).length) s.selected = name;
+    }
+    async function apply() {
+        if (!editable() || s.reading || !Object.keys(s.draft).length || drag) return;
+        const epoch = serial, base = s.base, edits = s.draft, name = s.selected, request = {};
+        const permitted = () => epoch === serial && visible() && fresh();
+        s.writing = true; note('Проверяем настройки');
+        let verified = false;
+        try {
+            await read(epoch);
+            if (!permitted()) throw Error('Доступ прерван');
+            for (const id of Object.keys(edits)) {
+                if (s.current[id] !== base[id]) throw Error('Данные BMW изменились');
+                request[id] = id === 'surround' ? Number(edits[id]) :
+                    C.rawFromNormalized(bindings[id], edits[id] / (id === 'surroundLevel' ? 2 : 10));
             }
-        }
-        s.writing=false;s.scene={balance:s.ticks.balance,fader:s.ticks.fader};s.surround=!!s.ticks.surround;s.surroundLevel=s.ticks.surroundLevel;refreshActive();if(loop)loop.kick();
+            await audio.apply(bindings, request, base, permitted);
+            await read(epoch);
+            if (!permitted() || !Object.keys(request).every((id) => s.current[id] === request[id]))
+                throw Error('Итоговое чтение не совпало');
+            verified = true;
+            if (name) {
+                const before = profiles.get(name), after = M.fromTicks(edits, before);
+                if (!M.equal(before, after)) profiles.save(name, after);
+                if (EQ.every((id) => id in edits && s.ticks[id] === edits[id])) s.active = name;
+            }
+            note('BMW подтвердил изменения');
+        } catch (e) {
+            log.warn(String(e));
+            invalidate();
+            note(verified ? 'BMW подтвердил, профиль не сохранён' :
+                e.rollbackFailed && e.rollbackFailed.length ? 'Возврат настроек не подтверждён' :
+                e.message === 'Данные BMW изменились' ? 'Настройки BMW изменились. Запись отменена' :
+                'Не подтверждено. Проверьте настройки BMW', true);
+            last = null;
+        } finally { discard(); s.writing = false; kick(); }
     }
-    function enqueue(job) {
-        const prior=pending.findIndex(p=>p.kind===job.kind);
-        if(prior>=0){if(job.kind==='scene')job.values=Object.assign({},pending[prior].values,job.values);pending[prior]=job;}
-        else pending.push(job);
-        clearTimeout(timer);timer=setTimeout(drain,70);if(loop)loop.kick();
+    function clear() { discard(); note(''); }
+    function switchMode(value) {
+        if (s.writing) return;
+        s.audioType = mode(value); clear();
+        if (!Tabs.entries(s.audioType).includes(s.tab)) s.tab = 'Scene';
     }
-    function profileValues(p) {const values={};eqIds.forEach(id=>{if(s.available[id])values[id]=M.value(p,id);});return values;}
-    function select(name) {if(!names.includes(name))return;s.selected=name;s.draft=profiles.get(name);s.editing=null;enqueue({kind:'profile',values:profileValues(s.draft),message:name+' applied'});}
-    function edit(id,n) {
-        if(!s.available[id])return;
-        n=id==='surroundLevel'?Math.max(-2,Math.min(2,Math.round(n))):M.tick(n);
-        if(s.tab==='Profiles'&&eqIds.includes(id)) {
-            M.set(s.draft,id,n); const p=clone(s.draft);
-            enqueue({kind:'profile',values:profileValues(p),profile:s.selected,profileValue:p,message:s.selected+' updated'});
-        } else if(s.tab==='Scene'&&(id==='balance'||id==='fader')) {
-            s.scene[id]=n; enqueue({kind:'scene',values:{[id]:n},message:'Scene updated'});
-        } else if(s.tab==='Surround'&&id==='surroundLevel') {
-            s.surroundLevel=n;enqueue({kind:'level',values:{[id]:n},message:'Surround updated'});
-        }
-    }
-    const a={
-        tab(i){const label=Tabs.entries(s.audioType)[i];if(label){s.tab=label;s.editing=null;if(loop)loop.kick();}},
-        profile:select,
-        navigateProfile(index,delta){
-            const next=Math.max(0,Math.min(names.length-1,index+delta));if(next===index)return false;
-            const first=Math.floor(s.profileScroll/50),newFirst=next<first?next:next>=first+6?next-5:first;
-            s.profileScroll=newFirst*50;
-            if(ctx.display){ctx.display.focusKey='tgt:profile-'+next;ctx.display.focusTab=null;ctx.display.focused=null;}
-            if(loop)loop.kick();return true;
+    const actions = {
+        tab(i) {
+            const target = Tabs.entries(s.audioType)[i];
+            if (target && s.tab !== target && !s.writing) { s.tab = target; clear(); }
         },
-        toggleEdit(id){s.editing=s.editing===id?null:id;if(loop)loop.kick();},
-        edit,
-        touchEdit(id,y){edit(id,view.tickAt(y,id==='surroundLevel'?2:10));},
-        resetProfile(){s.draft=M.defaults(s.selected);const p=clone(s.draft);enqueue({kind:'profile',values:profileValues(p),profile:s.selected,profileValue:p,message:s.selected+' reset'});},
-        resetScene(){const v={};['balance','fader'].forEach(id=>{if(s.available[id]){s.scene[id]=0;v[id]=0;}});enqueue({kind:'scene',values:v,message:'Scene reset'});},
-        toggleSurround(){if(!s.available.surround)return;const value=!s.surround;s.surround=value;enqueue({kind:'surround',values:{surround:value},message:'Surround updated'});},
-        audioType(type){if(!['stereo','harman'].includes(type))return;s.audioType=type;settings.set('audioType',type);s.editing=null;if(!Tabs.entries(type).includes(s.tab))s.tab='Scene';if(loop)loop.kick();}
+        profile: (name) => preset(name, false),
+        resetProfile: () => preset(s.selected || s.active, true),
+        resetScene() { ['balance','fader'].forEach((id) => setValue(id, 0)); },
+        toggleSurround() { setValue('surround', !view.value(s, 'surround')); },
+        audioType(type) { if (!s.writing) { settings.set('audioType', type); switchMode(type); } },
+        select(id) { if (editable() && id in s.ticks) { s.editing = id; kick(); } },
+        step(id, by) { if (id === s.editing) setValue(id, view.value(s, id) + by); },
+        refresh: () => refresh(true), apply, clear
     };
-    ctx.onTab(a.tab);
-    if(ctx.onScroll)ctx.onScroll((dy)=>{
-        if(s.tab!=='Profiles')return false;
-        const max=Math.max(0,(s.names.length-6)*50),next=Math.max(0,Math.min(max,s.profileScroll+dy));
-        if(next===s.profileScroll)return false;
-        s.profileScroll=next;if(loop)loop.kick();return true;
+    ctx.onTab(actions.tab);
+    if (ctx.onScroll) ctx.onScroll((dy) => {
+        if (s.tab !== 'Profiles' || drag) return false;
+        const next = Math.max(0, Math.min((names.length - 6) * 50, s.profileScroll + dy));
+        if (next === s.profileScroll) return false;
+        s.profileScroll = next; kick(); return true;
     });
-    ctx.onTap((x,y)=>{const target=s.targets.slice().reverse().find(q=>x>=q.x&&x<=q.x+q.w&&y>=q.y&&y<=q.y+q.h);if(target)target.run();});
-    if(ctx.onTouch)ctx.onTouch(()=>{});
-    async function render(){const cv=ctx.canvas(1600,520);view.draw(cv,ctx.theme(),s,a,profiles);await ui.image('MAIN_GFX',cv);}
-    loop=ctx.loop('MAIN',3,render);
-    ui.onVisible((screen,visible)=>{if(screen==='MAIN'&&visible&&!s.writing&&Date.now()-lastRefresh>3000)audio.connect().then(read).then(()=>say('Audio connected')).catch(e=>say(e.message,true));});
-    audio.onChange=()=>{clearTimeout(eventTimer);eventTimer=setTimeout(()=>{if(!s.writing&&!pending.length&&ui.isVisible('MAIN'))read().then(()=>say('Audio connected')).catch(e=>say(e.message,true));},450);};
-    render().catch(e=>log.warn(e));
-    setImmediate(()=>audio.connect().then(read).then(()=>{if(s.active){s.selected=s.active;s.draft=profiles.get(s.active);s.profileScroll=Math.max(0,names.indexOf(s.active)-5)*50;}say(Object.keys(s.available).length?'Audio connected':'Audio unavailable');}).catch(e=>say(e.message,true)));
-} });
+    if (ctx.onTouch) ctx.onTouch((phase,x,y) => {
+        if (phase === 1) {
+            drag = s.targets.find((t) => t.slider && x >= t.x && x < t.x+t.w && y >= t.y && y < t.y+t.h);
+            if (drag && editable()) actions.select(drag.slider); else drag = null;
+        }
+        if (!drag) return false;
+        if (editable() && Number.isFinite(x) && Number.isFinite(y))
+            setValue(drag.slider, drag.slider === 'surroundLevel' ? view.levelAt(x) : view.tickAt(y));
+        if (phase !== 1 && phase !== 2) drag = null;
+        return true;
+    });
+    function leave() {
+        serial++; clearTimeout(eventTimer); invalidate(); last = null;
+    }
+    function enter() { last = null; kick(); }
+    ui.onVisible((screen,on) => { if (screen === 'MAIN') { if (on) enter(); else leave(); } });
+    if (ui.onFocus) ui.onFocus((screen,on) => { if (screen === 'MAIN') { if (on) enter(); else leave(); } });
+    if (ctx.onPanic) ctx.onPanic((on) => { panic = on; if (on) leave(); else enter(); });
+    if (ctx.onLayout) ctx.onLayout(() => { drag = null; kick(); });
+    if (settings.onChange) settings.onChange((key) => { if (key === 'audioType') switchMode(settings.get(key)); });
+    audio.onChange = () => {
+        clearTimeout(eventTimer);
+        eventTimer = setTimeout(() => refresh(false), 350);
+    };
+    async function render() {
+        if (stamp !== null && !fresh()) { invalidate(); note('Показания устарели', true); }
+        if (last === null || Date.now() < last || Date.now() - last >= REFRESH) refresh(false);
+        s.age = fresh() ? Math.floor(age()/1000) : null;
+        s.enabled = editable();
+        const cv = ctx.canvas(1600,520);
+        view.draw(cv,ctx.theme(),s,actions);
+        await ui.image('MAIN_GFX',cv);
+    }
+    loop = ctx.loop('MAIN', 8, render);
+    if (visible()) enter();
+}});

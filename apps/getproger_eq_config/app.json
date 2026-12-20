@@ -1,8 +1,8 @@
 {
   "id": "getproger_eq_config",
   "title": "Звук",
-  "description": "Профили эквалайзера и настройка звуковой сцены (Harman Kardon)",
-  "version": "0.0.7",
+  "description": "Эквалайзер, звуковая сцена и объёмный звук по данным аудиосистемы",
+  "version": "0.0.8",
   "vendor": "GetProger",
   "loggingId": "EQCF",
   "iconGlyph": "EQ",
@@ -42,7 +42,7 @@
     {
       "name": "MAIN",
       "kind": "canvas",
-      "title": "EQ Config",
+      "title": "Звук",
       "buttons": [],
       "contentAlign": "top"
     }
@@ -50,17 +50,18 @@
   "settings": [
     {
       "key": "audioType",
-      "label": "Audio type",
+      "label": "Вид панели",
       "type": "choice",
-      "default": "hk",
+      "default": "extended",
+      "aliases": {"hk": "extended", "harman": "extended"},
       "options": [
         [
           "stereo",
-          "Stereo"
+          "Только сцена"
         ],
         [
-          "harman",
-          "Harman Kardon"
+          "extended",
+          "Все разделы"
         ]
       ]
     },
@@ -100,11 +101,11 @@
   "texts": {
     "ru": {
       "title": "Звук",
-      "description": "Профили эквалайзера и настройка звуковой сцены (Harman Kardon)"
+      "description": "Эквалайзер, звуковая сцена и объёмный звук по данным аудиосистемы"
     },
     "ru-RU": {
       "title": "Звук",
-      "description": "Профили эквалайзера и настройка звуковой сцены (Harman Kardon)"
+      "description": "Эквалайзер, звуковая сцена и объёмный звук по данным аудиосистемы"
     }
   }
 }

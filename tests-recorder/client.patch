@@ -1,0 +1,174 @@
+--- a/package/src/native-ui.js
++++ b/package/src/native-ui.js
+@@ -1,2 +1,3 @@
+ "use strict";
++const recorderState = require("./recorder-state");
+ var crypto = require("crypto"),
+@@ -52,2 +53,3 @@
+   this.nowMs = o.nowMs || Date.now;
++  this.monotonicMs = o.monotonicMs || recorderState.nowMs;
+   this.deleteNoticeId = null;
+@@ -81,5 +83,4 @@
+ UI.prototype.desk = function () {
+-  return this.recording
+-    ? this.recording.read()
+-    : { state: "Recorder unavailable", drives: [] };
++  const data = this.recording && this.recording.read();
++  return recorderState.view(data, this.monotonicMs());
+ };
+@@ -582,2 +583,4 @@
+     transfer = this.phoneTransfer(desk);
++  const capture = recorderState.status(desk, this.monotonicMs(), intent);
++  const stale = !recorderState.current(desk, this.monotonicMs());
+   if(this.page==="devices"){
+@@ -596,6 +599,6 @@
+     const lines=[];
+-    if(desk.activeId||desk.state==="Recording"){
++    if(capture==="Recording"){
+       lines.push("While recording: "+(!speed?"checking":speed.effective?"up to "+rate(speed.effective):"uncapped"));
+       lines.push(speed&&speed.usbEstimate?"USB estimate: "+rate(speed.usbEstimate):"USB estimate pending");
+-    }else lines.push("Recording inactive");
++    }else lines.push(capture);
+     lines.push(dl&&!dl.complete&&dl.endedAtMs==null&&Number.isFinite(dl.bytesPerSecond)?"Current download: "+rate(dl.bytesPerSecond):"No active download");
+@@ -628,5 +631,4 @@
+     writingMessage = "Do not disconnect - " + (desk.recovering ? "Recovering recording" : finishing ? "Saving last video" : "Writing to USB"),
+-    recordingState = finishing ? "Saving last video" :
+-      (desk.recovering ? "Recovering recording" : (desk.state === "Recording" || desk.activeId) ? "Recording" : (desk.state || "Recorder unavailable"));
+-  if(this.visible && enabled && !finishing && desk.state==="Recording" && desk.activeId && !desk.error && !desk.deleting) labels.HOME_TITLE="BimmerVision   "+(Math.floor(this.nowMs()/500)%2?"○":"●")+" REC";
++    recordingState = capture;
++  if(this.visible && capture==="Recording") labels.HOME_TITLE="BimmerVision   "+(Math.floor(this.nowMs()/500)%2?"○":"●")+" REC";
+   if(this.page === "connect" && !drive){
+@@ -638,8 +640,8 @@
+     var captureLine = recordingState + (typeof desk.recordingCount === "number" && drive ? " · " + desk.recordingCount + " recordings" : "");
+-    var storageLine = drive ? "USB: " + bytes(drive.free) + " free · " + bytes(drive.used) + " used" :
++    var storageLine = stale ? "Нет свежего статуса USB" : drive ? "USB: " + bytes(drive.free) + " free · " + bytes(drive.used) + " used" :
+       desk.drives && desk.drives.length ? "Select a USB drive" : "Вставьте USB-флешку для записи";
+-    var activityLine = !drive ? "" : desk.testingSpeed ? "Testing USB speed · Do not disconnect" :
++    var activityLine = stale ? "Извлечение USB не подтверждено" : !drive ? "" : desk.testingSpeed ? "Testing USB speed · Do not disconnect" :
+       desk.deleting ? "Do not disconnect - Deleting recordings" :
+       (desk.writeInProgress === true || desk.writeInProgress === undefined && videoWriting) ? writingMessage :
+-      desk.safeToRemove === false || desk.error ? "USB error - Safe removal not confirmed" : "Safe to Remove";
++      desk.safeToRemove !== true || intent.continuous ? "Safe removal unconfirmed" : "Safe to Remove";
+     var backupLine = backupActivity(desk.backup);
+@@ -663,6 +665,4 @@
+     const usbLine = drive ? bytes(drive.free) + " free" : freeSpace;
+-    const writeActive = drive && (desk.testingSpeed || desk.deleting || desk.writeInProgress || videoWriting);
+-    const action = desk.testingSpeed ? "Testing USB speed" : desk.deleting ? "Deleting recordings" :
+-      desk.recovering || finishing ? recordingState : "Writing to USB";
+-    const stateLine = writeActive && action !== recordingState ? recordingState + " · " + action : recordingState;
++    const writeActive = drive && (desk.testingSpeed || desk.deleting || desk.writeInProgress || finishing || capture==="Recording");
++    const stateLine = recordingState;
+     const safety = writeActive ? "Do not disconnect" : activityLine;
+@@ -670,3 +670,3 @@
+     const normalRows = [stateLine,count,[usbLine,safety].filter(Boolean).join(" · ")];
+-    const alertRows = alerts.concat([activityLine,captureLine,freeSpace,backupLine]).filter(Boolean);
++    const alertRows = Array.from(new Set([captureLine,activityLine].concat(alerts,[freeSpace,backupLine]).filter(Boolean)));
+     const alertPreview = this.component("RECORDING_ALERT_PREVIEW");
+@@ -754,3 +754,4 @@
+     }
+-    if (!drives.length)
++    if (stale) labels.HOME_STATUS = capture + "\nИзвлечение USB не подтверждено";
++    else if (!drives.length)
+       labels.HOME_STATUS +=
+@@ -759,3 +760,3 @@
+     if(drive) labels.HOME_DELETE="Erase all unlocked recordings…";
+-    if(drive) labels.HOME_STATUS+="\n"+(desk.recordingCount==null?"":desk.recordingCount+" recordings · ")+(desk.lockedRecordingCount==null?"Locked count unavailable · ":desk.lockedRecordingCount+" locked · ")+(desk.deleting?"Do not disconnect - Deleting recordings":desk.writeInProgress?writingMessage:desk.safeToRemove===false||desk.error?"USB error - Safe removal not confirmed":"Safe to Remove");
++    if(drive) labels.HOME_STATUS+="\n"+(desk.recordingCount==null?"":desk.recordingCount+" recordings · ")+(desk.lockedRecordingCount==null?"Locked count unavailable · ":desk.lockedRecordingCount+" locked · ")+(desk.deleting?"Do not disconnect - Deleting recordings":desk.writeInProgress?writingMessage:desk.safeToRemove!==true||intent.continuous?"Safe removal unconfirmed":"Safe to Remove");
+     if (drives.length > 2) labels.HOME_REAR = "Next drives";
+@@ -882,3 +883,3 @@
+         selected && desk.recordingCount != null && desk.recordingCount + " recordings" + (desk.lockedRecordingCount != null ? " · " + desk.lockedRecordingCount + " locked" : ""),
+-        selected && (desk.deleting ? "Deleting recordings · Keep USB connected" : desk.writeInProgress ? writingMessage : desk.safeToRemove === true ? "Safe to remove" : "Safe removal unconfirmed")
++        selected && (desk.deleting ? "Deleting recordings · Keep USB connected" : desk.writeInProgress ? writingMessage : desk.safeToRemove === true && !intent.continuous ? "Safe to remove" : "Safe removal unconfirmed")
+       ].filter(Boolean).join("\n");
+@@ -926,3 +927,3 @@
+     if (name === "HOME_ALL" && c && c.setEnabled)
+-      await c.setEnabled(this.page !== "home" || !!drive);
++      await c.setEnabled(this.page !== "home" || !!drive || enabled);
+     if(name === "HOME_FRONT" && c && c.setEnabled) await c.setEnabled(true);
+--- a/package/src/home-widget.js
++++ b/package/src/home-widget.js
+@@ -1,2 +1,3 @@
+ "use strict";
++const recorderState = require("./recorder-state");
+ var path = require("path"), fs = require("fs");
+@@ -13,17 +14,2 @@
+ function gb(bytes) { return (bytes / 1e9).toFixed(1) + " GB"; }
+-function recorderStatus(d, now) {
+-  if (d.state === "Storage full") return "Storage full";
+-  if (d.state === "Drive unavailable") return "USB unavailable";
+-  if (d.state === "Camera unavailable") return "Camera unavailable";
+-  if (d.error) return "Recorder error";
+-  if (d.finalizing || d.state === "Saving last video") return "Saving recording";
+-  if (d.recovering) return "Recovering video";
+-  if (!d.drive) return "Not recording";
+-  if (d.recordingPausedForBackup) return "Paused for backup";
+-  if (d.recordingPausedForSleep) return "Recording asleep";
+-  if (!d.recordingEnabled) return "Paused";
+-  if (d.state === "Recording" && d.activeId)
+-    return recent((d.metrics || {}).lastVideoWriteMonotonicUs,now,3000) ? "Recording" : "Video writes stalled";
+-  return "Waiting for video";
+-}
+ function shortDetail(s) {
+@@ -32,5 +18,6 @@
+ }
+-function summary(d, now) {
+-  if (!d || !recent(d.heartbeatMonotonicUs,now,5000)) {
+-    var offline={status:"Recorder offline",space:"USB space unknown",percent:null};
++function summary(d, now, intent) {
++  const status = recorderState.status(d, now, intent);
++  if (!recorderState.current(d, now)) {
++    var offline={status:status,space:"USB space unknown",percent:null};
+     if (d && !d.heartbeatMonotonicUs && d.state==="Recorder unavailable" && d.error)
+@@ -47,3 +34,3 @@
+   }
+-  var model = {status:recorderStatus(d,now),space:space,percent:percent};
++  var model = {status:status,space:space,percent:percent};
+   var detail = shortDetail(d.error || d.storageWarning || d.resourceWarning);
+@@ -84,3 +71,3 @@
+   this.lockRequest=notice;
+-  if (desk && summary(desk,now).status==="Recording" && desk.volumeToken) {
++  if (desk && summary(desk,now,this.recording.intent ? this.recording.intent() : null).status==="Recording" && desk.volumeToken) {
+     notice.id=require("crypto").randomBytes(16).toString("hex");
+@@ -99,3 +86,3 @@
+ HomeWidget.prototype.display = function (desk,now) {
+-  var model=summary(desk,now);
++  var model=summary(desk,now,this.recording && this.recording.intent ? this.recording.intent() : null);
+   model.phoneConnected=!!(desk && recent(desk.heartbeatMonotonicUs,now,5000) && desk.transfer && desk.transfer.phoneConnected===true);
+@@ -210,2 +197,9 @@
+   if (!this.blinkTimer) return;
++  // A cached REC image can outlive the last video write between full refreshes.
++  let latest;
++  try { latest=this.read(); } catch(e) { this.log(e); }
++  if(this.display(latest,this.now()).status!=="Recording") {
++    this.stopBlink();
++    return this.update();
++  }
+   this.dark=!this.dark;
+--- a/package/src/recording-health.js
++++ b/package/src/recording-health.js
+@@ -1,2 +1,3 @@
+ 'use strict';
++const recorderState = require('./recorder-state');
+ function RecordingHealth(){this.lastWarningMs=-Infinity;this.reset();}
+@@ -17,5 +18,4 @@
+  if(intent.continuous===false){this.reset();return null;}
+- var deliberatePause=status.recordingPausedForSleep===true||
+-  status.recordingPausedForBackup===true&&status.backup&&status.backup.configured&&status.backup.autoUpload&&status.backup.pauseRecording;
+- if(deliberatePause&&Number.isFinite(status.heartbeatMonotonicUs)&&now*1000>=status.heartbeatMonotonicUs&&now*1000-status.heartbeatMonotonicUs<=5000000){
++ var capture=recorderState.status(status,now,intent);
++ if(capture==='Recording asleep'||capture==='Paused for backup'){
+   this.enabledSince=now;this.unhealthySince=null;this.healthySince=null;this.warned=false;return null;
+@@ -26,4 +26,4 @@
+  var metrics=status.metrics||{},heartbeat=status.heartbeatMonotonicUs,write=metrics.lastVideoWriteMonotonicUs;
+- var heartbeatAge=now*1000-heartbeat,writeAge=now*1000-write;
+- var healthy=status.state==='Recording'&&!!status.activeId&&Number.isFinite(heartbeat)&&heartbeatAge>=0&&heartbeatAge<=5000000&&Number.isFinite(write)&&write>0&&writeAge>=0&&writeAge<3000000;
++ var heartbeatAge=now*1000-heartbeat;
++ var healthy=capture==='Recording';
+  if(healthy){
+@@ -42,3 +42,5 @@
+  var detail=status.state==='Storage full'?'Recording stopped: USB full.\nFree space when parked.':status.state==='Drive unavailable'||status.state==='Waiting for USB'||status.state==='Select a USB drive'?'Recording interrupted.\nCheck the USB drive when parked.':'Recording interrupted.\nTrying to restore camera video.';
+- if(!Number.isFinite(heartbeat)||heartbeatAge>5000000)detail='Recorder not responding.\nCheck BimmerVision when parked.';
++ if(capture==='Recorder offline')detail='Recorder not responding.\nCheck BimmerVision when parked.';
++ else if(capture==='USB unavailable'||capture==='Waiting for USB')detail='Recording interrupted.\nCheck the USB drive when parked.';
++ else if(capture==='Video writes stalled')detail='Video writes stalled.\nCheck the recorder when parked.';
+  if(status.resourceWarning&&heartbeatAge>=0&&heartbeatAge<=5000000)detail+='\n'+status.resourceWarning;

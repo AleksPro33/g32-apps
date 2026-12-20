@@ -1,89 +1,138 @@
 'use strict';
-const G=require('./kit/gauges');
-const M=require('./profile-model');
-const Tabs=require('./tabs');
-const TOP=165, BOTTOM=365, MID=(TOP+BOTTOM)/2;
-const LEVEL_LEFT=80, LEVEL_RIGHT=680;
-function tickAt(y,max){max=max||10;return Math.max(-max,Math.min(max,Math.round((MID-y)*max/100)));}
-function levelAt(x){return Math.max(-2,Math.min(2,Math.round((x-LEVEL_LEFT)*4/(LEVEL_RIGHT-LEVEL_LEFT)-2)));}
-function draw(r,theme,s,a) {
-    const white='#eef1f6',dim='#8e99ab',red='#e52b35',muted='#4e5664',targets=[];
-    const tabs=Tabs.entries(s.audioType),selected=tabs.indexOf(s.tab);
-    function text(v,x,y,size,color,opt){r.text(String(v),x,y,size,color||white,opt);}
-    function target(key,x,y,w,h,run){targets.push({key,x,y,w,h,r:8,run});}
-    function button(key,label,x,y,w,run){r.roundRect(x,y,w,38,19,'#262a32');text(label,x+w/2,y+26,16,white,{align:'center'});target(key,x,y,w,38,run);}
-    function toggle(key,label,value,x,y,run,enabled){
-        text(label,x,y+27,20,enabled?white:dim);r.roundRect(x+230,y,100,38,19,value?'#b32330':'#383e49');
-        r.roundRect(x+(value?297:235),y+5,28,28,14,white);text(value?'ON':'OFF',x+350,y+26,17,enabled?white:dim);
-        if(enabled)target(key,x,y,440,42,run);
+const G = require('./kit/gauges');
+const M = require('./profile-model');
+const Tabs = require('./tabs');
+const blue='#6ac6ff', ink='#f2f6fb', dim='#9dadc3', amber='#ffc36d', mint='#68e1bb';
+const TOP=164, BOTTOM=346, MID=255, STEP=9.1;
+const title={Profiles:'Эквалайзер',Scene:'Сцена',Surround:'Объёмный звук',Settings:'Вид панели'};
+const labels={bass:'Бас',treble:'ВЧ',balance:'Баланс',fader:'Перед / зад',surroundLevel:'Уровень'};
+M.eqIds.forEach((id,i)=>{const n=M.frequencies[i];labels[id]=n<1000?n+' Гц':(n/1000)+' кГц';});
+const tickAt=(y)=>M.tick((MID-y)/STEP);
+const levelAt=(x)=>Math.max(-2,Math.min(2,Math.round((x-768)/160)));
+const value=(s,id)=>id in s.draft?s.draft[id]:s.ticks[id];
+const sign=(n)=>n>0?'+'+n:String(n);
+function draw(r,t,s,a) {
+    const targets=[],tabs=Tabs.entries(s.audioType);
+    const text=(str,x,y,size,color,align)=>r.text(String(str),x,y,size,color||ink,{font:'label',literal:true,align:align||'left'});
+    const center=(str,x,y,size,color)=>text(str,x,y,size,color,'center');
+    const box=(x,y,w,h,c)=>r.roundRect(x,y,w,h,10,c);
+    const hit=(key,x,y,w,h,run,slider)=>targets.push({key,x,y,w,h,run,slider,r:9});
+    function button(key,label,x,y,w,enabled,fn,primary) {
+        box(x,y,w,54,!enabled?'#162131':primary?'#24648e':'#223850');
+        if(key==='minus'||key==='plus') {
+            const cx=x+w/2,cy=y+27,c=enabled?ink:'#8191a6';
+            r.line(cx-11,cy,cx+11,cy,3,c);
+            if(key==='plus')r.line(cx,cy-11,cx,cy+11,3,c);
+        } else center(label,x+w/2,y+36,23,enabled?ink:'#8191a6');
+        if(enabled)hit(key,x,y,w,54,fn);
     }
-    function slider(id,label,x,value,enabled){
-        const max=id==='surroundLevel'?2:10, step=100/max;
-        const y=MID-(Number.isFinite(value)?value:0)*step;
-        if(s.editing===id)r.roundRect(x-34,TOP-8,68,BOTTOM-TOP+16,8,'#51212a');
-        r.roundRect(x-13,TOP,26,BOTTOM-TOP,4,'#2b303b');
-        for(let t=-max;t<=max;t++){const major=t===0||Math.abs(t)===max||(max===10&&Math.abs(t)===5);r.line(x-(major?23:19),MID-t*step,x+(major?23:19),MID-t*step,1,major?'#a5afbd':'#626c7a');}
-        if(enabled){r.fillRect(x-10,Math.min(y,MID),20,Math.abs(MID-y)||2,'#b32330');r.roundRect(x-23,y-7,46,14,4,white);}
-        text(label,x,405,16,dim,{align:'center'});text(enabled?((value>0?'+':'')+value):'--',x,430,18,enabled?white:dim,{align:'center'});
-        if(enabled){const t={key:'slider-'+id,x:x-32,y:TOP-8,w:64,h:BOTTOM-TOP+16,r:8,run:()=>a.toggleEdit(id),touch:(phase,tx,ty)=>a.touchEdit(id,ty)};
-            if(s.editing===id)t.turn=d=>a.edit(id,(s.tab==='Profiles'?M.value(s.draft,id):s.tab==='Scene'?s.scene[id]:s.surroundLevel)+d);targets.push(t);}
-    }
-    function surroundSlider(value,enabled){
-        const left=LEVEL_LEFT,right=LEVEL_RIGHT,mid=(left+right)/2,y=315;
-        const x=mid+(Number.isFinite(value)?value:0)*(right-left)/4;
-        text('LEVEL',66,264,20,enabled?white:dim);
-        text(enabled?((value>0?'+':'')+value):'--',right,264,20,enabled?white:dim,{align:'right'});
-        if(s.editing==='surroundLevel')r.roundRect(left-20,y-32,right-left+40,64,12,'#51212a');
-        r.roundRect(left,y-5,right-left,10,5,'#343b46');
-        if(enabled)r.roundRect(Math.min(mid,x),y-5,Math.max(1,Math.abs(x-mid)),10,5,'#b32330');
-        for(let t=-2;t<=2;t++){const tx=mid+t*(right-left)/4;r.line(tx,y+15,tx,y+25,2,'#8993a2');text(t>0?'+'+t:t,tx,y+50,16,dim,{align:'center'});}
-        if(enabled)r.roundRect(x-9,y-17,18,34,6,white);
-        if(enabled){const t={key:'slider-surroundLevel',x:left-20,y:y-30,w:right-left+40,h:90,r:8,
-            run:()=>a.toggleEdit('surroundLevel'),touch:(phase,tx)=>a.edit('surroundLevel',levelAt(tx))};
-            if(s.editing==='surroundLevel')t.turn=d=>a.edit('surroundLevel',s.surroundLevel+d);targets.push(t);}
-    }
-    r.clear('#050609');r.fillRect(38,49,1524,437,'#101218');r.fillRect(38,49,25,4,'#76bfff');r.fillRect(66,49,25,4,'#2874a9');r.fillRect(94,49,25,4,red);r.line(120,51,1562,51,1,'#b4bac3');
-    if(s.tab==='Profiles'){
-        text('PROFILES',66,110,22,white);
-        const first=Math.min(Math.max(0,s.names.length-6),Math.floor((s.profileScroll||0)/50));
-        s.names.slice(first,first+6).forEach((name,j)=>{const i=first+j,y=125+j*50,active=s.active===name,selected=name===s.selected;
-            if(selected)r.roundRect(56,y,338,47,5,active?'#521820':'#272b34');
-            else if(active)r.roundRect(56,y,338,47,5,'#35151c');
-            else if(i%2)r.roundRect(56,y,338,47,5,'#181b21');
-            text(name,66,y+31,24,active?white:dim,{align:'left'});
-            if(active){r.line(351,y+22,357,y+28,2,red);r.line(357,y+28,369,y+17,2,red);}
-            target('profile-'+i,56,y,338,47,()=>a.profile(name));
-            targets[targets.length-1].navigate=d=>a.navigateProfile(i,d);
-        });
-        if(s.names.length>6){const max=(s.names.length-6)*50,top=125+(s.profileScroll||0)/max*175;
-            r.roundRect(405,125,4,300,2,'#30343b');r.roundRect(405,top,4,125,2,'#858b95');
-            r.scroll={y:125,bar:{x:405,y:125,w:4,h:300},focusItems:true};
+    const count=Object.keys(s.ticks).length, pending=Object.keys(s.draft).length;
+    const field=(id)=>id in s.ticks, enabled=s.enabled;
+    const profile=s.tab==='Profiles', scene=s.tab==='Scene', surround=s.tab==='Surround';
+    const draft=(id)=>id in s.draft;
+    const empty=(x)=>center(s.reading?'Запрос данных BMW':'Нет доступных регуляторов',x,254,30,dim);
+    r.clear('#070f1c');
+    r.gradientRect(0,40,1600,480,[[0,'#101f33'],[1,'#070e19']]);
+    function slider(id,x) {
+        const c=draft(id)?amber:blue;
+        if(s.editing===id)box(x-48,123,96,274,'#1d334c');
+        center(labels[id],x,147,21,ink);
+        r.roundRect(x-7,TOP,14,BOTTOM-TOP,6,'#354962');
+        for(let i=-10;i<=10;i+=2){
+            const y=MID-i*STEP;
+            r.line(x-25,y,x-13,y,1.5,i===0?ink:'#637996');
+            r.line(x+13,y,x+25,y,1.5,i===0?ink:'#637996');
         }
-        r.line(423,114,423,455,1,'#333944');text(s.selected.toUpperCase(),465,110,22,white);
-        if(!M.equal(s.draft,M.defaults(s.selected)))button('reset-profile','RESET',1400,84,120,a.resetProfile);
-        const ids=['bass'].concat(M.eqIds.filter(id=>s.available[id]),['treble']);
-        ids.forEach((id,i)=>{const x=480+(1470-480)*i/(ids.length-1),ix=M.eqIds.indexOf(id),label=ix<0?id.toUpperCase():M.frequencies[ix]>=1000?(M.frequencies[ix]/1000)+'k':M.frequencies[ix];slider(id,label,x,M.value(s.draft,id),!!s.available[id]);});
-    } else if(s.tab==='Scene'){
-        text('SCENE',66,110,22,white);
-        if((s.available.balance&&s.scene.balance!==0)||(s.available.fader&&s.scene.fader!==0))button('reset-scene','RESET',1400,84,120,a.resetScene);
-        slider('balance','BALANCE',250,s.scene.balance,!!s.available.balance);slider('fader','FADE',500,s.scene.fader,!!s.available.fader);
-        text('SOUND POSITION',1020,135,17,dim,{align:'center'});
-        r.roundRect(900,153,240,268,85,'#252a33');r.roundRect(919,168,202,238,70,'#10151b');
-        r.roundRect(934,193,73,65,12,'#333a45');r.roundRect(1033,193,73,65,12,'#333a45');
-        r.roundRect(934,312,73,63,12,'#303640');r.roundRect(1033,312,73,63,12,'#303640');
-        r.line(1020,180,1020,395,1,muted);r.line(932,286,1108,286,1,muted);
-        if(s.available.balance&&s.available.fader){const x=1020+s.scene.balance*8,y=286-s.scene.fader*9;r.circle(x,y,18,'#74232a');r.circle(x,y,8,red);}
-        else text('Scene controls unavailable',1020,452,16,dim,{align:'center'});
-    } else if(s.tab==='Surround'){
-        text('SURROUND',66,110,22,white);toggle('surround','SURROUND',s.surround,66,155,a.toggleSurround,!!s.available.surround);
-        surroundSlider(s.surroundLevel,!!s.available.surroundLevel);
-    } else {
-        text('SETTINGS',66,110,22,white);text('AUDIO TYPE',100,178,20,dim);
-        [['stereo','STEREO'],['harman','HARMAN KARDON']].forEach(([type,label],i)=>{const x=100+i*335,on=s.audioType===type;
-            r.roundRect(x,205,300,64,32,on?'#ce202b':'#74777e');
-            if(!on)r.roundRect(x+2,207,296,60,30,'#202127');
-            text(label,x+150,245,20,white,{align:'center',font:'bold',spacing:1.2});target('audio-'+type,x,205,300,64,()=>a.audioType(type));});
+        const y=MID-value(s,id)*STEP;
+        r.fillRect(x-7,Math.min(y,MID),14,Math.max(1,Math.abs(y-MID)),c);
+        if(draft(id))r.circle(x+32,MID-s.ticks[id]*STEP,5,mint);
+        r.roundRect(x-25,y-7,50,14,5,c);
+        center(sign(value(s,id)),x,384,26,c);
+        if(enabled)hit('slider-'+id,x-45,124,90,272,()=>a.select(id),id);
     }
-    text(s.status,66,478,16,s.error?'#ffa955':dim);s.targets=targets;r.targets=targets;G.frame(r,theme,tabs,selected,[]);
+    if(profile) {
+        box(27,56,356,350,'#101c2c');
+        text('Профили',51,94,27,ink);
+        const first=Math.min(s.names.length-6,Math.floor(s.profileScroll/50));
+        text((first+1)+'–'+(first+6)+' из '+s.names.length,355,92,19,dim,'right');
+        const ids=M.controls.filter(field);
+        s.names.slice(first,first+6).forEach((name,j)=>{
+            const i=first+j,y=108+48*j,on=s.selected===name,live=s.active===name;
+            if(on||live)box(40,y,310,45,on?'#433322':'#143737');
+            text(name.replace('Custom ','Свой '),55,y+31,23,on?amber:live?mint:dim);
+            if(live)r.circle(319,y+23,6,mint);
+            if(enabled&&ids.length&&s.profiles)hit('profile-'+i,40,y,310,45,()=>a.profile(name));
+        });
+        const top=110+s.profileScroll/((s.names.length-6)*50)*159;
+        r.roundRect(364,110,4,284,2,'#30445b');r.roundRect(364,top,4,125,2,blue);
+        r.scroll={y:108,bar:{x:364,y:top,w:4,h:125}};
+        const heading=s.selected?'Черновик · '+s.selected.replace('Custom ','Свой '):
+            pending?'Черновик эквалайзера':s.active?'BMW · '+s.active.replace('Custom ','Свой '):'Показания BMW';
+        text(heading,430,94,29,pending?amber:ink);
+        text('Регуляторы   '+ids.length+' / 9',1150,93,22,dim,'right');
+        button('reset-profile','Сброс профиля',1274,56,288,enabled&&!!(s.selected||s.active)&&s.profiles,a.resetProfile);
+        if(!ids.length)empty(980);
+        const gap=Math.min(217,1024/Math.max(1,ids.length-1));
+        ids.forEach((id,i)=>slider(id,996+gap*(i-(ids.length-1)/2)));
+    } else if(scene) {
+        text('Положение звуковой сцены',49,93,30,ink);
+        const ids=['balance','fader'].filter(field);
+        button('reset-scene','По центру',1310,56,252,enabled&&ids.length,a.resetScene);
+        if(!ids.length)empty(800);
+        else {
+            ids.forEach((id,i)=>slider(id,180+i*280));
+            if(ids.length===2) {
+                box(780,115,522,251,'#14283d');
+                for(const x of [839,1141])for(const y of [136,278])box(x,y,102,65,'#243d56');
+                r.line(1041,121,1041,358,1,dim);r.line(798,240,1283,240,1,dim);
+                center('Перед',1041,97,22,dim);center('Зад',1041,397,22,dim);
+                center('Л',740,248,23,dim);center('П',1343,248,23,dim);
+                r.circle(1041+s.ticks.balance*21,240-s.ticks.fader*10,13,mint);
+                if(pending)r.circle(1041+value(s,'balance')*21,240-value(s,'fader')*10,9,amber);
+            } else center('Вторая ось недоступна',1030,245,27,dim);
+        }
+    } else if(surround) {
+        text('Объёмный звук',49,93,30,ink);
+        if(!field('surround')&&!field('surroundLevel'))empty(800);
+        if(field('surround')){
+            text('BMW · '+(s.ticks.surround?'включён':'выключен'),445,160,27,mint);
+            button('surround',value(s,'surround')?'Выключить':'Включить',828,121,260,enabled,a.toggleSurround);
+            if(draft('surround'))text('Черновик · '+(value(s,'surround')?'вкл.':'выкл.'),1120,157,23,amber);
+        }
+        if(field('surroundLevel')){
+            const id='surroundLevel';
+            text('Уровень',446,246,24,ink);
+            r.roundRect(448,290,640,10,5,'#435c77');
+            for(let i=-2;i<=2;i++)center(sign(i),768+i*160,351,22,dim);
+            r.circle(768+s.ticks[id]*160,295,15,mint);
+            if(draft(id))r.circle(768+value(s,id)*160,295,11,amber);
+            if(enabled)hit('slider-'+id,413,259,710,112,()=>a.select(id),id);
+        }
+    } else {
+        text('Вид панели',52,101,32,ink);
+        text('Выберите, какие разделы показывать. Модель усилителя не определяется.',52,157,26,dim);
+        for(const [i,type] of ['extended','stereo'].entries())
+            button(type,i?'Только сцена':'Все разделы',52+i*344,199,314,!s.writing,()=>a.audioType(type),s.audioType===type);
+        text('Полный профиль включает семь полос эквалайзера и две настройки тембра.',52,320,24,dim);
+        text('Для точной настройки выберите полосу шайбой и нажимайте «−» или «+».',52,365,24,dim);
+    }
+    r.fillRect(30,415,1540,1,'#32445b');
+    const state=count?'BMW · '+count+' из 13 · '+s.age+' с'+(s.errors?' · ошибки чтения '+s.errors:''):
+        s.reading?'Чтение BMW':'Нет показаний BMW';
+    text(state,39,451,22,!count||s.errors?amber:mint);
+    const hint=s.blocking?'Проверьте настройки привязок':!s.profiles?'Хранилище профилей недоступно':
+        s.note||(!r.own?'Для ввода нужен полный экран с сенсором':pending?'Зелёный — BMW, жёлтый — черновик':'Измените настройку и нажмите «Применить»');
+    text(hint,39,487,20,s.error||s.blocking||!s.profiles?amber:dim);
+    if(s.editing&&field(s.editing)){
+        const id=s.editing;
+        button('minus','−',598,440,77,enabled,()=>a.step(id,-1));
+        center(labels[id]+'  '+sign(value(s,id)),788,475,20,ink);
+        button('plus','+',901,440,77,enabled,()=>a.step(id,1));
+    }
+    button('refresh','Обновить',1012,440,165,!s.reading&&!s.writing,a.refresh);
+    button('cancel','Отмена',1191,440,149,!!pending&&!s.writing,a.clear);
+    button('apply','Применить',1355,440,210,enabled&&pending&&!s.reading,a.apply,true);
+    r.targets=targets;s.targets=targets;
+    G.frame(r,t,tabs.map((k)=>title[k]),tabs.indexOf(s.tab),[]);
 }
-module.exports={draw,tickAt,levelAt};
+module.exports={draw,value,tickAt,levelAt};

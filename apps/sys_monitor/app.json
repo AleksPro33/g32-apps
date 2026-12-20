@@ -1,11 +1,10 @@
 {
   "id": "sys_monitor",
-  "title": "Система ГУ",
+  "title": "Сила ГУ",
   "description": "Нагрузка процессора, память и запущенные процессы головного устройства",
-  "version": "1.0.10",
+  "version": "1.0.11",
   "vendor": "custom",
   "loggingId": "OASM",
-  "iconGlyph": "memory",
   "mguHmi": [
     "ID7"
   ],
@@ -13,15 +12,15 @@
     {
       "name": "MAIN",
       "kind": "canvas",
-      "title": "System Monitor",
+      "title": "Сила ГУ",
       "buttons": [
         [
           "BTN_PAGE",
-          "Next page"
+          "Следующая страница"
         ],
         [
           "BTN_SETTINGS",
-          "Settings"
+          "Настройки"
         ]
       ]
     }
@@ -29,7 +28,7 @@
   "settings": [
     {
       "key": "theme",
-      "label": "Colour theme",
+      "label": "Тема",
       "type": "choice",
       "default": "m_tricolour",
       "aliases": {
@@ -57,15 +56,15 @@
     },
     {
       "key": "group",
-      "label": "Group processes by app",
+      "label": "Группировать по приложениям",
       "type": "bool",
       "default": true
     },
     {
       "key": "interval",
-      "label": "Update every",
+      "label": "Интервал обновления",
       "type": "number",
-      "unit": "s",
+      "unit": "с",
       "default": 2,
       "markDefault": true,
       "steps": [
@@ -78,11 +77,11 @@
   ],
   "texts": {
     "ru": {
-      "title": "Система ГУ",
+      "title": "Сила ГУ",
       "description": "Нагрузка процессора, память и запущенные процессы головного устройства"
     },
     "ru-RU": {
-      "title": "Система ГУ",
+      "title": "Сила ГУ",
       "description": "Нагрузка процессора, память и запущенные процессы головного устройства"
     }
   }

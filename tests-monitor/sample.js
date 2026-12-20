@@ -1,7 +1,6 @@
 'use strict';
 /**
- * sample.js - made-up head unit processes for a computer without Linux /proc (the browser emulator and preview
- * on Windows). The app says it shows sample data whenever it does. Same snapshot shape as procs.js Sampler, and
+ * Desktop fixture only. Never packaged with the app. Same snapshot shape as procs.js Sampler, and
  * named as on a car with the MGU Store: MainApp, this app and the Store's apps by name, BMW's own apps by uid
  * (their names can't be read there). One app grows steadily, to show what a memory leak looks like.
  */
@@ -18,7 +17,7 @@ const LIST = [
     ['node', 12450, 72, 128, 0.9, 11, 'MGU Store', 'app', true, app(12450), 0],
     ['node', 12449, 88, 148, 2.2, 11, 'Spotify', 'app', true, app(12449), 12],
     ['node', 12448, 69, 131, 0.6, 11, 'M-Copilot', 'app', true, app(12448), 0],
-    ['node', 12447, 22, 64, 0.8, 10, 'System Monitor', 'app', true, app(12447), 0],
+    ['node', 12447, 22, 64, 0.8, 10, 'Сила ГУ', 'app', true, app(12447), 0],
     ['node', 12460, 31, 78, 0.2, 9, 'MGU Store updater', 'tool', true, 'node /var/opt/mgu-updater/current/js/updater.js', 0],
     ['mgu-render', 0, 61, 92, 3.1, 6, null, null, false, '/var/opt/mgu-render/current/mgu-render', 0],
     ['foreground_gate (node)', 0, 38, 72, 0.4, 7, null, null, false, 'node /var/opt/idrive7-renderd/js/foreground_gate.js', 0],
@@ -53,7 +52,7 @@ class SampleSampler {
                 swap: i === 0 ? 24 * MB : 0, threads: p[5],
                 cpu: t < 1 ? null : Math.max(0, p[4] + wob(i + 3, p[4] * 0.5)),
                 app: p[6], named: p[6] ? !/^iDrive app /.test(p[6]) : null, kind: p[7], store: p[8],
-                self: p[6] === 'System Monitor', age: this.boot + t - (p[6] && p[6] !== 'MainApp' ? 900 + i * 60 : 20),
+                self: p[6] === 'Сила ГУ', age: this.boot + t - (p[6] && p[6] !== 'MainApp' ? 900 + i * 60 : 20),
             };
         });
         const total = 6 * 1024 * MB;
