@@ -272,9 +272,9 @@ front.control.stop();
 async function slow() {
     const queue = [], writes = [];
     const diag = { physical: (addr, sid, bytes) => new Promise((resolve) => {
-        writes.push(bytes); queue.push(() => resolve([0x6e, bytes[0], bytes[1]]));
+        writes.push(bytes); queue.push((fail) => resolve(fail ? null : [0x6e, bytes[0], bytes[1]]));
     }) };
-    const finish = async () => { queue.shift()(); await Promise.resolve(); };
+    const finish = async (fail) => { queue.shift()(fail); await Promise.resolve(); };
     const g = rig({}, diag);
     g.direction(7); g.lamp(1); g.advance(250); g.lamp(0);
     check(queue.length === 1 && writes[0][2] === 1, 'single writer starts with the front strip');
@@ -299,6 +299,100 @@ async function slow() {
     await finish();
     check(!queue.length && r.lights._last.size === 1 && r.lights._last.has(r.lights.lights[0]), 'front stays on');
     r.direction(0); await finish(); r.lights.stop();
+    const pair = { turnFrontOnly:true, blinkBoth:true, turnSync:true };
+    const last = () => writes[writes.length - 1];
+    const strip = (nad, bright) => check(queue.length === 1 && last()[2] === nad && last()[4] === bright,
+        'expected strip ' + nad + ' brightness ' + bright + ', got ' + last());
+    const stop = async (x) => {
+        x.control.turn(null);
+        for (let i=0; i<5 && queue.length; i++) await finish();
+        check(!queue.length && !x.lights._last.size, 'paired lights released');
+        x.lights.stop();
+    };
+    const p = rig(pair,diag);
+    p.control.turn('left',true); strip(1,100);
+    p.control.turn('left',false); await finish(); strip(2,100);
+    await finish(); strip(1,0);
+    p.control.turn('left',true); await finish(); strip(2,0);
+    await finish(); strip(1,100);
+    p.control.turn(null); await finish();
+    check(last()[3]===0,'cancel while first strip in flight discards mate');
+    await stop(p);
+    const q = rig(pair,diag);
+    q.control.turn('left',true);
+    q.control.turn('left',false); q.control.turn('left',true);
+    await finish(); strip(2,100);
+    await finish(); check(!queue.length,'no backlog of obsolete phases');
+    q.control.turn('left',false); q.control.turn('right',true);
+    await finish(); check(last()[3]===0,'change side releases old strip');
+    await finish(); await finish(); strip(4,100);
+    await stop(q);
+    const d = rig(pair,diag);
+    d.control.turn('left',true);
+    d.lights.carOwn('warning',l=>l.nad===2);
+    d.control.turn('left',false); await finish(); strip(1,0);
+    await stop(d);
+    const e = rig(pair,diag);
+    e.control.turn('left',true); e.prefs.blinkBoth=false; e.control.signals();
+    await finish(); check(!queue.length,'changing to one strip cancels the second');
+    await stop(e);
+    const f = rig(pair,diag);
+    f.control.turn('left',true); f.control.turn('left',false);
+    await finish(true);
+    strip(1,0); await finish(); strip(2,0);
+    await stop(f);
+    const held = rig(pair,diag);
+    held.control.turn('left',true);
+    const idle = held.lights.hold('test',true);
+    held.control.turn('left',false); await finish(); await idle;
+    check(!queue.length,'no deferred write while gateway is held');
+    await held.lights.hold('test',false); strip(1,0);
+    await stop(held);
+    for (const skip of [false,true]) {
+        const x=rig(pair,diag);
+        if (skip) x.lights._last.set(x.lights.lights[1],{rgb:x.prefs.turnRgb,bright:100,hold:5,at:0});
+        x.control.turn('left',true);
+        const cmd=x.lights.command([1,2]);
+        await finish();
+        if (!skip) { strip(2,100); await finish(); }
+        check(last().length===2,'queued command resumes immediately after pair');
+        await finish(); await cmd; await stop(x);
+    }
+    const scene=rig(pair,diag);
+    scene.lights.scene={kind:'solid',upper:{rgb:[10,25,55],bright:90},lower:{rgb:[40,50,70],bright:60}};
+    scene.control.turn('left',true); strip(1,100);
+    scene.control.turn('left',false); await finish(); strip(2,100);
+    scene.control.turn(null); await finish();
+    for(let i=0;i<8 && queue.length;i++) await finish();
+    check(!queue.length && scene.lights._last.get(scene.lights.lights[0]).bright===90 &&
+        scene.lights._last.get(scene.lights.lights[1]).bright===60,'separate zone brightness restored');
+    scene.lights.stop();
+    for (const delay of [80,200,350]) {
+        const x = rig(pair,diag), start = writes.length;
+        x.body.IndicatorSteeringColumn(8);
+        for(let i=0;i<20;i++){
+            let waited=0;
+            while(!queue.length && waited++<640) x.advance(1);
+            check(queue.length===1,'one request at a time');
+            x.advance(delay); await finish();
+        }
+        for(let i=start;i<start+20;i+=2){
+            const a=writes[i], b=writes[i+1];
+            check(a[2]===1 && b[2]===2 && a.slice(3).join()===b.slice(3).join(),
+                'same payload per pair at '+delay+' ms');
+        }
+        check(writes.slice(start).some(w=>w[4]===0),'both states reached');
+        await stop(x);
+    }
+    // Interleaved discovery order across two buses and two doors. No dashboard broadcasts.
+    for (const synced of [true,false]) {
+        const x = rig({blinkBoth:true,turnSync:synced},diag);
+        x.lights.lights=[7,9,19,5,10,20].map((id,i)=>Object.assign(L.place(id,L.BDC_G11),{bus:i<3?0:1,nad:i+1}));
+        x.control.turn('left',synced?true:undefined);
+        strip(4,100); await finish(); strip(1,100);
+        await finish(); strip(2,100); await finish(); strip(5,100);
+        await stop(x);
+    }
     console.log('ambient turn sync: ' + checks + ' checks passed');
 }
 slow().catch((err) => { console.error(err); process.exitCode = 1; });
