@@ -102,6 +102,7 @@ function decode(f, value) {
 
 function create(signals, clock, visible) {
     const now = clock || Date.now;
+    let observer = null;
     let active = null, groups = [], rows = [], history = [], start = 0;
     let mode = null, serial = 0, checking = false, summary = false, epoch = 0;
     function resetCheck(on) {
@@ -146,6 +147,8 @@ function create(signals, clock, visible) {
             row.seen |= 1 << data.level;
         }
         row.seq = ++serial;
+        if (observer && (data.known || (data.members || flatten(value)).length))
+            observer(row.field.name, data);
         row.data = data;
         row.time = t;
     }
@@ -214,6 +217,7 @@ function create(signals, clock, visible) {
     }
     show(visible !== false);
     return { show, snapshot, resetCheck,
+        observe(fn) { observer = fn; },
         finishCheck() { if (checking) { checking = false; summary = true; } },
         climateProxy() {
             const g = groups.find(group => group.iface === CLIMATE);

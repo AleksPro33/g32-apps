@@ -940,6 +940,11 @@ function createReview(clock=Date.now,storage=null){
                 else seats.setting(cv,snap.rows,text,hit,pending);
             }
             if(page===3){
+                if(live){
+                    box(665,6,412,48,false);
+                    center('Возможности автомобиля',871,39,25,cyan);
+                    hit('cap-open','Возможности автомобиля',665,3,412,53);
+                }
                 if(tab!==2){
                     box(1100,8,224,43,false);
                     center('Ответы   '+seen+' / 6',1212,39,25,seen===6?'#5de0b0':paper);

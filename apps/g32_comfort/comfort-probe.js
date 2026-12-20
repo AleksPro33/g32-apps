@@ -49,7 +49,8 @@ function decode(line) {
         return {state:'invalid'};
     const sides = ['driver','passenger'].map(key => side(s,key));
     if (sides.every(d => d.state === 'invalid')) return {state:'invalid'};
-    return {state:'snapshot',sides};
+    return {state:'snapshot',sides,wheel:s.wheel === true,
+        exitInfo:!!s.exit && (typeof s.exit.driver === 'boolean' || typeof s.exit.passenger === 'boolean')};
 }
 function failure(e) {
     const code = e && e.code;

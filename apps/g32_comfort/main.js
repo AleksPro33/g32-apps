@@ -26,6 +26,17 @@ mgu.run({
             if(loop&&shown)loop.kick();
         });
         let climate=false, panic=!ctx.onPanic, revision=0;
+        let capabilitiesOpen=false, capabilitiesTab=0;
+        const capabilities=require('./capabilities').create(ctx.signals,monitor,probe,()=>{
+            dirty=true;
+            if(loop&&shown)loop.kick();
+        });
+        function closeCapabilities(){
+            if(!capabilitiesOpen)return;
+            capabilitiesOpen=false;
+            capabilities.clear();
+            focus=-1;revision++;dirty=true;
+        }
         const park=parking.monitor(ctx.signals,()=>climateControl.cancel());
         const climateControl=require('./climate-control').create(ctx.signals,monitor,()=>
             climate && shown && model===bmw && page===0 && !panic && ui.hasFocus &&
@@ -39,8 +50,8 @@ mgu.run({
             if(on&&model===bmw&&climateControl.enabled)park.start();
             dirty=true;
         }
-        if(ctx.onPanic)ctx.onPanic(on=>{panic=!!on;if(on)climatePage(false);});
-        if(ui.onFocus)ui.onFocus((name,on)=>{if(name==='MAIN'&&!on)climatePage(false);});
+        if(ctx.onPanic)ctx.onPanic(on=>{panic=!!on;if(on){closeCapabilities();climatePage(false);}});
+        if(ui.onFocus)ui.onFocus((name,on)=>{if(name==='MAIN'&&!on){closeCapabilities();climatePage(false);}});
         const motion=[];
         let held=null, steps=[], fallback=[], focus=-1;
         const inside=(t,x,y)=>x>=t.x&&y>=t.y&&x<t.x+t.w&&y<t.y+t.h;
@@ -71,6 +82,27 @@ mgu.run({
             if(!/^step-/.test(id))held=null;
             focus=-1;
             if(!shown||!ui.isVisible('MAIN'))return;
+            if(/^cap-/.test(id)){
+                if(model!==bmw||page!==3||panic||(ui.hasFocus&&!ui.hasFocus('MAIN')))return;
+                if(id==='cap-open'&&!capabilitiesOpen){
+                    capabilitiesOpen=true;
+                    capabilitiesTab=0;
+                }else if(!capabilitiesOpen)return;
+                else if(id==='cap-back'||id==='cap-close')closeCapabilities();
+                else if(id==='cap-start'&&!capabilities.running()){
+                    capabilitiesTab=0;
+                    capabilities.start();
+                }else if(/^cap-[0-4]$/.test(id)&&capabilities.view().state==='ready'){
+                    capabilitiesTab=Number(id.slice(-1));
+                }else return;
+                revision++;dirty=true;
+                if(loop)loop.kick();
+                return;
+            }
+            if(capabilitiesOpen){
+                if(id==='read')return;
+                closeCapabilities();
+            }
             if(/^climate(-[0134])?$/.test(id)&&page===0){
                 climatePage(true);
                 if(loop)loop.kick();
@@ -150,7 +182,7 @@ mgu.run({
         ui.onVisible((name,on)=>{
             if(name!=='MAIN')return;
             shown=!!on;
-            if(!shown){climatePage(false);manual.close();probe.clear();}
+            if(!shown){closeCapabilities();climatePage(false);manual.close();probe.clear();}
             monitor.show(shown);
             if(!on){held=null;focus=-1;steps=[];fallback=[];model=bmw;page=0;bmw.act('page-0');}
             dirty=true;
@@ -171,7 +203,8 @@ mgu.run({
             if(snap){snap.comfort=probe.snapshot();snap.manual=manual.view();}
             const screen=revision;
             const state=climate?(live?climateControl.view(snap):{}):null;
-            const result=model.render(cv,snap,(s,p)=>animate(s,p,time),state);
+            const result=capabilitiesOpen?require('./capability-screen').draw(cv,capabilities.view(),capabilitiesTab):
+                model.render(cv,snap,(s,p)=>animate(s,p,time),state);
             const owner=model, current=page;
             const controlPage=manual.isOpen();
             for(const h of result.hits)cv.target(h,()=>{
