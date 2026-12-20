@@ -1,0 +1,172 @@
+'use strict';
+
+// Declarations match the two optional interfaces in app.json. Never infer
+// "off" from an absent field or from another member of the same structure.
+const CLIMATE = 'de.bmw.infotainment.climate.Climate';
+const MASSAGE = 'de.bmw.infotainment.misc.ComfortFunction2';
+const FIELDS = [];
+for (const side of [0, 1]) {
+    const seat = side ? 'PS' : 'DR', pos = side ? 'FR' : 'FL';
+    FIELDS.push(
+        { side, kind: 'Подогрев', iface: CLIMATE, name: 'statusSeatHeating' + seat, key: 'statusSeatHeater' + seat },
+        { side, kind: 'Вентиляция', iface: CLIMATE, name: 'statusSeatClimate' + seat, key: 'statusSeatClimate' + seat },
+        { side, kind: 'Массаж', iface: MASSAGE, name: 'statusSeatMassage' + pos, pos: pos + 'H' }
+    );
+}
+
+// Keep only short scalar signal members in volatile memory. Bound work even
+// for a malformed payload. A wrapped list must have one unambiguous reading.
+function flatten(value) {
+    const items = [];
+    let budget = 32;
+    function visit(v, key, depth) {
+        if (--budget < 0 || depth > 5) return;
+        if (v !== null && typeof v === 'object') {
+            for (const k of Object.keys(v).slice(0, 16)) visit(v[k], k, depth + 1);
+        } else if (typeof v === 'number' || typeof v === 'boolean' || (typeof v === 'string' && /^[A-Za-z0-9_+-]{1,48}$/.test(v))) {
+            items.push({ key, v });
+        }
+    }
+    visit(value, '', 0);
+    return budget < 0 ? [] : items;
+}
+
+function level(v) {
+    if (Number.isInteger(v) && v >= 0 && v <= 3) return v;
+    if (typeof v === 'string' && /^(STUFE_)?[0-3]$/.test(v)) return Number(v.slice(-1));
+    return null;
+}
+
+function decode(f, value) {
+    const items = flatten(value);
+    function one(names) {
+        const matches = items.filter(x => names.indexOf(x.key) >= 0);
+        return matches.length === 1 ? matches[0].v : undefined;
+    }
+    const result = { label: 'Не распознано', known: false, level: null, raw: '' };
+    const details = [];
+    if (!f.pos) {
+        const v = one(['', f.name, f.key, 'level']);
+        const n = level(v);
+        if (n !== null) {
+            result.level = n;
+            result.label = n ? 'Ступень ' + n : 'Выкл.';
+            result.known = true;
+        }
+        if (v !== undefined) details.push(String(v));
+    } else {
+        result.members = items.map(x => (x.key || f.name) + ' = ' + x.v);
+        // Candidate names only. A remembered intensity or program is not
+        // evidence of an active massage. Never interpret numeric flags as on.
+        const p = f.pos;
+        const flag = one(['', f.name, 'statusMassage' + p, 'statusMassage' + p.slice(0, 2)]);
+        const strength = one(['statusIntensityPneumaticSeat' + p, 'statusPneumaticSeat' + p + 'Intensity']);
+        const program = one(['statusProgramPneumaticSeat' + p, 'statusPneumaticSeat' + p + 'Program']);
+        if (flag !== undefined) details.push(String(flag));
+        if (strength !== undefined) details.push('Сила ' + strength);
+        if (program !== undefined) details.push('Прогр. ' + program);
+        if (flag === 'MASSAGE_ACTIVE' || flag === 'MASSAGE_INACTIVE' || typeof flag === 'boolean') {
+            const on = flag === 'MASSAGE_ACTIVE' || flag === true;
+            result.active = on;
+            result.intensity = on ? level(strength) : null;
+            result.label = on ? 'Вкл.' : 'Выкл.';
+            result.known = true;
+            if (on && level(strength) !== null) result.label += ' · ' + level(strength);
+        }
+    }
+    result.raw = details.join('  /  ') || items.slice(0, 4).map(x => x.key + '=' + x.v).join('  ') || 'Нет значения';
+    return result;
+}
+
+function create(signals, clock, visible) {
+    const now = clock || Date.now;
+    let active = null, groups = [], rows = [], history = [], start = 0;
+    function close(sub) {
+        if (sub && sub.shutdown) Promise.resolve().then(() => sub.shutdown()).catch(() => {});
+    }
+    function clear(group, message) {
+        for (const row of group.rows) {
+            row.data = null;
+            row.reason = row.missing ? 'Нет поля' : message;
+        }
+    }
+    function sync(group) {
+        const sub = group.sub;
+        if (!sub || sub.error) return;
+        if (sub.available === true) {
+            if (group.offline) clear(group, 'Ожидание');
+            group.connected = true;
+            group.offline = false;
+        } else if (group.connected && !group.offline) {
+            group.offline = true;
+            clear(group, 'Нет связи');
+        }
+    }
+    function receive(group, row, value) {
+        if (!group.alive || row.missing) return;
+        sync(group);
+        if (group.offline || (group.sub && group.sub.error)) return;
+        const data = decode(row.field, value), t = now();
+        if (row.data && (row.data.raw !== data.raw || row.data.label !== data.label)) {
+            history.unshift({ field: row.field, from: row.data, to: data, sec: Math.floor((t - start) / 1000) });
+            if (history.length > 6) history.pop();
+        }
+        row.data = data;
+        row.time = t;
+    }
+    async function listen(group) {
+        try {
+            const handlers = {};
+            const cfg = signals.loadConfig && signals.loadConfig(group.iface);
+            for (const row of group.rows) {
+                const name = row.field.name;
+                if (cfg && cfg.fields && !cfg.fields[name]) {
+                    row.missing = true;
+                    row.reason = 'Нет поля';
+                } else handlers[name] = value => receive(group, row, value);
+            }
+            if (!Object.keys(handlers).length) return;
+            const sub = await signals.watch(group.iface, '1', handlers, null, { pollMs: 3000 });
+            if (!group.alive) return close(sub);
+            group.sub = sub;
+            if (!sub || sub.error) clear(group, 'Недоступно');
+            else sync(group);
+        } catch (e) {
+            if (group.alive) clear(group, 'Недоступно');
+        }
+    }
+    function show(on) {
+        if (active === on) return;
+        active = on;
+        for (const g of groups) { g.alive = false; close(g.sub); }
+        groups = [];
+        history = [];
+        start = now();
+        rows = FIELDS.map(field => ({ field, data: null, reason: 'Ожидание' }));
+        if (!on) return;
+        groups = [CLIMATE, MASSAGE].map(iface => ({
+            iface, rows: rows.filter(r => r.field.iface === iface), alive: true
+        }));
+        groups.forEach(listen);
+    }
+    function snapshot() {
+        groups.forEach(sync);
+        const t = now();
+        return {
+            history,
+            rows: rows.map(r => {
+                const age = r.data ? Math.max(0, Math.floor((t - r.time) / 1000)) : null;
+                // Notification-only providers may stay quiet indefinitely.
+                // Keep the last reading on the detail page with its age.
+                const stale = age !== null && age >= 15;
+                const reason = r.reason === 'Ожидание' && t - start >= 8000 ? 'Нет данных' : r.reason;
+                return { field: r.field, age, data: r.data, stale,
+                    label: stale ? 'Нет обновлений' : r.data ? r.data.label : reason };
+            })
+        };
+    }
+    show(visible !== false);
+    return { show, snapshot, restart() { if (active) { show(false); show(true); } } };
+}
+
+module.exports = { create, decode, FIELDS };

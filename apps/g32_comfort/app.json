@@ -1,0 +1,71 @@
+{
+  "id": "g32_comfort",
+  "title": "Комфорт G32",
+  "description": "Тест двух передних кресел. Данные BMW только для чтения. Регулировки, память и лёгкий выход в деморежиме.",
+  "version": "0.2.0",
+  "vendor": "custom",
+  "loggingId": "G32C",
+  "mguHmi": [
+    "ID7"
+  ],
+  "requires": {
+    "idrive7-renderd": "2.1.18",
+    "mgu-inputgate": "1.1.0"
+  },
+  "signals": {
+    "de.bmw.infotainment.climate.Climate": {
+      "_optional": "Состояние подогрева и вентиляции",
+      "statusSeatHeatingDR": "rs",
+      "statusSeatHeatingPS": "rs",
+      "statusSeatClimateDR": "rs",
+      "statusSeatClimatePS": "rs"
+    },
+    "de.bmw.infotainment.misc.ComfortFunction2": {
+      "_optional": "Показания массажа передних кресел",
+      "statusSeatMassageFL": "rs",
+      "statusSeatMassageFR": "rs"
+    }
+  },
+  "screens": [
+    {
+      "name": "MAIN",
+      "kind": "canvas",
+      "title": "Комфорт G32",
+      "buttons": [
+        [
+          "BTN_SEATS",
+          "Сиденья"
+        ],
+        [
+          "BTN_ADJUST",
+          "Регулировки"
+        ],
+        [
+          "BTN_MASSAGE",
+          "Массаж"
+        ],
+        [
+          "BTN_DIAG",
+          "Диагностика"
+        ],
+        [
+          "BTN_MODE",
+          "BMW / Демо"
+        ],
+        [
+          "BTN_RECHECK",
+          "Перечитать"
+        ],
+        [
+          "BTN_CYCLE",
+          "Выбор"
+        ],
+        [
+          "BTN_APPLY",
+          "ОК"
+        ]
+      ]
+    }
+  ],
+  "settings": []
+}
