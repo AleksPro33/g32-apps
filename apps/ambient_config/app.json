@@ -12,7 +12,7 @@
       "description": "Цвет, анимации и сценарии подсветки салона под режимы езды"
     }
   },
-  "version": "2.8.22",
+  "version": "2.8.23",
   "vendor": "custom",
   "loggingId": "OAA4",
   "iconGlyph": "ambient",
@@ -57,7 +57,7 @@
       "vehicleConditionNoCrc": "s"
     },
     "de.bmw.body.Light": {
-      "_optional": "the turn signals: that side's lights breathe green",
+      "_optional": "the turn signals: that side's lights blink in the selected colour",
       "StatusFunctionsIndicators": "s"
     },
     "de.bmw.body.DoorsWindowsRoofMirrors": {

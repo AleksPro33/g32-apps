@@ -14,7 +14,7 @@
  * The car locked and left (parked or standby, nobody in it: away(true)): every light back to the car's own and nothing
  * renewed; someone back in (living, ignition, driving): the look again, with the welcome sweep when it is on.
  * Over the look (or the car's own colour), with their settings switched on (both off by default): turn(side) - while a turn signal is on, that side's
- * door lines blink green, fully on and off, as fast as the lights take it (setting turnGlow; hazards: both sides; not with
+ * door lines blink in turnRgb (green by default), fully on and off (setting turnGlow; hazards: both sides; not with
  * the car locked and left); doors(open) - an open door's line blinks red until it closes (setting doorRed; not with
  * the car locked and left, so a door left open does not keep the body module awake); with the hazards on (setting
  * hazardRed) every light pulses red, bright then dim, in place of the turn glow (not with the car locked and left). Left is
@@ -117,6 +117,11 @@ class Control {
         else this.apply();
     }
 
+    turnColour() {
+        const rgb = this.settings.get('turnRgb');
+        return Array.isArray(rgb) && rgb.length === 3 && rgb.every((v) => Number.isInteger(v) && v >= 0 && v <= 255)
+            && rgb.some((v) => v > 0) ? rgb : GLOW;
+    }
     /** The turn signals: 'left', 'right', 'both' (hazards) or null. */
     turn(side) { this._turn = side || null; this.signals(); }
     /** The doors open: some of DOORS. */
@@ -134,9 +139,12 @@ class Control {
         const all = () => this.lights.lights || [];
         const both = this.settings.get('blinkBoth') === true;
         const key = sides.join() + (both ? '+2' : '');
+        // Change an active blink in place, keeping the priority of a later door warning.
+        this._turnBlink = blink(this.turnColour());
         if (key !== this._glow) {
             this._glow = key;
-            this.lights.overlay('turn', sides.length ? linesOf(all, (l) => sides.indexOf(sideOf(l)) >= 0, both) : null, blink(GLOW));
+            this.lights.overlay('turn', sides.length ? linesOf(all, (l) => sides.indexOf(sideOf(l)) >= 0, both) : null,
+                (t, on) => this._turnBlink(t, on));
         }
         this._carDoor();
         this._footwell();

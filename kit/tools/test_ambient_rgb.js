@@ -457,6 +457,26 @@ ok(Math.round(S.hueOf([0, 0, 255])) === 240 && S.hsv(120, 1, 1).join() === '0,25
         'left turn signal: the driver\'s side lights (left-hand drive), not the footwells nor the other side');
     const g = [true, false].map((on) => fake.overs.turn.at(0, on));
     ok(g[0].rgb.join() === '0,230,60' && g[0].bright === 100 && g[1].bright === 0 && g[1].rgb.join() === '0,0,0', 'its blink: green fully on, then dark');
+    const activeTurn = fake.overs.turn, beforeTurn = JSON.stringify(values.look);
+    settings.set('turnRgb', [255, 100, 0]); c.signals();
+    ok(activeTurn === fake.overs.turn && activeTurn.at(0, true).rgb.join() === '255,100,0' && activeTurn.at(0, false).bright === 0,
+        'changing an active turn updates the colour without moving it ahead of another overlay');
+    c.turn('right');
+    ok(fake.overs.turn.test(pl(0x0c)) && !fake.overs.turn.test(pl(0x05)) && fake.overs.turn.at(0, true).rgb.join() === '255,100,0',
+        'right side uses the saved colour');
+    c.turn('both');
+    ok(fake.overs.turn.at(0, true).rgb.join() === '255,100,0', 'ordinary hazards follow the selected colour');
+    settings.set('hazardRed', true); c.signals();
+    ok(!fake.overs.turn && fake.overs.hazard.at(0, true).rgb.join() === '255,0,0', 'red hazards override a custom colour');
+    settings.set('hazardRed', false); c.turn('left'); c.doors(['driver front']);
+    ok(fake.overs.doors.at(0, true).rgb.join() === '255,0,0', 'the door warning stays red');
+    c.doors([]); c.turn(null);
+    ok(!fake.overs.turn && JSON.stringify(values.look) === beforeTurn, 'the cabin look survives the turn');
+    for (const bad of [null, 'orange', [1, 2], [0, 0, 0], [1, 2, 256], [-1, 0, 0], [0, 0.1, 1], ['0', 2, 3]]) {
+        settings.set('turnRgb', bad); c.turn('left');
+        ok(fake.overs.turn.at(0, true).rgb.join() === '0,230,60', 'invalid turn colour defaults to green: ' + JSON.stringify(bad));
+    }
+    delete values.turnRgb;
     values.drive = 'rhd'; c.turn('left');
     ok(fake.overs.turn.test(pl(0x0c)) && !fake.overs.turn.test(pl(0x05)), 'right-hand drive: left is the passenger\'s side');
     values.drive = 'lhd'; c.turn('both');

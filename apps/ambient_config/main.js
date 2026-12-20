@@ -6,7 +6,7 @@
  *   Colour         the colour ring (and white) for the whole car, the upper lights or the lower ones, the
  *                  brightness, and the car from above lit as the car is; Original colour gives the light back
  *   Animations     Solid, Breathing, Rainbow, Smooth fade, Colour wave, how fast, shown moving on the car picture;
- *                  Turn signal glow (that side's door lines blink green with it), Open door red (its line blinking) and
+ *                  Turn signal glow (that side's door lines blink in a chosen colour), Open door red (its line blinking) and
  *                  Hazard red (every light pulses red while the hazards are on), each off until switched on
  *   Driving modes  for each driving mode the car has: Choose colour (the Colour and Animations tabs change that mode's
  *                  look until Done), the animation button stepping through them, or Original colour (BMW's); with
@@ -26,7 +26,7 @@ const Car = require('./kit/car');
 const { watchPower } = require('./kit/condition');
 const { Ambient, SLOTS } = require('./ambient');
 const { Lights } = require('./lights');
-const { Control } = require('./control');
+const { Control, GLOW } = require('./control');
 const { Others } = require('./others');
 const { gateChecks, gateWhy } = require('./strobe');
 // the strobe with your own light sequence and Stealth (lamps.js, presets.js, seqview.js: from Exterior Lights, PR #254)
@@ -190,7 +190,7 @@ async function background(bg) {
         log.info('vehicle state: none from the car, not driven or used for ' + IDLE_MS / 60000 + ' min: parked');
         control.away(true);
     }, 30000);
-    // the turn signals: that side's door lines blink green; an open door: its line red (settings turnGlow, doorRed, both off
+    // the turn signals: that side's door lines blink; an open door: its line red (settings turnGlow, doorRed, both off
     // until switched on)
     // each value the car sends logged once (#330: why a glow doesn't come on), with the settings that show it
     const turnSeen = [];
@@ -209,7 +209,7 @@ async function background(bg) {
         if (key === 'nightDim' || key === 'dayOff') control.night(null);
         if (key === 'decorWith') { S.setDecor(settings.get('decorWith')); lights.redraw(); }
         if (key === 'follow') control.apply();
-        if (key === 'turnGlow' || key === 'doorRed' || key === 'hazardRed' || key === 'drive' || key === 'blinkBoth' || key === 'footwellDoor' || key === 'footwellCar') control.signals();
+        if (key === 'turnGlow' || key === 'turnRgb' || key === 'doorRed' || key === 'hazardRed' || key === 'drive' || key === 'blinkBoth' || key === 'footwellDoor' || key === 'footwellCar') control.signals();
         if (key === 'doorCar') control.carDoorSetting();
     });
     const others = new Others({ log }).start();
@@ -326,6 +326,8 @@ mgu.run({
         const tabs = () => TABS.concat(settings.get('strobe') === true ? ['Strobe', 'Sequencer'].concat(settings.get('stealth') === true ? ['Stealth'] : []) : []);
         // editing: null (the driver's own look) or a driving mode whose look the Colour and Animations tabs change
         let page = 0, part = 'all', dirty = true, editing = null;
+        // A separate draft keeps ring gestures away from the cabin look and the settings file.
+        let turnDraft = null;
         const T0 = Date.now();
 
         const look = () => (editing ? control.modeLook(editing) || control.look() : control.look());
@@ -346,6 +348,7 @@ mgu.run({
         const redraw = () => { dirty = true; if (active) active(); return render(); };
 
         const setRgb = (rgb) => {
+            if (turnDraft) { turnDraft = rgb.slice(); return redraw(); }
             const l = look(), b = partColour(l).bright;
             const c = { rgb: rgb.slice(), bright: b || 80 };
             if (part !== 'lower') l.upper = c;
@@ -360,7 +363,7 @@ mgu.run({
             setLook({ upper: l.upper, lower: l.lower });
             return redraw();
         };
-        const stepHue = (d) => { const c = partColour(look()); return setRgb(S.hsv(S.stepHue(S.hueOf(c.rgb), d), 1, 1)); };
+        const stepHue = (d) => setRgb(S.hsv(S.stepHue(S.hueOf(turnDraft || partColour(look()).rgb), d), 1, 1));
 
         // another ambient app's service writing the same lights: says so in place of the status, wrapped to width w
         const COMFORT_WARNING = 'IterioDev\'s Comfort tool has its ambient colour on and changes the same lights, so Ambient config ' +
@@ -392,19 +395,48 @@ mgu.run({
         // the car picture: the lights as the car shows them (the car's own colour: grey)
         const carNow = (l) => (lights.scene ? lights.at(l) : null);
 
-        function drawColour(cv, t) {
-            const l = look(), c = partColour(l), sel = nearest(c.rgb);
-            G.panel(cv, t, 24, 44, 736, 468, editing ? 'Colour for ' + MODE_NAMES[editing] : 'Colour');
+        function drawRing(cv, t, rgb, bright, caption) {
             cv.arc(RING.cx, RING.cy, RING.r, RING.R, 0, 360, '#ff0000', { ramp: ['#ff0000', '#ffff00', '#00ff00', '#00ffff', '#0000ff', '#ff00ff', '#ff0000'], rampFrom: 0, rampTo: 360 });
-            const h = S.hueOf(c.rgb), a = (90 - h) * Math.PI / 180, rm = (RING.R + RING.r) / 2;
+            const h = S.hueOf(rgb), a = (90 - h) * Math.PI / 180, rm = (RING.R + RING.r) / 2;
             const kx = RING.cx + Math.cos(a) * rm, ky = RING.cy - Math.sin(a) * rm;
-            cv.arc(kx, ky, 0, 22, 0, 360, '#ffffff'); cv.arc(kx, ky, 0, 16, 0, 360, S.hsv(h, 1, 1));
-            const shownRgb = c.rgb.map((x) => Math.round(x * (0.35 + 0.65 * c.bright / 100)));
+            if (nearest(rgb) !== 'White') {
+                cv.arc(kx, ky, 0, 22, 0, 360, '#ffffff'); cv.arc(kx, ky, 0, 16, 0, 360, S.hsv(h, 1, 1));
+            }
+            const shownRgb = rgb.map((x) => Math.round(x * (0.35 + 0.65 * bright / 100)));
             cv.arc(RING.cx, RING.cy, 0, RING.r - 18, 0, 360, shownRgb);
-            cv.text(nearest(c.rgb), RING.cx, RING.cy + 4, 38, textOn(shownRgb), { align: 'center', font: 'bold' });
-            cv.text(part === 'all' ? 'Whole car' : part === 'upper' ? 'Upper lights' : 'Lower lights', RING.cx, RING.cy + 40, 20, textOn(shownRgb), { align: 'center' });
+            cv.text(nearest(rgb), RING.cx, RING.cy + 4, 30, textOn(shownRgb), { align: 'center', font: 'bold' });
+            cv.text(caption, RING.cx, RING.cy + 40, 20, textOn(shownRgb), { align: 'center' });
             G.button(cv, t, 44, 446, 56, 48, '<', () => stepHue(-15), { key: 'h-' });
             G.button(cv, t, 480, 446, 56, 48, '>', () => stepHue(15), { key: 'h+' });
+        }
+
+        function drawTurnColour(cv, t) {
+            G.panel(cv, t, 24, 44, 532, 468, 'Turn signal colour');
+            drawRing(cv, t, turnDraft, 100, S.hex(turnDraft).toUpperCase());
+            G.panel(cv, t, 572, 44, 1004, 468, 'Quick colours');
+            QUICK.forEach(([name, value], i) => {
+                const rgb = name === 'Green' ? GLOW : value;
+                const x = 598 + i % 5 * 194, y = 104 + Math.floor(i / 5) * 124;
+                const selected = S.hex(rgb) === S.hex(turnDraft);
+                cv.roundRect(x, y, 176, 108, 8, withAlpha(rgb, selected ? 0.22 : 0.07));
+                cv.roundRect(x + 12, y + 12, 152, 46, 5, rgb);
+                cv.text(name, x + 88, y + 90, 22, t.text, { align: 'center' });
+                if (selected) cv.strokeRoundRect(x, y, 176, 108, 8, 2, rgb);
+                cv.target(x, y, 176, 108, () => setRgb(rgb), 'turn-' + name, 8);
+            });
+            cv.text('Turn colour applies to both sides', 598, 388, 22, t.dim);
+            G.button(cv, t, 598, 424, 232, 60, 'Cancel colour', () => { turnDraft = null; return redraw(); }, { key: 'turn-cancel' });
+            G.button(cv, t, 1254, 424, 296, 60, 'Save colour', () => {
+                if (turnDraft) settings.set('turnRgb', turnDraft, 'user');
+                turnDraft = null;
+                return redraw();
+            }, { primary: true, key: 'turn-save' });
+        }
+
+        function drawColour(cv, t) {
+            const l = look(), c = partColour(l), sel = nearest(c.rgb), h = S.hueOf(c.rgb);
+            G.panel(cv, t, 24, 44, 736, 468, editing ? 'Colour for ' + MODE_NAMES[editing] : 'Colour');
+            drawRing(cv, t, c.rgb, c.bright, part === 'all' ? 'Whole car' : part === 'upper' ? 'Upper lights' : 'Lower lights');
 
             cv.text('Colouring', 566, 92, 20, t.dim);
             [['all', 'Whole car'], ['upper', 'Upper lights'], ['lower', 'Lower lights']].forEach(([k, n], i) => {
@@ -461,6 +493,7 @@ mgu.run({
         }
 
         function drawAnimations(cv, t) {
+            if (turnDraft) return drawTurnColour(cv, t);
             const l = look();
             G.panel(cv, t, 24, 44, 640, 468, editing ? 'Animation for ' + MODE_NAMES[editing] : 'Animation');
             const kinds = [['solid', 'No animation, a steady colour'], ['breathing', 'Slowly brighter and dimmer'], ['rainbow', 'Every colour in turn'],
@@ -482,11 +515,16 @@ mgu.run({
             legend(cv, t, x, l, false);
             cv.text('Colours: on the Colour tab', x, 214, 18, t.dim);
             if (editing) return editBar(cv, t, x);
-            G.button(cv, t, x, 240, 0, 48, 'Original colour', () => { control.carColour(); return redraw(); }, { primary: !control.on(), key: 'car2' });
+            G.button(cv, t, x, 240, 180, 48, 'Original colour', () => { control.carColour(); return redraw(); }, { primary: !control.on(), key: 'car2' });
+            G.button(cv, t, x + 192, 240, 208, 48, 'Blink colour', () => {
+                turnDraft = control.turnColour().slice();
+                return redraw();
+            }, { key: 'turn-colour' });
+            cv.roundRect(x + 202, 254, 20, 20, 5, control.turnColour());
             status(cv, t, x, 330);
-            // over every look, off until switched on: the turn signal's green glow, an open door's red, the hazards' red
+            // over every look, off until switched on: the turn signal's glow, an open door's red, the hazards' red
             // pulse. Under the other ambient app's warning (4 lines, to y 440) all three side by side, a little lower
-            const togs = others.comfort ? [[x, 460, 128, 40, 'Turn glow'], [x + 136, 460, 128, 40, 'Door red'], [x + 272, 460, 128, 40, 'Hazard red']]
+            const togs = others.comfort ? [[x, 460, 128, 40, 'Turn glow'], [x + 136, 460, 128, 40, 'Door red'], [x + 272, 460, 128, 40, 'Hazards']]
                 : [[x, 400, 400, 48], [x, 456, 194, 48], [x + 206, 456, 194, 48]];
             [['turnGlow', 'Turn signal glow'], ['doorRed', 'Open door red'], ['hazardRed', 'Hazard red']].forEach(([k, n], i) => {
                 const [bx, by, bw, bh, short] = togs[i];
@@ -752,7 +790,7 @@ mgu.run({
         const tick = () => {
             if (page >= 4) { strobeSeen = Date.now(); pauseCheck(); }
             const moving = (lights.scene && S.moves(lights.scene)) || (page === 1 && control.on() && S.moves(look()));
-            const due = moving && page <= 1 && Date.now() - movedAt >= MOVE_DRAW_MS;
+            const due = moving && page <= 1 && !turnDraft && Date.now() - movedAt >= MOVE_DRAW_MS;
             if (due) movedAt = Date.now();
             // (the Strobe tab: its checks follow the car, so it draws on each tick)
             return dirty || due || page >= 4 ? render() : null;
@@ -786,12 +824,12 @@ mgu.run({
                 if (phase === 1) {
                     drag = null;
                     // the car's picture, where it shows (not over the body module's colour buttons)
-                    if (carAt(x, y) && (page === 1 || lights.state !== 'none' || editing)) {
+                    if (!turnDraft && carAt(x, y) && (page === 1 || lights.state !== 'none' || editing)) {
                         drag = { what: 'car', at: 0, x, y, x0: x, y0: y, r0: carView.roll, p0: carView.pitch, timer: null };
                         return true;
                     }
-                    if (page !== 0) return false;
-                    const what = ringAt(x, y) ? 'ring' : dialAt(x, y) ? 'dial' : null;
+                    if (page !== 0 && !turnDraft) return false;
+                    const what = ringAt(x, y) ? 'ring' : !turnDraft && dialAt(x, y) ? 'dial' : null;
                     if (!what) return false;
                     drag = { what, at: 0, x, y, timer: null };
                     dragApply();
@@ -806,13 +844,17 @@ mgu.run({
             });
         } else if (ctx.onTap) {
             ctx.onTap((x, y) => {
-                if (page !== 0) return null;
+                if (page !== 0 && !turnDraft) return null;
                 if (ringAt(x, y)) return setRgb(S.hsv(hueAt(x, y), 1, 1));
-                if (dialAt(x, y)) return setBright(brightAt(x, y));
+                if (!turnDraft && dialAt(x, y)) return setBright(brightAt(x, y));
                 return null;
             });
         }
-        ctx.onTab((i) => { page = i; if (i >= 2) editing = null; if (i >= 4) strobeSeen = Date.now(); pauseCheck(); return redraw(); });
+        ctx.onTab((i) => {
+            if (drag) { clearTimeout(drag.timer); drag = null; }
+            turnDraft = null;
+            page = i; if (i >= 2) editing = null; if (i >= 4) strobeSeen = Date.now(); pauseCheck(); return redraw();
+        });
         lights.on('change', () => { dirty = true; });
         ambient.on('change', () => { dirty = true; });
         others.on('change', () => { dirty = true; });
