@@ -91,16 +91,28 @@ class Experiment {
         s[kind==='event'?'events':'reads']++;
         s.value=v; s.at=this.time;
     }
-    ready() { return this.rows.some(s=>active(s,this.time)); }
+    target() {
+        const side=order[this.rec.steps.length];
+        return (this.rec.pair==='rear'?2:0)+(side==='R'?1:0);
+    }
+    ready() {
+        const i=this.target();
+        return active(this.rows[i],this.time) &&
+            (order[this.rec.steps.length]!=='-'||active(this.rows[i+1],this.time));
+    }
     mark() {
         if(this.closed||this.current||!this.ready()||this.rec.steps.length>=order.length)return false;
         this.current={side:order[this.rec.steps.length],from:this.time,first:this.rec.trace.length,
             base:this.rows.map(s=>s.value),good:this.rows.map(s=>active(s,this.time))};
         return true;
     }
+    intact() {
+        const p=this.current,i=this.target();
+        return !!p && this.ready() && p.good[i] && (p.side!=='-'||p.good[i+1]);
+    }
     canConfirm() {
         const p=this.current;
-        if(!p || this.closed)return false;
+        if(this.closed||!this.intact())return false;
         if(p.side==='-')return this.time-p.from>=5000;
         // Allow completion even if no channel heard the button. Never guess a candidate.
         return this.time-p.from>=1000;

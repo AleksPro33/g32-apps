@@ -23,15 +23,17 @@ function report(dir){
         '## Техническая карта','',
         '| Канал | Интерфейс и поле | Сообщения | Изменения | Пропуски |',
         '|---|---|---:|---:|---:|'];
+    if(!records.length)return rows.slice(0,4).concat('Нет записей для анализа. В «Поездках» выберите срок и нажмите «Начать сбор данных».').join('\n');
     channels.forEach((q,i)=>{
         const n=counts[i];
+        if(!n[0])return;
         rows.push('| '+q.label+' | `'+q.iface+'.'+q.field+'` | '+n[0]+' | '+(q.key==='speed'?'—':n[1])+' | '+n[2]+' |');
     });
     rows.push('','Первый ответ задаёт исходное состояние. Изменение само по себе не доказывает нажатия. Для скорости учитываются разрывы более 3 секунд, для дискретных каналов — явные сбои приёма.','',
         '## Рычаг и лампы','');
     for(const k of Object.keys(pairs)){
         const a=pairs[k],label=channels.find(q=>q.key===k).label;
-        rows.push('- '+label+' — '+(a[0]?a[1]+' из '+a[0]+' совпадений по стороне за 1,5 с':'нет движений для сравнения')+
+        rows.push('- '+label+' — '+(a[0]?a[1]+' из '+a[0]+' совпадений по стороне за 1,5 с':'нет данных для сравнения')+
             (a[1]?'. Средний интервал между сообщениями '+Math.round(a[2]/a[1])+' мс':'')+'.');
     }
     rows.push('','Оба варианта рычага проверяются отдельно. Возможна потеря сообщений. Причинная связь требует проверки.','',
@@ -44,7 +46,9 @@ function report(dir){
         rows.push('| '+[name,decimal(m.distanceKm),Math.round(m.movingMs/1000),Math.round(m.stoppedMs/1000),
             m.movingMs?decimal(m.meanKmh):'—',m.stops,m.assessedMs?m.hardAccel:'—',m.assessedMs?m.hardBrake:'—'].join(' | ')+' |');
     }
-    row('Всего',merge(records.map(b=>b.summary)));
+    const total=merge(records.map(b=>b.summary));
+    if(!total.movingMs&&!total.stoppedMs)return rows.slice(0,-2).concat('Нет интервалов для расчёта. В приложении откройте «Поездки» → «Статистика» → «Проверить канал скорости».').join('\n');
+    row('Всего',total);
     records.sort((a,b)=>a.id-b.id).forEach(b=>row(b.id,merge([b.summary])));
     rows.push('','Показаны только интервалы с пригодными отсчётами. Пороги разгона и замедления составляют 2,5 и 3 м/с² соответственно. Это статистика автомобиля. Водитель автоматически не определяется.');
     return rows.join('\n');

@@ -10,7 +10,7 @@ mgu.run({
     async start(ctx) {
         const ui=ctx.ui, history=journal.open(ctx.dataDir);
         const trips=ctx.background||recorder.create(ctx);
-        const s={page:3, pair:'rear', session:null, history, selected:0, step:-1, detail:null,
+        const s={page:3, pair:'front', session:null, history, selected:0, step:-1, detail:null,
             trips,sub:0,map:0,eventPage:0,duration:48,
             cat:null, group:0, offset:0, result:null, panic:false, check:false};
         let shown=ui.isVisible('MAIN'),dirty=true,revision=0,loop,last=-1000,poll=0,saveAt=0;
@@ -28,6 +28,7 @@ mgu.run({
         s.info=connection.info;
         function checkpoint(){
             const e=s.session;
+            if(!e.rec.trace.length)return;
             history.save(e.snapshot('interrupted'));
             saveAt=e.time;
         }
@@ -39,7 +40,7 @@ mgu.run({
             s.session=null;
             s.manualClosing=true;
             connection.stop().then(()=>{s.manualClosing=false;refresh();});
-            history.save(e.rec);
+            if(e.rec.trace.length)history.save(e.rec);
             s.selected=0;s.step=-1;s.result=e.rec;s.check=false;
             refresh();
         }
@@ -68,8 +69,8 @@ mgu.run({
             const e=s.session,t=now();
             if(e){e.advance(t);if(e.closed)return finish();}
             if(s.page===0){
-                if(key==='trips')return page(3);
-                if(key==='start'&&!e&&!trips.busy()){
+                if(key==='trips'){s.sub=0;return page(3);}
+                if((key==='start'||key==='again')&&!e&&!trips.busy()&&!s.manualClosing){
                     s.result=null;s.check=false;s.channel=null;s.readAfter=0;
                     s.session=new Experiment(s.pair,t);
                     s.session.rec.id=history.next();
@@ -78,8 +79,12 @@ mgu.run({
                     trips.settled().then(()=>{if(current===s.session&&usable())connection.start();});
                 } else if(e&&/^channel[0-3]$/.test(key))s.channel=Number(key.slice(-1));
                 else if(e&&key==='back')s.channel=null;
-                else if(e&&key==='read'&&e.time>=s.readAfter){
-                    s.readAfter=e.time+3000;poll=t;connection.read();
+                else if(e&&(key==='read'||key==='reconnect')&&e.time>=s.readAfter){
+                    s.readAfter=e.time+3000;poll=t;
+                    if(key==='reconnect'&&!e.current){
+                        e.rows.forEach((v,i)=>e.invalidate(i,'waiting'));
+                        connection.stop().then(()=>{if(s.session===e&&usable())connection.start();});
+                    }else connection.read();
                 }
                 else if(key==='stop')return finish('stopped');
                 else if(key==='reset'&&!e)s.result=null;
@@ -100,6 +105,10 @@ mgu.run({
                 }
             }else if(s.page===1){
                 if(key==='refresh')loadCatalog();
+                else if(key==='observe'&&s.detail&&s.detail.allowed){
+                    const i=recorder.channels.findIndex(q=>q.iface===s.detail.iface&&q.field===s.detail.name);
+                    if(i>=0){s.map=i;s.sub=2;return page(3);}
+                }
                 else if(key==='back')s.detail=null;
                 else if(/^group[0-5]$/.test(key)){s.group=Number(key.slice(-1));s.offset=0;s.detail=null;}
                 else if(s.groups){
@@ -108,6 +117,17 @@ mgu.run({
                     if(/^move-?\d+$/.test(key))s.offset=Math.max(0,Math.min(5*Math.floor(Math.max(0,rows.length-1)/5),s.offset+Number(key.slice(4))));
                 }
             }else if(s.page===3){
+                if(key==='rejoin')trips.retry();
+                if(key==='speed'){s.map=0;s.sub=2;}
+                if(key==='knob'){s.map=recorder.channels.findIndex(q=>q.key==='knob');s.sub=2;}
+                if(key==='record')s.sub=0;
+                if(key==='map')s.sub=2;
+                if(key==='openCatalog'){loadCatalog();return page(1);}
+                if(key==='heat'&&!trips.busy()){
+                    s.pair=/RR$|PSR$/.test(recorder.channels[s.map].key)?'rear':'front';
+                    s.result=null;
+                    return page(0);
+                }
                 if(/^sub[0-3]$/.test(key)){s.sub=Number(key.slice(-1));s.eventPage=0;}
                 if(['mode24','mode48','mode-1'].includes(key))s.duration=Number(key.slice(4));
                 if(key==='enable'&&!s.manualClosing&&!s.session)trips.enable(s.duration);
@@ -167,7 +187,7 @@ mgu.run({
                     if(e.time-saveAt>=15000&&e.rec.trace.length)checkpoint();
                 }
             }
-            if(!dirty&&t-last<(s.session?240:2500))return;
+            if(!dirty&&t-last<(s.session?240:s.page===3?750:2500))return;
             dirty=false;last=t;
             const cv=ctx.canvas(1600,520);
             const epoch=revision;
@@ -175,8 +195,8 @@ mgu.run({
             targets=cv.own?[]:cv.targets;
             if(focus>=targets.length)focus=-1;
             if(focus>=0){const q=targets[focus];cv.strokeRoundRect(q.x,q.y,q.w,q.h,10,3,'#e1fbff');}
-            frame(cv,ctx.theme(),view.menu,s.page,[{text:'G32 Lab  0.2',color:'#60dfd4'},
-                {text:s.session?'Запись':trips.busy()?'Фон':'Только чтение',color:s.session||trips.busy()?'#ff9679':'#a2bbcf'}]);
+            frame(cv,ctx.theme(),view.menu,s.page,[{text:'G32 Lab  0.2.1',color:'#60dfd4'},
+                {text:s.session?'Проверка':trips.running()?'Запись включена':'Только чтение',color:s.session||trips.running()?'#ff9679':'#a2bbcf'}]);
             return ui.image('MAIN_GFX',cv);
         });
     }

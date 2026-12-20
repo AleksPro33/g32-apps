@@ -3,14 +3,16 @@
 const fs=require('fs'), path=require('path');
 const passive=require('./passive'), driving=require('./driving');
 const {now}=require('./experiment');
-const HOUR=3600000, SLOTS=72, MAX=128*1024, EVENTS=1400;
+const HOUR=3600000, SLOTS=72, MAX=128*1024, EVENTS=1400, RETRY_MS=10000;
 const index=Object.create(null), channels=passive.channels;
 const order=channels.map(q=>q.key).join(',');
 channels.forEach((c,i)=>{index[c.key]=i;});
 function read(file,max){
     try{
         if(fs.statSync(file).size>max)throw Error('limit');
-        return JSON.parse(fs.readFileSync(file,'utf8'));
+        const value=JSON.parse(fs.readFileSync(file,'utf8'));
+        if(!value||typeof value!=='object'||Array.isArray(value))throw Error('format');
+        return value;
     }catch(e){if(e.code==='ENOENT')return null;throw e;}
 }
 function write(file,obj,max){
@@ -20,15 +22,34 @@ function write(file,obj,max){
     fs.renameSync(file+'.tmp',file);
 }
 const number=v=>Number.isSafeInteger(v)&&v>=0;
+function summaryOK(m,ms){
+    return m && ['distanceKm','movingMs','stoppedMs','assessedMs','maxKmh','meanKmh']
+        .every(k=>Number.isFinite(m[k])&&m[k]>=0) &&
+        ['hardBrake','hardAccel','stops'].every(k=>number(m[k])) &&
+        m.movingMs+m.stoppedMs<=ms && m.assessedMs<=m.movingMs &&
+        m.maxKmh<=300 && m.meanKmh<=300.000001 && m.distanceKm<=300*m.movingMs/HOUR+1e-6;
+}
 function valid(b,i){
-    return b && b.version===2 && b.order===order && number(b.id) && b.id%SLOTS===i && number(b.at) &&
-        number(b.ms) && b.ms<=HOUR && b.summary && Array.isArray(b.points) && b.points.length<=1801 &&
+    if(!(b && b.version===2 && b.order===order && number(b.id) && b.id%SLOTS===i && number(b.at) &&
+        number(b.ms) && b.ms<=HOUR && summaryOK(b.summary,b.ms) && Array.isArray(b.points) && b.points.length<=1801 &&
         b.points.every(p=>Array.isArray(p)&&p.length===2&&number(p[0])&&p[0]<=b.ms&&number(p[1])&&p[1]<=3000) &&
         Array.isArray(b.events) && b.events.length<=EVENTS &&
         b.events.every(x=>Array.isArray(x)&&x.length===4&&number(x[0])&&x[0]<=b.ms&&
-            number(x[1])&&channels[x[1]]&&(x[2]===null||number(x[2]))&&number(x[3])) &&
+            number(x[1])&&channels[x[1]]&&x[1]!==index.speed&&
+            (x[2]===null||(number(x[2])&&x[2]<=3))&&number(x[3])&&x[3]<=3) &&
         Array.isArray(b.counts) && b.counts.length===channels.length &&
-        b.counts.every(c=>Array.isArray(c)&&c.length===3&&c.every(number));
+        b.counts.every(c=>Array.isArray(c)&&c.length===3&&c.every(number))))return false;
+    // A real slot starts with a speed sample or a discrete event, never a
+    // counter on its own. Version 2 recorded only discrete changes on disk.
+    if(!b.points.length&&!b.events.length)return false;
+    if(b.counts[index.speed][0]<2 && Object.keys(driving.merge([])).some(k=>b.summary[k]!==0))return false;
+    const recorded=channels.map(()=>0), changes=channels.map(()=>0);
+    recorded[index.speed]=b.points.length;
+    for(const e of b.events){
+        recorded[e[1]]++;
+        if(e[2]!==null&&e[2]!==e[3])changes[e[1]]++;
+    }
+    return b.counts.every((c,j)=>c[0]>=recorded[j] && !!c[0]===!!recorded[j] && c[1]===changes[j]);
 }
 // One directional hypothesis per lever source. Never combine duplicates from the two variants.
 function pairings(events) {
@@ -64,8 +85,18 @@ function create(bg,clock=now,wall=Date.now,source=passive){
     let active=null,metric=null,base=0,last=0,point=-Infinity,dirty=false,seq=0;
     let lastFlush=0,timer=null,error='',loaded=false,skipped=0,closing=Promise.resolve(),speedAt=null;
     const cache=[], states=Object.create(null), prev=Object.create(null);
-    const clear=()=>channels.forEach(c=>{prev[c.key]=null;states[c.key]='waiting';});
-    clear();
+    const received=[],sessionCounts=[],sessionChanges=[];
+    let epoch=0,retrying=false,paused=false,retryAt=0;
+    function clear(reset){
+        speedAt=null;
+        if(metric)metric.gap();
+        channels.forEach((c,i)=>{
+            prev[c.key]=null;states[c.key]='waiting';received[i]=null;
+            if(reset){sessionCounts[i]=0;sessionChanges[i]=0;}
+        });
+        if(reset){epoch++;retrying=false;paused=false;retryAt=0;}
+    }
+    clear(true);
     function pref(next,t){
         try{
             write(config,{mode:next,since:t},512);
@@ -97,12 +128,16 @@ function create(bg,clock=now,wall=Date.now,source=passive){
             if(!pref(0,0))error='Остановлено. После перезапуска проверьте режим.';
             mode=0;
         }
-        clear();
+        clear(true);
         return closing;
+    }
+    function expired(t){
+        const elapsed=wall()-since;
+        return mode>0&&(elapsed<0||elapsed>=mode*HOUR||t-started>=mode*HOUR);
     }
     function check(t){
         if(!running)return false;
-        if(mode>0&&(wall()<since||wall()-since>=mode*HOUR||t-started>=mode*HOUR)){
+        if(expired(t)){
             stop(false);return false;
         }
         return true;
@@ -115,7 +150,7 @@ function create(bg,clock=now,wall=Date.now,source=passive){
     }
     function receive(key,value){
         const i=index[key],t=clock(),speed=key==='speed';
-        if(i===undefined||!check(t))return;
+        if(i===undefined||paused||!check(t))return;
         if(!Number.isFinite(value)||value<0||(speed?value>300:!number(value)||value>3)){
             status(key,'invalid');return;
         }
@@ -126,6 +161,9 @@ function create(bg,clock=now,wall=Date.now,source=passive){
         }
         if(!active)begin(t);
         active.ms=t-base;last=t;dirty=true;
+        sessionCounts[i]++;
+        if(prev[key]!==null&&prev[key]!==value&&(!speed||t-received[i]<=3000))sessionChanges[i]++;
+        received[i]=t;
         const row=active.counts[i];
         row[0]++;
         states[key]='seen';
@@ -145,22 +183,47 @@ function create(bg,clock=now,wall=Date.now,source=passive){
         prev[key]=value;
     }
     function status(key,state){
-        if(!running||index[key]===undefined)return;
+        if(!running||paused||index[key]===undefined)return;
         if(['offline','missing','error','invalid'].includes(state)){
             if(prev[key]!==null&&active){active.counts[index[key]][2]++;dirty=true;}
             prev[key]=null;
+            received[index[key]]=null;
             if(key==='speed'&&metric){metric.gap();speedAt=null;}
         }
         if(state!=='listening'||prev[key]===null)states[key]=state;
     }
     const rx=source.create(bg.signals,receive,status);
+    function canRetry(t){
+        return running&&!blocked&&!retrying&&t>=retryAt&&!expired(t)&&
+            (received.some(at=>at===null||at>t)||t-received[index.speed]>3000);
+    }
+    function retry(){
+        const t=clock();
+        if(!check(t)||!canRetry(t))return false;
+        const ticket=epoch;
+        retryAt=t+RETRY_MS;
+        retrying=paused=true;
+        clear(false);
+        // Stop observing before opening another watch on any of the same
+        // interfaces. Off, expiry and panic invalidate the queued restart.
+        closing=Promise.resolve(rx.stop()).then(()=>{
+            if(ticket!==epoch||!check(clock()))return;
+            paused=false;
+            return rx.start();
+        }).catch(()=>{
+            if(ticket===epoch)channels.forEach(c=>{states[c.key]='error';});
+        }).then(()=>{
+            if(ticket===epoch)retrying=paused=false;
+        });
+        return true;
+    }
     function tick(){
         const t=clock();
         if(check(t)&&dirty&&(t-lastFlush>=60000||t-last>=10000)&&!flush())stop(false);
     }
     function run(){
         if(!mode||!loaded||blocked||running||locked)return;
-        started=clock();running=true;clear();
+        started=clock();running=true;clear(true);
         if(!check(started))return;
         rx.start();
         timer=setInterval(tick,10000);
@@ -210,11 +273,13 @@ function create(bg,clock=now,wall=Date.now,source=passive){
         }
         const all=rows.filter(Boolean).sort((a,b)=>b.id-a.id);
         const counts=channels.map((c,i)=>all.reduce((a,b)=>a.map((n,k)=>n+b.counts[i][k]),[0,0,0]));
+        const t=clock(),ageMs=received.map(at=>at===null||at>t?null:t-at);
         return {running,loaded,locked,mode,error,skipped,states,counts,all,
-            freshSpeed:running&&speedAt!==null&&clock()-speedAt<=3000,
+            ageMs,sessionCounts:sessionCounts.slice(),sessionChanges:sessionChanges.slice(),canRetry:canRetry(t),
+            freshSpeed:running&&speedAt!==null&&t>=speedAt&&t-speedAt<=3000,
             remaining:mode>0?Math.max(0,mode*HOUR-wall()+since):null,
             summary:driving.merge(all.map(b=>b.summary))};
     }
-    return {ready,enable,off,tick,snapshot,busy:()=>running||!loaded,settled:()=>closing};
+    return {ready,enable,off,retry,tick,snapshot,running:()=>running,busy:()=>running||!loaded,settled:()=>closing};
 }
 module.exports={create,channels,SLOTS,pairings,valid,MAX};
