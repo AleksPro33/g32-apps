@@ -2,7 +2,7 @@
   "id": "g32_lab",
   "title": "G32 Lab",
   "description": "Моя G32 · версии и связь со службами, сигналы BMW, проверка кнопок и локальный журнал поездок по выбору владельца.",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "autostart": true,
   "vendor": "custom",
   "loggingId": "G3LB",

@@ -7,21 +7,24 @@ const {Storage} = require('./storage');
 const {ProfileStore} = require('./profile-store');
 const Tabs = require('./tabs');
 const view = require('./view');
+const Pictures = require('./pictures');
 const Observed = require('./observed-controls');
-const EQ = M.controls;
-const ALL = EQ.concat(['balance', 'fader', 'surround', 'surroundLevel']);
+const Studio = require('./studio');
+const EQ = M.controls, ALL = Studio.keys;
 const REFRESH = 5000, EXPIRE = 15000;
 const mode = (v) => v === 'stereo' ? 'stereo' : 'extended';
 
 mgu.run({ start(ctx) {
     const {ui, settings, log} = ctx;
+    if (ctx.display) ctx.display.theme=()=>view.palette(ctx.theme());
     const audio = new Audio(ctx.signals, log), legacy = new Storage(ctx.dataDir, log);
-    let profiles;
+    let profiles, memory;
+    try { memory = new Studio.Memory(ctx.dataDir); } catch (e) { log.warn(String(e)); }
     try { profiles = new ProfileStore(ctx.dataDir); } catch (e) { log.warn(String(e)); }
     const bindings = Object.assign({}, Observed.bindings(), legacy.state.bindings);
     const names = M.names.filter((n) => n !== 'Settings');
     const s = {audioType: mode(settings.get('audioType')), names, profiles: !!profiles,
-        tab: 'Profiles', profileScroll: 0, selected: null, active: null, editing: null, targets: [],
+        tab: 'Studio', voiced: false, page: 0, arm: null, slots: memory && memory.slots, editing: null, targets: [],
         current: {}, ticks: {}, draft: {}, base: {}, errors: 0, age: null, writing: false,
         reading: false, note: '', error: false, blocking: !!legacy.error};
     if (s.audioType === 'stereo') s.tab = 'Scene';
@@ -34,10 +37,10 @@ mgu.run({ start(ctx) {
     const fresh = () => age() >= 0 && age() < EXPIRE;
     const editable = () => visible() && fresh() && !s.writing && !s.blocking;
     function discard() {
-        s.draft = {}; s.base = {}; s.selected = null; s.editing = null; drag = null;
+        s.draft = {}; s.base = {}; s.arm = null; s.editing = null; drag = null;
     }
     function invalidate() {
-        stamp = null; s.current = {}; s.ticks = {}; s.active = null; discard();
+        stamp = null; s.current = {}; s.ticks = {}; discard();
     }
     function accept(shot, started) {
         const points = C.index(shot.points), current = {}, ticks = {};
@@ -54,13 +57,6 @@ mgu.run({ start(ctx) {
         if (!Object.keys(current).length || Date.now() < started || Date.now() - started >= EXPIRE)
             throw Error('Нет свежих данных аудиосистемы');
         stamp = started; s.current = current; s.ticks = ticks;
-        // A subset or several identical presets cannot identify the active profile.
-        const match = profiles && EQ.every((id) => id in ticks) ?
-            names.filter((name) => {
-                const p = profiles.get(name);
-                return EQ.every((id) => M.value(p, id) === ticks[id]);
-            }) : [];
-        s.active = match.length === 1 ? match[0] : null;
     }
     async function read(epoch) {
         const started = Date.now(), shot = await audio.snapshot();
@@ -91,19 +87,41 @@ mgu.run({ start(ctx) {
             Math.max(-2, Math.min(2, Math.round(value))) : M.tick(value);
         note('');
     }
-    function preset(name, reset) {
-        if (!editable() || !profiles || !names.includes(name)) return;
-        discard();
-        const p = reset ? M.defaults(name) : profiles.get(name);
-        EQ.forEach((id) => setValue(id, M.value(p, id)));
-        if (Object.keys(s.draft).length) s.selected = name;
+    function stage(values) {
+        if (!editable() || !values || !Studio.available({values}, s.ticks)) return;
+        s.arm = null; s.editing = null;
+        if (values.surround===false && !('surroundLevel' in values)) {
+            delete s.draft.surroundLevel; delete s.base.surroundLevel;
+        }
+        Object.keys(values).forEach(id => setValue(id, values[id]));
+    }
+    function legacyProfile(name) {
+        if (!profiles || !names.includes(name)) return;
+        const p = profiles.get(name), values = {};
+        EQ.forEach(id => { values[id] = M.value(p,id); });
+        stage(values);
+    }
+    function save(key) {
+        if (s.reading || !editable() || !memory || !/^[123]$/.test(key) || !Studio.full(s.ticks)) return;
+        const mix = Object.assign({},s.ticks,s.draft);
+        if (s.slots[key] && (!s.arm || s.arm.key!==key || Date.now()>s.arm.until ||
+            JSON.stringify(mix)!==s.arm.mix)) {
+            s.arm={key,until:Date.now()+5000,mix:JSON.stringify(mix)};
+            return note('Ещё раз для замены M'+key+' · 5 с');
+        }
+        s.arm = null;
+        try {
+            memory.save(key,mix); s.slots=memory.slots;
+            note('M'+key+' сохранён в приложении');
+        } catch(e) { log.warn(String(e)); note('Ошибка сохранения M'+key,true); }
     }
     async function apply() {
         if (!editable() || s.reading || !Object.keys(s.draft).length || drag) return;
-        const epoch = serial, base = s.base, edits = s.draft, name = s.selected, request = {};
+        s.arm = null;
+        const epoch = serial, base = s.base, edits = s.draft, request = {};
         const permitted = () => epoch === serial && visible() && fresh();
         s.writing = true; note('Проверяем настройки');
-        let verified = false;
+        let backedUp = false;
         try {
             await read(epoch);
             if (!permitted()) throw Error('Доступ прерван');
@@ -112,28 +130,33 @@ mgu.run({ start(ctx) {
                 request[id] = id === 'surround' ? Number(edits[id]) :
                     C.rawFromNormalized(bindings[id], edits[id] / (id === 'surroundLevel' ? 2 : 10));
             }
+            if (Object.keys(request).every(id=>request[id]===base[id])) {
+                note('Уже установлено в BMW'); return;
+            }
+            const prior = Object.assign({},s.current);
+            const exact = Studio.full(s.ticks) && ALL.every(id => id==='surround' ||
+                C.rawFromNormalized(bindings[id], s.ticks[id] / (id==='surroundLevel'?2:10))===prior[id]);
+            if (exact && memory) {
+                memory.save('before',s.ticks); s.slots=memory.slots; backedUp=true;
+            }
             await audio.apply(bindings, request, base, permitted);
             await read(epoch);
             if (!permitted() || !Object.keys(request).every((id) => s.current[id] === request[id]))
                 throw Error('Итоговое чтение не совпало');
-            verified = true;
-            if (name) {
-                const before = profiles.get(name), after = M.fromTicks(edits, before);
-                if (!M.equal(before, after)) profiles.save(name, after);
-                if (EQ.every((id) => id in edits && s.ticks[id] === edits[id])) s.active = name;
-            }
-            note('BMW подтвердил изменения');
+            if (Object.keys(prior).some(k=>!(k in request) && prior[k]!==s.current[k]))
+                throw Error('Связанные параметры изменились');
+            note(backedUp?'BMW подтвердил · возврат в «Памяти»':'BMW подтвердил · без полного снимка');
         } catch (e) {
             log.warn(String(e));
             invalidate();
-            note(verified ? 'BMW подтвердил, профиль не сохранён' :
+            note(
                 e.rollbackFailed && e.rollbackFailed.length ? 'Возврат настроек не подтверждён' :
                 e.message === 'Данные BMW изменились' ? 'Настройки BMW изменились. Запись отменена' :
                 'Не подтверждено. Проверьте настройки BMW', true);
             last = null;
         } finally { discard(); s.writing = false; kick(); }
     }
-    function clear() { discard(); note(''); }
+    function clear() { if (!s.writing) { discard(); note(''); } }
     function switchMode(value) {
         if (s.writing) return;
         s.audioType = mode(value); clear();
@@ -142,11 +165,16 @@ mgu.run({ start(ctx) {
     const actions = {
         tab(i) {
             const target = Tabs.entries(s.audioType)[i];
-            if (target && s.tab !== target && !s.writing) { s.tab = target; clear(); }
+            if (target && s.tab !== target && !s.writing) { s.tab = target; drag = null; s.editing = null; if(s.arm) note(''); s.arm=null; kick(); }
         },
-        profile: (name) => preset(name, false),
-        resetProfile: () => preset(s.selected || s.active, true),
-        resetScene() { ['balance','fader'].forEach((id) => setValue(id, 0)); },
+        stage, legacyProfile, save,
+        voiced(on) { if (!s.writing) { s.voiced=on; kick(); } },
+        scene(i) {
+            const values=Object.assign({},Studio.scenes[i].values,s.voiced?Studio.tones[i].values:{});
+            stage(values);
+        },
+        recall(key) { if (memory && s.slots[key]) stage(s.slots[key]); },
+        page(n) { s.page=n; kick(); },
         toggleSurround() { setValue('surround', !view.value(s, 'surround')); },
         audioType(type) { if (!s.writing) { settings.set('audioType', type); switchMode(type); } },
         select(id) { if (editable() && id in s.ticks) { s.editing = id; kick(); } },
@@ -155,24 +183,27 @@ mgu.run({ start(ctx) {
     };
     ctx.onTab(actions.tab);
     if (ctx.onScroll) ctx.onScroll((dy) => {
-        if (s.tab !== 'Profiles' || drag) return false;
-        const next = Math.max(0, Math.min((names.length - 6) * 50, s.profileScroll + dy));
-        if (next === s.profileScroll) return false;
-        s.profileScroll = next; kick(); return true;
+        if (s.tab!=='Profiles' || drag || !dy) return false;
+        const old = s.page;
+        actions.page(Math.max(0,Math.min(profiles ? 4 : 1,old+(dy>0 ? 1 : -1))));
+        return old!==s.page;
     });
     if (ctx.onTouch) ctx.onTouch((phase,x,y) => {
         if (phase === 1) {
             drag = s.targets.find((t) => t.slider && x >= t.x && x < t.x+t.w && y >= t.y && y < t.y+t.h);
-            if (drag && editable()) actions.select(drag.slider); else drag = null;
+            if (drag && editable()) { if (drag.slider!=='map') actions.select(drag.slider); } else drag = null;
         }
         if (!drag) return false;
-        if (editable() && Number.isFinite(x) && Number.isFinite(y))
-            setValue(drag.slider, drag.slider === 'surroundLevel' ? view.levelAt(x) : view.tickAt(y));
+        if (editable() && Number.isFinite(x) && Number.isFinite(y)) {
+            if (drag.slider==='map') stage(view.position(x,y));
+            else setValue(drag.slider, drag.slider === 'surroundLevel' ? view.levelAt(x) : view.tickAt(y));
+        }
         if (phase !== 1 && phase !== 2) drag = null;
         return true;
     });
     function leave() {
         serial++; clearTimeout(eventTimer); invalidate(); last = null;
+        if (!s.writing) note('');
     }
     function enter() { last = null; kick(); }
     ui.onVisible((screen,on) => { if (screen === 'MAIN') { if (on) enter(); else leave(); } });
@@ -188,8 +219,10 @@ mgu.run({ start(ctx) {
         if (stamp !== null && !fresh()) { invalidate(); note('Показания устарели', true); }
         if (last === null || Date.now() < last || Date.now() - last >= REFRESH) refresh(false);
         s.age = fresh() ? Math.floor(age()/1000) : null;
+        if (s.arm && Date.now()>s.arm.until) { s.arm=null; s.note=''; }
         s.enabled = editable();
         const cv = ctx.canvas(1600,520);
+        s.photos=Pictures.prepare(ctx.display);
         view.draw(cv,ctx.theme(),s,actions);
         await ui.image('MAIN_GFX',cv);
     }
