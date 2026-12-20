@@ -16,6 +16,7 @@ const path = require('path');
 const { decode: decodePng } = require('./png');
 const regenMessage = require('./regen-message');
 const ddeProfiles = require('./dde-profiles');
+const samples = require('./readings');
 const distanceRecord = require('./distance-record');
 const { t: translate } = require('./kit/i18n');
 const Language = require('./language');
@@ -97,7 +98,8 @@ mgu.run({
         });
         refreshClusterEquipment().catch(error => log.warn('DPF Car Equipment: ' + error));
 
-        Language.start(ctx);
+        const language = Language.start(ctx);
+        const local = (ru, en) => language() === 'ru' ? ru : en;
 
         const link = new ReadOnlyDiag(ctx.signals, log, {
             gapMs: 50, busyMs: 500,
@@ -115,6 +117,12 @@ mgu.run({
         let readAttempted = false;
         let testing = false;
         const readings = {};
+        const errors = {};
+        let identifyError = '';
+        function invalidate(key, reason) {
+            delete readings[key];
+            errors[key] = reason;
+        }
         let page = 'overview';
         let readPending = false;
         let detailReadAttempted = false;
@@ -154,20 +162,30 @@ mgu.run({
                             } else result = 'LEN '+bytes.length+' '+hexBytes(bytes);
                         } else result = 'UNEXPECTED '+hexBytes(response);
                     }
-                    if (response && response[0] === 0x62 && response[1] === (did >> 8) && response[2] === (did & 255) && response.length === len + 3) {
+                    if (samples.positive(response, did, len)) {
                         let raw = 0;
                         for (const b of response.slice(3)) raw = raw * 256 + b;
-                        readings[name] = { raw, value: raw * factor + offset, at: Date.now() };
-                        if (name === 'SINCE' && profile)
-                            distanceHistory.observe(ddeProfiles.km(readings[name], profile.distanceFactor));
-                    } else if (name === 'REQUEST' || name === 'MODE' || name === 'LOCK') {
-                        delete readings[name];
+                        const value = raw * factor + offset;
+                        if (name === 'AVG TEMP' && value < -273.15) {
+                            invalidate(name, 'range');
+                            result = 'INVALID ' + result;
+                        } else {
+                            readings[name] = { raw, value, at: samples.time() };
+                            delete errors[name];
+                            if (name === 'SINCE' && profile)
+                                distanceHistory.observe(ddeProfiles.km(readings[name], profile.distanceFactor));
+                        }
+                    } else {
+                        invalidate(name, !response ? 'timeout' : response[0] === 0x7F ? 'NRC' : 'format');
                     }
                     const line = name+' '+did.toString(16).toUpperCase()+': '+result;
                     log.info('DPF READ ECU '+address.toString(16)+' '+line);
                     if (readPending && page !== readingPage) break;
                 }
-            } catch (e) { log.warn('DPF read: ' + String(e)); }
+            } catch (e) {
+                for (const [key] of selected) invalidate(key, 'link');
+                log.warn('DPF read: ' + String(e));
+            }
             finally {
                 testing = false;
                 if (!regenOnly) {
@@ -186,6 +204,7 @@ mgu.run({
             identified = false;
             profile = null;
             ddeIndex = null;
+            identifyError = '';
             try {
                 if (!link.ready) await link.init();
                 if (!link.available) {
@@ -197,7 +216,9 @@ mgu.run({
                     b => b && ((b[0] === 0x62 && b[1] === 0xF1 && b[2] === 0x50) || (b[0] === 0x7F && b[1] === 0x22)),
                     requestOptions);
                 if (!u) { log.warn('DPF DDE did not respond'); return; }
-                if (u[0] !== 0x62 || u.length < 6) {
+                // F150 can have a suffix. Preserve the existing three-byte index.
+                if (!samples.positive(u.slice(0, 6), 0xF150, 3)) {
+                    identifyError = u[0] === 0x7F ? 'NRC' : 'format';
                     log.warn('DPF DDE identification refused: ' + hexBytes(u));
                     return;
                 }
@@ -215,20 +236,36 @@ mgu.run({
             }
         };
 
-        const hasReading = key => !!readings[key];
+        const age = key => samples.age(readings[key], samples.time());
+        const stale = key => !!readings[key] && age(key) >= 90000;
+        const hasReading = key => !!readings[key] && !stale(key);
         const hasMeasurements = () => ['SOOT', 'ASH', 'SINCE', 'AVERAGE'].some(hasReading);
-        const hasDetailMeasurements = () => detailDids().some(([key]) => hasReading(key) && !stale(key));
-        const stale = key => hasReading(key) && Date.now() - readings[key].at >= 90000;
+        const hasDetailMeasurements = () => detailDids().some(([key]) => hasReading(key));
+        function failure(reason) {
+            if (reason === 'range') return local('ВНЕ ДИАПАЗОНА', 'OUT OF RANGE');
+            if (reason === 'NRC') return local('ОТКАЗ DDE', 'DDE REFUSED');
+            if (reason === 'format') return local('ФОРМАТ ОТВЕТА', 'BAD REPLY');
+            return local('НЕТ ОТВЕТА', 'NO REPLY');
+        }
+        function source() {
+            const name = profile ? profile.engine : ddeIndex ? local('Нет профиля', 'Unsupported') :
+                identifying ? local('Поиск DDE', 'Identifying') : failure(identifyError);
+            return 'F150  ' + (ddeIndex || '—') + '  ·  ' + name;
+        }
+        function freshness(key) {
+            if (errors[key]) return failure(errors[key]);
+            if (stale(key)) return translate('STALE');
+            return hasReading(key) ? Math.floor(age(key) / 1000) + local(' с', ' s') : '';
+        }
 
         function regenState(maxAge = 90000) {
             // Never reuse B57 mode bit semantics on unverified B47 values.
             if (!profile || !profile.regeneration) return null;
-            const now = Date.now();
             const mode = readings.MODE;
-            if (!mode || now - mode.at >= maxAge) return null;
+            if (!mode || age('MODE') >= maxAge) return null;
             if (mode.raw & 0x02) return 'active';
             const request = readings.REQUEST;
-            if (!request || now - request.at >= maxAge) return null;
+            if (!request || age('REQUEST') >= maxAge) return null;
             return request.raw >= 4 && request.raw <= 6 ? 'requested' : 'idle';
         }
 
@@ -381,6 +418,7 @@ mgu.run({
 
         function renderDetail(cv, t) {
             cv.text('DPF DETAIL', 48, 75, 32, t.text, { font: 'bold' });
+            cv.text(source(), 815, 75, 22, profile ? t.dim : t.warn, { align: 'center', literal: true });
             if (profile && !profile.detail.length) {
                 cv.text('Additional B47 measurements are not verified yet', 800, 245, 24, t.dim,
                     { align: 'center' });
@@ -407,7 +445,7 @@ mgu.run({
                 ['PRESSURE BEFORE DPF', measurement('PRESSURE', 1, 'hPa'), 'PRESSURE'],
                 ['TEMPERATURE BEFORE DPF', measurement('TEMP', 1, '°C'), 'TEMP'],
                 ['ENGINE TIME SINCE REGEN', duration, 'RUNTIME'],
-                ['REGENERATION PERMISSION', release],
+                ['REGENERATION PERMISSION', release, 'LOCK'],
                 ['AVG TEMP DURING REGEN', measurement('AVG TEMP', 1, '°C'), 'AVG TEMP'],
                 ['EST. FILTER DISTANCE LEFT', measurement('REMAINING', 0, 'km'), 'REMAINING']
             ];
@@ -417,7 +455,7 @@ mgu.run({
                 cv.roundRect(x, y, 736, 108, 8, t.panel || t.bg);
                 cv.text(label, x + 16, y + 32, 18, t.dim, { font: 'bold' });
                 cv.text(value, x + 716, y + 80, 35, t.text, { align: 'right' });
-                if (stale(key)) cv.text('STALE', x + 16, y + 80, 14, t.warn);
+                cv.text(freshness(key), x + 16, y + 80, 18, hasReading(key) ? t.dim : t.warn, { literal: true });
             });
         }
 
@@ -440,7 +478,8 @@ mgu.run({
                 let available = opts.align === 'center' ? Math.min(x, W - x) * 2 - 32 : W - x - 24;
                 if (page === 'about') available = x >= 1120 ? W - x - 24 : x === 640 ? 880 : 150;
                 else if (page === 'detail' && (size === 18 || opts.align === 'right')) available = 700;
-                else if (page === 'overview' && x > 1200) available = W - x - 24;
+                else if (page === 'overview' && opts.align === 'right') available = x < 740 ? x - 45 : x - 670;
+                else if (page === 'overview' && x > 1200) available = W - x - 42;
                 const measured = cv.textWidth(text, size, { ...opts, literal: true });
                 const fitted = measured > available ? size * available / measured : size;
                 return drawText(text, x, y, fitted, colour, { ...opts, literal: true });
@@ -470,7 +509,7 @@ mgu.run({
             const loading = !readAttempted && (identifying || identified);
 
             function massGauge(key, label, x) {
-                const reading = readings[key];
+                const reading = hasReading(key) ? readings[key] : null;
                 G.segBar(cv, t, x, 44, columnWidth, gaugeHeight, {
                     label: translate(label), value: reading ? reading.value : null,
                     unit: 'g', decimals: 2, min: 0, max: 100, step: 5,
@@ -481,14 +520,14 @@ mgu.run({
                     ],
                     scale: { every: 20 }
                 });
-                if (stale(key)) cv.text('STALE', x + 18, 110, 15, t.warn, { font: 'bold' });
+                cv.text(freshness(key), x + 24, 111, 18, reading ? t.dim : t.warn, { literal: true });
             }
             massGauge('SOOT', 'Soot mass', massX);
             massGauge('ASH', 'Ash mass', secondX);
 
-            const averageKm = profile && readings.AVERAGE
+            const averageKm = profile && hasReading('AVERAGE')
                 ? ddeProfiles.km(readings.AVERAGE, profile.averageFactor) : 0;
-            const sinceReading = readings.SINCE;
+            const sinceReading = hasReading('SINCE') ? readings.SINCE : null;
             const distanceKm = sinceReading && profile
                 ? ddeProfiles.km(sinceReading, profile.distanceFactor) : null;
             const distanceMax = distanceHistory.scale(averageKm, distanceKm);
@@ -499,9 +538,9 @@ mgu.run({
                 marks: averageKm > 0 && averageKm <= distanceMax
                     ? [{ value: averageKm, color: 'warn' }] : []
             });
-            if (stale('SINCE')) cv.text('STALE', massX + 18, 352, 15, t.warn, { font: 'bold' });
-            if (!loading && averageKm <= 0 && !stale('SINCE'))
-                cv.text('AVG UNAVAILABLE', massX + 18, 352, 15, t.dim, { font: 'bold' });
+            cv.text(freshness('SINCE'), massX + 24, 352, 18, sinceReading ? t.dim : t.warn, { literal: true });
+            if (!loading && averageKm <= 0)
+                cv.text('AVG UNAVAILABLE', massX + 300, 352, 17, t.warn, { font: 'bold' });
 
             G.panel(cv, t, statusX, 44, statusWidth, 464, null);
             cv.text('REGENERATION', statusX + 18, 83, 20, t.text, { font: 'bold' });
@@ -512,9 +551,16 @@ mgu.run({
                 : state === 'idle' ? 'NOT NEEDED' : 'UNKNOWN';
             const statusColor = inProgress ? t.ok : state === 'idle' ? t.dim : t.warn;
             cv.text(statusText, statusX + 18, 150, 30, statusColor, { font: 'bold' });
+            if (profile && profile.regeneration) {
+                const stamp = key => freshness(key) || '--';
+                cv.text(local('Режим  ', 'Mode  ') + stamp('MODE'), statusX + 18, 181, 17,
+                    hasReading('MODE') ? t.dim : t.warn, { literal: true });
+                cv.text(local('Запрос  ', 'Request  ') + stamp('REQUEST'), statusX + 18, 206, 17,
+                    hasReading('REQUEST') ? t.dim : t.warn, { literal: true });
+            }
 
-            const estimateAvailable = !inProgress && averageKm > 0 && !stale('AVERAGE')
-                && hasReading('SINCE') && !stale('SINCE');
+            const estimateAvailable = (!profile || !profile.regeneration || state === 'idle' || state === 'requested')
+                && averageKm > 0 && hasReading('SINCE');
             const sinceKm = estimateAvailable ? ddeProfiles.km(readings.SINCE, profile.distanceFactor) : null;
             // Count down to the average interval; once exceeded, show +km beyond it.
             // The average is not a guaranteed regeneration trigger.
@@ -532,10 +578,20 @@ mgu.run({
                 });
             }
 
+            if (profile) {
+                cv.text(local('Среднее  ', 'Average  ') + (freshness('AVERAGE') || '--'),
+                    statusX + 18, 402, 17, hasReading('AVERAGE') ? t.dim : t.warn, { literal: true });
+            }
             if (!hasMeasurements()) {
                 cv.text(loading ? 'LOADING DPF DATA' : 'NO DPF DATA',
                     statusX + 18, 438, 18, loading ? t.dim : t.warn, { font: 'bold' });
+            } else {
+                const count = overviewDids().filter(([key]) => hasReading(key)).length;
+                const total = overviewDids().length;
+                cv.text(local('Свежие данные  ', 'Fresh readings  ') + count + '/' + total,
+                    statusX + 18, 438, 19, count === total ? t.ok : t.warn, { literal: true });
             }
+            cv.text(source(), statusX + 18, 481, 20, profile ? t.text : t.warn, { literal: true, font: 'bold' });
 
             G.frame(cv, t, TABS.map(label => translate(label)), 0, []);
             return ui.image('MAIN_GFX', cv);

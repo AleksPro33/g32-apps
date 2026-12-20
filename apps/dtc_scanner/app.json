@@ -12,7 +12,7 @@
       "description": "Чтение и сброс ошибок блоков, подробности по кодам и сверка показаний"
     }
   },
-  "version": "2.15.11",
+  "version": "2.15.12",
   "vendor": "custom",
   "loggingId": "OA95",
   "iconGlyph": "engine",
@@ -98,17 +98,17 @@
   "settings": [
     {
       "key": "scope",
-      "label": "Faults to read",
+      "label": "Фильтр ошибок",
       "type": "choice",
       "default": "current",
       "options": [
         [
           "current",
-          "Current"
+          "Ожидающие и подтверждённые"
         ],
         [
           "all",
-          "Incl. history"
+          "С историей"
         ]
       ]
     },
@@ -188,21 +188,21 @@
     },
     {
       "key": "demo",
-      "label": "Demo data",
+      "label": "Демоданные",
       "type": "choice",
-      "default": "auto",
+      "default": "off",
       "options": [
         [
           "auto",
-          "Auto"
+          "Выкл. (бывший авто)"
         ],
         [
           "on",
-          "Always"
+          "Включить демо"
         ],
         [
           "off",
-          "Never"
+          "Выкл."
         ]
       ]
     }

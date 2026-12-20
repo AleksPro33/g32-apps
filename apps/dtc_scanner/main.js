@@ -43,6 +43,15 @@ const { diagnosticText } = require('./diagnostic-text');
 const { t: translateUI, plural } = require('./kit/i18n');
 const { Diag, parseDtcReply, statusInfo, hex, NRC } = require('./kit/diag');
 const DEMO = require('./demo');
+const coverage = require('./coverage');
+const statusLabel = (d) => {
+    const b = d.status;
+    if (d.mem === 'info') return b & 1 ? 'Инфо · активна' : 'Инфо';
+    if (b & 1) return 'Активна';
+    if (b & 128) return 'Индикатор';
+    if (b & 4) return 'Ожидает';
+    return b & 8 ? 'Сохранена' : 'История';
+};
 const CTX = require('./context');
 const DEV = require('./devreport');
 const { ReadOnlyDiag } = require('./kit/readonly-diag');
@@ -152,7 +161,10 @@ mgu.run({
         const PREV = path.join(ctx.dataDir, 'prev_scan.json');
         let prev = null;
         try { prev = JSON.parse(fs.readFileSync(PREV, 'utf8')); } catch (e) { /* none yet */ }
-        let demoPrev = null, demoScans = 0;
+        const useDemo = () => coverage.demo(settings.get('demo'));
+        if (scan && (scan.demo || !Array.isArray(scan.ecus) || !Number.isFinite(scan.at))) scan = null;
+        let lastReal = scan, demoPrev = null, demoScans = 0;
+        if (useDemo()) scan = null;
         const fkey = (addr, d) => addr + ':' + String(d.code).toUpperCase() + ':' + (d.mem || 'fault');
         /**
          * What changed since the scan before: { at, fresh: Set of keys, gone: [{ addr, code, status, mem }] }, or null when
@@ -161,14 +173,17 @@ mgu.run({
          */
         function compare() {
             const before = scan && scan.demo ? demoPrev : prev;
-            if (!scan || !before || !!before.demo !== !!scan.demo) return null;
-            const both = new Set(before.ecus.map((e) => e.addr).filter((a) => scan.ecus.some((e) => e.addr === a)));
+            if (!scan || !before || !!before.demo !== !!scan.demo || !Array.isArray(before.ecus) ||
+                (!scan.demo && (!before.mask || before.mask !== scan.mask))) return null;
+            const both = new Set(before.ecus.filter(coverage.read).map((e) => e.addr)
+                .filter((a) => scan.ecus.some((e) => e.addr === a && coverage.read(e))));
+            if (!both.size) return null;
             const was = new Set(), now = new Set(), gone = [];
             before.ecus.forEach((e) => e.dtcs.forEach((d) => was.add(fkey(e.addr, d))));
             scan.ecus.forEach((e) => e.dtcs.forEach((d) => now.add(fkey(e.addr, d))));
             const fresh = new Set();
-            scan.ecus.forEach((e) => { if (both.has(e.addr)) e.dtcs.forEach((d) => { if (!was.has(fkey(e.addr, d))) fresh.add(fkey(e.addr, d)); }); });
-            before.ecus.forEach((e) => { if (both.has(e.addr)) e.dtcs.forEach((d) => { if (!now.has(fkey(e.addr, d))) gone.push(Object.assign({ addr: e.addr }, d)); }); });
+            scan.ecus.forEach((e) => { if (both.has(e.addr)) e.dtcs.forEach((d) => { if (d.mem === 'fault' && !was.has(fkey(e.addr, d))) fresh.add(fkey(e.addr, d)); }); });
+            before.ecus.forEach((e) => { if (both.has(e.addr)) e.dtcs.forEach((d) => { if (d.mem === 'fault' && !now.has(fkey(e.addr, d))) gone.push(Object.assign({ addr: e.addr }, d)); }); });
             return { at: before.at, fresh, gone };
         }
         let diffCache = null, diffFor = null;
@@ -177,8 +192,11 @@ mgu.run({
         const IDS = path.join(ctx.dataDir, 'ecu_ids.json');
         ids = readJson(IDS);
         let phase = 'idle', msg = '', replies = 0, busy = false, version = 0;
-        const changed = () => { version++; loop && loop.kick(); };
-        const useDemo = () => settings.get('demo') === 'on' || (settings.get('demo') === 'auto' && !(diag && diag.available));
+        let demoMode = useDemo();
+        const changed = () => {
+            if (!busy && demoMode !== useDemo()) resetMode();
+            version++; loop && loop.kick();
+        };
 
         /* ---------- Check Control ---------- */
         const cc = new Map();          // ccmId -> { ecu, reason }
@@ -224,11 +242,10 @@ mgu.run({
         const PL_FILE = path.join(ctx.dataDir, 'plausibility.json');
         const plSaved = readJson(PL_FILE);
         const plLive = new Sanity({ gears: plSaved.gears, events: plSaved.events });
-        let plT0 = Date.now();
-        let plDemoRun = null, plSeen = 0, plSubs = null, plTimer = null;
-        const plPut = (name, v) => { plSeen = Date.now(); plLive.feed(name, v, plSeen); };
+        let plDemoRun = null, plSubs = null, plTimer = null;
+        const plPut = (name, v) => plLive.feed(name, v, Date.now());
         const plSc = (raw, f, o, bad) => (typeof raw === 'number' && raw !== bad ? raw * f + o : null);
-        const plDemo = () => settings.get('demo') === 'on' || (settings.get('demo') !== 'off' && !plSeen && Date.now() - plT0 > 3000);
+        const plDemo = useDemo;
         const plCurrent = () => (plDemo() ? (plDemoRun = plDemoRun || makePlausibilityDemo(Date.now())) : plLive);
         const plSave = () => {
             if (!plLive.dirty) return;
@@ -241,7 +258,6 @@ mgu.run({
          */
         function plListen(on) {
             if (on && !plSubs) {
-                plT0 = Date.now(); plSeen = 0;
                 const w = (iface, h) => Promise.resolve(ctx.signals.watch(iface, '1', h, log)).catch((e) => { log.warn('plausibility: ' + iface + ': ' + (e && e.message || e)); return null; });
                 plSubs = Promise.all([
                     w('de.bmw.infotainment.vehicle.CDS', {
@@ -274,25 +290,34 @@ mgu.run({
         }
         const plWanted = () => !away && settings.get('plausibility') !== false;
 
-        let subs = null;
+        let subs = null, ccSeen = false, listenerId = 0;
+        const ccReady = () => ccSeen || !!(scan && scan.demo);
         /** The Check Control watches on (the page showing) or shut down (it isn't). */
         function listen(on) {
             if (on && !subs) {
+                const generation = ++listenerId;
+                ccSeen = false;
                 cc.clear();                     // (what went out while away wasn't heard: the list is read afresh)
                 subs = Promise.all([
                     ctx.signals.watch('de.bmw.infotainment.checkcontrol.CheckControlMaster', '1', {
-                        basicList: (v) => walk(v, (o) => {
-                            if (o.ccmId === undefined) return;
-                            const act = o.activeState === 'AKTIV' || o.activeState === 0;
-                            if (act) cc.set(o.ccmId, { ecu: o.requestorDiagAddr, reason: String(o.reason) }); else cc.delete(o.ccmId);
+                        basicList: (v) => {
+                            if (generation !== listenerId || !v || typeof v !== 'object') return;
+                            if (Array.isArray(v) && !v.length) { ccSeen = true; cc.clear(); }
+                            walk(v, (o) => {
+                                if (o.ccmId === undefined || o.activeState === undefined) return;
+                                ccSeen = true;
+                                const act = o.activeState === 'AKTIV' || o.activeState === 0;
+                                if (act) cc.set(o.ccmId, { ecu: o.requestorDiagAddr, reason: String(o.reason) }); else cc.delete(o.ccmId);
+                            });
                             changed();
-                        }),
+                        },
                     }, log),
                     ctx.signals.watch('de.bmw.infotainment.KombiInterface_2', '1', { ccList: names, newCCMessage: names, cbsDataServiceList: cbs }, log),
                     ctx.signals.watch('de.bmw.infotainment.vehicle.CDS', '1', cds, log),
                 ]);
                 log.info('page shown: Check Control watched');
             } else if (!on && subs) {
+                listenerId++; ccSeen = false;
                 const s = subs; subs = null;
                 s.then((l) => Promise.all(l.map((w) => w && w.shutdown && w.shutdown()))).catch(() => {});
                 log.info('page left: Check Control watches shut down');
@@ -301,41 +326,52 @@ mgu.run({
 
         /* ---------- scan / clear ---------- */
         async function doScan() {
-            if (busy) return;
+            if (busy || away) return;
+            const simulated = useDemo();
+            detail = null; only = null; ctxCache.clear(); scroll.faults.y = scroll.ecus.y = 0;
             busy = true; phase = 'scanning'; replies = 0; msg = ''; changed();
             ui.text('BTN_SCAN', 'Scanning...');
             try {
-                await getDiag();
-                if (useDemo()) {
+                if (simulated) {
                     for (let i = 1; i <= DEMO.ecus.length; i++) { await new Promise((r) => setTimeout(r, 180)); replies = i; changed(); }
+                    if (!useDemo()) return;
                     if (scan && scan.demo) demoPrev = scan;
                     scan = { at: Date.now(), demo: true, ecus: JSON.parse(JSON.stringify(DEMO.ecus)) };
+                    scan.ecus.forEach((e) => { e.faultOK = true; });
                     if (++demoScans % 2 === 0) { const e = scan.ecus.find((x) => x.dtcs.length > 1); if (e) e.dtcs.pop(); }
                 } else {
+                    await getDiag();
+                    if (away || useDemo()) throw Error('scan interrupted');
                     const mask = settings.get('scope') === 'all' ? 0xFF : 0x0C;
                     const byEcu = new Map();
                     const read = async (params, mem) => {
                         const res = await diag.functional(0x19, params, { onReply: (e, n) => { replies = Math.max(replies, n); changed(); } });
                         res.forEach((uds, addr) => {
                             const p = parseDtcReply(uds, params);
-                            const e = byEcu.get(addr) || { addr, dtcs: [], nrc: null };
-                            p.dtcs.forEach((d) => e.dtcs.push({ code: d.code, status: d.status, mem }));
-                            if (!p.ok && mem === 'fault') e.nrc = p.nrc;
+                            const e = byEcu.get(addr) || { addr, dtcs: [], nrc: null, faultOK: false };
+                            const ok = coverage.complete(uds, params, p);
+                            if (ok) p.dtcs.forEach((d) => e.dtcs.push({ code: d.code, status: d.status, mem }));
+                            if (mem === 'fault') { e.faultOK = ok; e.nrc = p.nrc; }
+                            else e.infoOK = ok;
                             byEcu.set(addr, e);
                         });
                     };
                     await read([0x02, mask], 'fault');
+                    if (!byEcu.size) throw Error('no replies');
                     // the info memory is extra: if it can't be read, keep the fault memory scan
                     let infoFailed = false;
                     if (settings.get('info') && !away) {
                         msg = 'Reading info memory...'; changed();
                         try { await read([0x17, mask, 0x01], 'info'); } catch (e) { infoFailed = true; log.warn('info memory: ' + e); }
                     }
-                    if (scan && !scan.demo) {
-                        prev = scan;
+                    if (useDemo()) return;
+                    scan = { at: Date.now(), demo: false, mask, ecus: Array.from(byEcu.values()), infoFailed };
+                    if (!scan.ecus.some(coverage.read)) throw Error('no readable fault memory');
+                    if (lastReal) {
+                        prev = lastReal;
                         try { fs.writeFileSync(PREV, JSON.stringify(prev)); } catch (e) { log.warn('save previous scan: ' + e); }
                     }
-                    scan = { at: Date.now(), demo: false, ecus: Array.from(byEcu.values()), infoFailed };
+                    lastReal = scan;
                     try { fs.writeFileSync(FILE, JSON.stringify(scan)); } catch (e) { log.warn('save scan: ' + e); }
                     if (!away) await identify(scan.ecus.map((e) => e.addr));
                     else log.info('scan: page left, info memory and unit names skipped');
@@ -344,15 +380,17 @@ mgu.run({
                 const n = scan.ecus.reduce((s, e) => s + e.dtcs.length, 0);
                 const c = diff();
                 log.info('scan: ' + scan.ecus.length + ' control units, ' + n + ' faults' + (c ? ', ' + c.fresh.size + ' new and ' + c.gone.length + ' gone since ' + when(c.at) : ''));
-                msg = !scan.ecus.length ? 'No control unit answered - ignition on?' : scan.infoFailed ? 'Info memory not read this time (unit busy) - scan again for it' : '';
+                msg = scan.infoFailed ? 'Инфопамять недоступна' : '';
                 phase = 'done';
             } catch (e) {
                 log.warn('scan failed: ' + e);
-                phase = 'error'; msg = 'Scan failed: ' + e.message;
+                phase = 'error'; msg = '';
+            } finally {
+                busy = false; page = 0;
+                if (demoMode !== useDemo()) resetMode();
+                ui.text('BTN_SCAN', 'Scan again');
+                changed();
             }
-            busy = false; page = 0;
-            ui.text('BTN_SCAN', 'Scan again');
-            changed();
         }
 
         /**
@@ -478,8 +516,10 @@ mgu.run({
             const p = (n) => String(n).padStart(2, '0'), d = new Date(scan.at);
             const date = d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
             const all = faults(), units = scan.ecus.filter((e) => e.dtcs.length).sort((a, b) => a.addr - b.addr);
-            const out = ['Scan ' + date + (scan.demo ? ' (demo data)' : ''),     // (the code's header names the app and version)
-                all.length + ' faults in ' + units.length + ' units, ' + scan.ecus.length + ' units answered'];
+            const s = coverage.summary(scan);
+            const out = ['Scan ' + date + (scan.demo ? ' (demo data)' : ''), scanLabel(),
+                all.length + ' records in ' + units.length + ' units, fault memory read: ' + s.read + ', unknown: ' + s.unknown];
+            if (!scan.demo) out.push(coverage.units(scan).slice(0, 8).map((e) => hex(e.addr) + ' ' + coverage.state(e)).join(' / '));
             units.forEach((e) => {
                 out.push('', ecuName(e.addr) + ' (0x' + hex(e.addr) + ')');
                 e.dtcs.forEach((f) => {
@@ -498,11 +538,12 @@ mgu.run({
         function healthText() {
             const demo = !!(scan && scan.demo), p = (n) => String(n).padStart(2, '0'), d = new Date();
             const out = ['Health report ' + d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + (demo ? ' (demo data)' : '')];
-            const f = faults(), fm = f.filter((x) => x.mem === 'fault'), active = fm.filter((x) => x.status & 1).length, c = diff();
-            out.push(!scan ? 'Faults: no scan yet' : 'Faults: ' + fm.length + ' stored, ' + active + ' active, in ' + scan.ecus.filter((e) => e.dtcs.length).length + ' of '
-                + scan.ecus.length + ' units (scan ' + when(scan.at) + ')' + (c ? ', ' + c.fresh.size + ' new and ' + c.gone.length + ' gone since ' + when(c.at) : ''));
+            const s = scan && coverage.summary(scan), c = diff();
+            out.push(!s ? 'Faults: no scan yet' : !s.read ? 'Fault memory unavailable' :
+                'Faults: ' + s.stored + ' stored, ' + s.active + ' active at scan. Units read: ' + s.read + ', unknown: ' + s.unknown
+                + ' (' + scanLabel() + ')' + (c ? ', ' + c.fresh.size + ' new and ' + c.gone.length + ' gone since ' + when(c.at) : ''));
             const ccl = ccList();
-            out.push('Check Control: ' + (ccl.length ? ccl.map((m) => m.name || 'message ' + m.id).join(', ') : 'none'));
+            out.push('Check Control: ' + (!ccReady() ? 'unknown' : ccl.length ? ccl.map((m) => m.name || 'message ' + m.id).join(', ') : 'none'));
             const h = demo ? { soc12: 84, oil: 96, coolant: 91, service: [{ name: 'Engine oil', colour: 3, way: '12 300 km', date: '09/2027' }, { name: 'Brake fluid', colour: 2, way: '', date: '03/2027' }] } : health;
             out.push('12 V battery: ' + (h.soc12 === null ? 'not sent yet' : h.soc12 + ' % charged'));
             out.push('Engine: oil ' + (h.oil === null ? '--' : Math.round(h.oil) + ' C') + ', coolant ' + (h.coolant === null ? '--' : Math.round(h.coolant) + ' C'));
@@ -565,7 +606,14 @@ mgu.run({
             return moved;
         });
         const showOnly = (addr) => { only = addr; page = 0; scroll.faults.y = 0; changed(); };
-        const when = (ms) => { const d = new Date(ms); const p = (n) => String(n).padStart(2, '0'); return p(d.getDate()) + '.' + p(d.getMonth() + 1) + '. ' + p(d.getHours()) + ':' + p(d.getMinutes()); };
+        const when = (ms) => { const d = new Date(ms); const p = (n) => String(n).padStart(2, '0'); return p(d.getDate()) + '.' + p(d.getMonth() + 1) + '.' + d.getFullYear() + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds()); };
+        function scanLabel() {
+            if (!scan) return phase === 'error' ? 'Сбой чтения' : '';
+            const scope = scan.mask ? ' · ' + (scan.mask === 255 ? 'История FF' : 'Фильтр 0C') : '';
+            const source = scan.demo ? 'Демо' : phase === 'error' ? (scan === lastReal ? 'Сбой · прошлый' : 'Сбой чтения')
+                : phase === 'idle' || phase === 'scanning' ? 'Прошлый скан' : 'Скан';
+            return source + ' ' + when(scan.at) + scope;
+        }
         const ccList = () => (scan && scan.demo ? DEMO.cc : Array.from(cc.entries()).map(([id, m]) => Object.assign({ id }, m, ccNames.get(id) || {})));
 
         /** txt cut with "..." to at most max px wide */
@@ -577,26 +625,29 @@ mgu.run({
         function tile(cv, t, i, label, value, sub, col) {
             const w = (1552 - 3 * 16) / 4, x = 24 + i * (w + 16);
             G.panel(cv, t, x, 44, w, 115, label);
-            cv.text(value, x + 18, 142, 64, col, { font: 'num' });
-            if (sub) cv.text(sub, x + w - 18, 142, 22, t.dim, { align: 'right' });
+            const size = value.length > 3 ? 44 : 60;
+            cv.text(value, x + 18, 142, size, col, { font: 'num' });
+            const room = w - 48 - cv.textWidth(value, size, { font: 'num' });
+            if (sub && room > 80) cv.text(fit(cv, sub, 21, room), x + w - 18, 142, 21, t.dim, { align: 'right' });
         }
 
         /** G20-style frame: tab bar with the page names along the top (fault pages share one tab). */
         function header(cv, t) {
             const fp = pageCount() - TAIL, sel = page < fp ? 0 : page <= fp + 2 ? page - fp + 1 : 4, pl = page - fp - 3;
             const demoBadge = pl >= 0 ? plDemo() : (scan && scan.demo || (!scan && useDemo()));
-            G.frame(cv, t, ['Faults' + (fp > 1 ? '  ' + (Math.min(page, fp - 1) + 1) + '/' + fp : ''), 'Check Control', 'Control units', 'Bus',
-                'Plausibility' + (pl >= 0 ? '  ' + (pl + 1) + '/3' : '')], sel, [demoBadge && { text: 'DEMO' }]);
+            G.frame(cv, t, ['Ошибки' + (fp > 1 ? '  ' + (Math.min(page, fp - 1) + 1) + '/' + fp : ''), 'Check Control', 'Блоки', 'Шина',
+                'Сверка' + (pl >= 0 ? '  ' + (pl + 1) + '/3' : '')], sel, [demoBadge && { text: 'DEMO' }]);
         }
 
         function tiles(cv, t) {
-            const f = faults(), active = f.filter((d) => d.status & 1).length, n = scan ? scan.ecus.length : null;
-            const fm = f.filter((d) => d.mem === 'fault').length, im = f.length - fm;
-            tile(cv, t, 0, 'Control units', phase === 'scanning' ? String(replies) : n === null ? '--' : String(n), phase === 'scanning' ? 'answering...' : 'answered', t.text);
-            tile(cv, t, 1, 'Faults', scan ? String(fm) : '--', im ? '+ ' + im + ' info' : 'stored', !scan ? t.dim : fm ? t.warn : GO);
-            tile(cv, t, 2, 'Active now', scan ? String(active) : '--', 'present right now', !scan ? t.dim : active ? t.crit : GO);
+            const s = scan && coverage.summary(scan), ready = s && s.read;
+            const tint = !ready || phase !== 'done' ? t.dim : s.unknown ? t.warn : GO;
+            tile(cv, t, 0, 'Блоки прочитаны', s ? String(s.read) : '--',
+                !s ? '' : s.unknown ? 'без данных ' + s.unknown : 'по ответам', s && s.unknown ? t.warn : t.text);
+            tile(cv, t, 1, 'Коды в памяти', ready ? String(s.stored) : '--', s && s.info ? '+ инфо ' + s.info : 'основная', ready && s.stored ? t.warn : tint);
+            tile(cv, t, 2, 'Из них активны', ready ? String(s.active) : '--', 'при чтении', ready && s.active ? t.crit : tint);
             const c = ccList().length;
-            tile(cv, t, 3, 'Check Control', String(c), plural(c, 'messages', 'messages'), c ? t.warn : GO);
+            tile(cv, t, 3, 'Check Control', ccReady() ? String(c) : '--', ccReady() ? 'сообщений' : 'нет данных', !ccReady() ? t.dim : c ? t.warn : GO);
         }
 
         function listPanel(cv, t, title, buttons) {
@@ -604,22 +655,19 @@ mgu.run({
             // the page's buttons right after its title, centred on it (where the kit runs the screen; else the bar's)
             let bx = 42 + cv.textWidth(String(title), 26, { font: 'bold' }) + 28;
             (buttons || []).forEach((b) => { bx += G.button(cv, t, bx, 189, 0, 40, b.label, b.run, b) + 12; });
-            let right = msg;
-            if (!right && scan) {
-                const c = diff();
-                right = 'Last scan ' + when(scan.at) + (c && (c.fresh.size || c.gone.length) ? ', since ' + when(c.at) + ': ' + c.fresh.size + ' new, ' + c.gone.length + ' gone'
-                    : c ? ', nothing changed since ' + when(c.at) : '');
-                if (/^Faults/.test(String(title)) && faults().length) right += cv.own ? '.  Tap a fault for its details' : '.  Fault details: what a unit kept';
-            }
+            const c = diff();
+            let right = scanLabel();
+            if (phase === 'done' && c) right += ' · новых ' + c.fresh.size + ' · ушло ' + c.gone.length;
+            if (msg) right = phase === 'scanning' ? right : msg + (right ? ' · ' + right : '');
             if (phase === 'scanning' || phase === 'clearing') {
                 const w = 300, x = 1552 - w, f = ((Date.now() / 1200) % 1);
                 cv.roundRect(x, 195, w, 8, 4, t.track);
                 cv.roundRect(x + f * (w - 80), 195, 80, 8, 4, t.accent);
-                if (!msg) right = phase === 'scanning' ? 'Asking every control unit...' : '';
-                cv.text(right, x - 20, 212, 22, t.text, { align: 'right' });
+                if (phase === 'scanning' && !right) right = 'Чтение · ответов ' + replies;
+                if (x - bx > 120) cv.text(fit(cv, right, 21, x - bx - 24), x - 20, 212, 21, t.text, { align: 'right' });
             } else if (right) {
                 // (cut to the room the title and its buttons leave; the log has it whole)
-                cv.text(fit(cv, right, 22, Math.max(240, 1552 - bx - 24)), 1552, 212, 22, phase === 'error' || /^Not cleared/.test(right) ? t.crit : t.dim, { align: 'right' });
+                if (1552 - bx > 120) cv.text(fit(cv, right, 21, 1552 - bx - 24), 1552, 212, 21, phase === 'error' || /^Not cleared/.test(right) ? t.crit : t.dim, { align: 'right' });
             }
             return p;
         }
@@ -652,33 +700,34 @@ mgu.run({
         function drawFaults(cv, t) {
             const f = listed(), pages = scrolls ? 1 : Math.max(1, Math.ceil(f.length / perPage));
             const busy = phase === 'scanning' || phase === 'clearing';
-            const p = listPanel(cv, t, (only === null ? 'Faults' : 'Faults  ' + ecuName(only)) + (pages > 1 ? '  ' + (page + 1) + '/' + pages : ''), [
+            const p = listPanel(cv, t, (only === null ? 'Ошибки' : 'Блок ' + hex(only)) + (pages > 1 ? '  ' + (page + 1) + '/' + pages : ''), [
                 { label: phase === 'scanning' ? 'Scanning...' : scan ? 'Scan again' : 'Scan now', run: () => doScan(), key: 'scan', busy },
                 { label: clearArmed ? 'Yes, clear' : 'Clear all', run: () => doClear(), key: 'clear', busy: busy || !faults().length, color: clearArmed ? t.crit : null },
                 only !== null && { label: 'All units', run: () => showOnly(null), key: 'all' },
             ].filter(Boolean));
             const mid = Math.round((p.y + p.h - G.BOTTOM) / 2);     // the messages stay centred in a taller panel
             if (!scan) {
-                cv.text(phase === 'scanning' ? 'Scanning...' : 'Press "Scan now" (ignition on)', 800, 369 + mid, 32, t.dim, { align: 'center' });
+                cv.text(phase === 'error' ? 'Нет данных. Проверьте связь с автомобилем' : phase === 'scanning' ? 'Идёт чтение' : 'Запустите сканирование при включённом зажигании', 800, 369 + mid, 32, t.dim, { align: 'center' });
                 return;
             }
             if (!f.length && phase !== 'scanning') {
-                cv.circle(800, 327 + mid, 40, withAlpha(GO, 0.2));
-                cv.polyline([[782, 327 + mid], [796, 342 + mid], [820, 312 + mid]], 7, GO);     // check mark ('✓' isn't in the baked fonts)
-                cv.text(scan.ecus.length ? 'No faults stored' : 'No answer', 800, 433 + mid, 32, t.text, { align: 'center', font: 'bold' });
+                const s = coverage.summary(scan);
+                const checked = only === null ? s.read : coverage.read(scan.ecus.find((e) => e.addr === only));
+                cv.text(checked ? 'В прочитанных данных по фильтру кодов нет' : 'Память ошибок не прочитана', 800, 347 + mid, 31, t.text, { align: 'center', font: 'bold' });
+                if (s.unknown) cv.text('Есть непрочитанные блоки. Подробности на вкладке «Блоки»', 800, 405 + mid, 25, t.warn, { align: 'center' });
                 return;
             }
             const rows = scrolls ? f : f.slice(page * perPage, page * perPage + perPage);
             scrolled(cv, t, p, scroll.faults, 'faults', 233, 239, rows.length * 46 - 12, (sy, from, to) => rows.forEach((d, i) => {
                 const y = 239 + i * 46 - sy;    // (room under the title's buttons: 10 px, as over them)
                 if (y + 41 < from || y > to) return;
-                const s = statusInfo(d.status), col = t[s.sev] || t.dim;
+                const s = statusInfo(d.status), col = d.mem === 'info' ? t.dim : t[s.sev] || t.dim;
                 if (isNew(d)) cv.roundRect(36, y, 6, 34, 3, t.warn);            // new since the scan before
                 // tapped: what the unit kept about this fault (its details page)
                 const ty = Math.max(y - 4, from || y - 4), th = Math.min(y + 40, to || y + 40) - ty;
                 if (cv.own && th >= 20) cv.target(36, ty, 1528, th, () => openDetail(d), 'fault' + d.addr + d.code + d.mem, 6);
                 cv.roundRect(48, y, 170, 34, 6, withAlpha(col, 0.22));
-                cv.text(s.label, 133, y + 25, 20, col, { align: 'center', font: 'bold', spacing: 0.3 });
+                cv.text(statusLabel(d), 133, y + 25, 20, col, { align: 'center', font: 'bold', spacing: 0.3 });
                 cv.text(d.code, 246, y + 28, 32, t.text, { font: 'bold', spacing: 0.3 });
                 cv.text(fit(cv, ecuName(d.addr), 26, 680 - 420 - 16), 420, y + 27, 26, t.text);
                 // the fault's text when known (cut to fit)
@@ -696,7 +745,7 @@ mgu.run({
         function drawCC(cv, t) {
             const p = listPanel(cv, t, 'Check Control messages'), dy = p.y + p.h - G.BOTTOM;
             const l = ccList();
-            if (!l.length) { cv.text('No active Check Control messages', 800, 369 + Math.round(dy / 2), 30, t.dim, { align: 'center' }); return; }
+            if (!ccReady() || !l.length) { cv.text(ccReady() ? 'Нет активных сообщений Check Control' : 'Нет данных Check Control', 800, 369 + Math.round(dy / 2), 30, t.dim, { align: 'center' }); return; }
             const COL = { RED: t.crit, YELLOW: t.warn, ORANGE: t.warn, GREEN: GO, WHITE: t.text };
             const rows = scrolls ? l : l.slice(0, perPage);
             scrolled(cv, t, p, scroll.cc, 'cc', 229, 231, rows.length * 47 - 7, (sy, from, to) => rows.forEach((m, i) => {
@@ -711,8 +760,8 @@ mgu.run({
         }
 
         function drawEcus(cv, t) {
-            const p = listPanel(cv, t, 'Control units that answered'), dy = p.y + p.h - G.BOTTOM;
-            const l = scan ? scan.ecus.slice().sort((a, b) => a.addr - b.addr) : [];
+            const p = listPanel(cv, t, 'Блоки · коды основной памяти'), dy = p.y + p.h - G.BOTTOM;
+            const l = scan ? coverage.units(scan) : [];
             if (!l.length) { cv.text(scan ? 'No control unit answered' : 'Scan first', 800, 369 + Math.round(dy / 2), 30, t.dim, { align: 'center' }); return; }
             const cols = 5, cw = 296, ch = 55;
             // a taller panel: another row of units where one fits whole; the grid stays compact (scrolled: all of them)
@@ -720,17 +769,18 @@ mgu.run({
             scrolled(cv, t, p, scroll.ecus, 'ecus', 229, 233, Math.ceil(shown.length / cols) * ch - 6, (sy, from, to) => shown.forEach((e, i) => {
                 const x = 48 + (i % cols) * (cw + 8), y = 233 + Math.floor(i / cols) * ch - sy;
                 if (y + ch < from || y > to) return;
-                const act = e.dtcs.some((d) => d.status & 1), n = e.dtcs.length;
-                const col = act ? t.crit : n ? t.warn : GO;
+                const act = e.dtcs.some((d) => d.mem === 'fault' && (d.status & 1));
+                const n = e.dtcs.filter((d) => d.mem === 'fault').length;
+                const ok = coverage.read(e), col = !ok ? t.warn : act ? t.crit : n ? t.warn : phase === 'done' ? GO : t.dim;
                 cv.roundRect(x, y, cw, ch - 6, 6, withAlpha(col, 0.12));
                 cv.fillRect(x, y, 5, ch - 6, col);
-                cv.text(fit(cv, ecuName(e.addr), 22, cw - 120, { font: 'bold' }), x + 18, y + (e.nrc ? 23 : 32), 22, t.text, { font: 'bold' });
-                if (e.nrc) cv.text(NRC[e.nrc] || 'NRC ' + hex(e.nrc), x + 18, y + 44, 20, t.dim);
-                cv.text(n ? n + ' ' + plural(n, 'fault', 'faults') : 'OK', x + cw - 12, y + 32, 22, col, { align: 'right', font: 'bold' });
+                const name = hex(e.addr) + '  ' + (e.label || ecuName(e.addr));
+                cv.text(fit(cv, name, 20, ok ? cw - 92 : cw - 36, {font: 'bold'}), x + 15, y + (ok ? 32 : 21), 20, t.text, {font: 'bold'});
+                cv.text(coverage.state(e), x + cw - 14, y + (ok ? 32 : 43), ok ? 21 : 18, col, {align: 'right', font: 'bold'});
                 // tapped (or pressed with the controller): the Faults page with this unit's faults alone
                 // (scrolled: the part of the tile in the panel, if it shows enough of it)
                 const ty = Math.max(y, from), th = Math.min(y + ch - 6, to) - ty;
-                if (cv.own && th >= 20) cv.target(x, ty, cw, th, () => showOnly(e.addr), 'ecu' + e.addr, 6);
+                if ((ok || e.dtcs.length) && cv.own && th >= 20) cv.target(x, ty, cw, th, () => showOnly(e.addr), 'ecu' + e.addr, 6);
             }));
         }
 
@@ -775,12 +825,13 @@ mgu.run({
             // the fault: code, its unit, its text, and Back / Read again where the kit runs the screen
             G.panel(cv, t, 24, 44, 1552, 120, null);
             cv.roundRect(48, 62, 170, 34, 6, withAlpha(col, 0.22));
-            cv.text(s.label, 133, 87, 20, col, { align: 'center', font: 'bold', spacing: 0.3 });
+            cv.text(statusLabel(d), 133, 87, 20, col, { align: 'center', font: 'bold', spacing: 0.3 });
             cv.text(d.code, 240, 92, 38, t.text, { font: 'bold', spacing: 0.3 });
             cv.text(fit(cv, ecuName(d.addr) + '  (0x' + hex(d.addr) + ')', 24, 560), 420, 90, 24, t.text);
             const desc = describe(d.addr, d.code);
             const txt = desc ? (desc.startsWith(OTHER) ? translateUI(OTHER) + diagnosticText(desc.slice(OTHER.length)) : diagnosticText(desc)) : 'No text for this code in the database';
             cv.text(fit(cv, txt, 21, 1000, { literal: true }), 48, 140, 21, t.dim, { literal: true });
+            cv.text(fit(cv, scanLabel(), 18, 477), 1552, 140, 18, phase === 'error' ? t.warn : t.dim, {align: 'right'});
             let bx = 1552;
             [{ label: 'Back', run: () => { detail = null; changed(); }, key: 'dback' },
                 { label: d.reading ? 'Reading...' : 'Read again', run: () => readDetail(d, true), key: 'dagain', busy: d.reading || (scan && scan.demo) }]
@@ -942,10 +993,20 @@ mgu.run({
         // is up - this app only draws when something changed, so the screen would otherwise stay empty
         // until the next change (e.g. Next page)
         const redraw = () => { changed(); setTimeout(changed, 600); };
-        const shown = (on) => { away = !on; listen(on); plListen(plWanted()); if (on) { getDiag(); maybeAuto(); redraw(); } };
+        const shown = (on) => {
+            away = !on; listen(on); plListen(plWanted());
+            if (!on && phase === 'done') { phase = 'idle'; msg = ''; }
+            if (on) { getDiag(); maybeAuto(); redraw(); }
+        };
         ui.onVisible((name, on) => { if (name === 'MAIN') shown(on); });
         if (ui.onFocus) ui.onFocus((name, on) => { if (name === 'MAIN' && on) redraw(); });
         if (ui.isVisible('MAIN')) shown(true);
+        function resetMode() {
+            if (clearArmed) { clearTimeout(clearArmed); clearArmed = null; ui.text('BTN_CLEAR', 'Clear all'); }
+            demoMode = useDemo();
+            scan = demoMode ? null : lastReal;
+            phase = 'idle'; msg = ''; page = 0; only = null; detail = null; ctxCache.clear();
+        }
         settings.onChange(() => { plListen(plWanted()); changed(); });
         if (scan) ui.text('BTN_SCAN', 'Scan again');
         render(true).then(() => log.info('first frame done')).catch((e) => log.warn('first render: ' + e));

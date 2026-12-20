@@ -27,8 +27,8 @@ function create(signals,monitor,active,changed){
         const i=s*3+2, d=snap.rows[i].data;
         const shape=job&&job.profile&&job.profile[i];
         if(!shape)return null;
-        const n=job.programs[s]||(d&&d.program);
-        return shape.programs.includes(n)?n:shape.programs[0];
+        const n=job.programs[s]||(!snap.rows[i].stale&&d&&d.program);
+        return shape.programs.includes(n)?n:null;
     }
     function select(s,n){
         const i=s*3+2,snap=monitor.snapshot();
@@ -41,6 +41,7 @@ function create(signals,monitor,active,changed){
         if(i===2||i===5){
             const snap=monitor.snapshot(),side=i===2?0:1,d=snap.rows[i].data;
             choice=!n&&d&&job.profile[i]&&job.profile[i].programs.includes(d.program)?d.program:program(side,snap);
+            if(!choice)return;
         }
         ctl.request(i,n,choice);
     }
@@ -55,7 +56,8 @@ function create(signals,monitor,active,changed){
             options:[2,5].map(i=>job.profile&&job.profile[i]?job.profile[i].programs:[]),
             hints:[0,1].map(s=>{
                 const i=s*3+(job.page===2?2:0);
-                return why||v.reasons[i]||(job.page!==2&&v.reasons[i+1])||'';
+                return why||v.reasons[i]||(job.page!==2&&v.reasons[i+1])||
+                    (job.page===2&&!program(s,snap)?'Выберите программу':'');
             })});
     }
     return {open,close,select,request,view,isOpen:()=>!!job};

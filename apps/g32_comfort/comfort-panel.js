@@ -28,6 +28,8 @@ function panel(cv,text,hit,probe,details) {
         cv.sprite(side?'R':'L',x,118,'#d7eaff',.80);
     }
     if(!details){
+        cv.roundRect(705,6,275,48,8,'#14304b');
+        center('Тест касаний',842,39,25,blue);
         cv.gradientRect(0,61,1600,458,[[0,'#070d16'],[.7,'#102038'],[1,'#070e18']]);
         art(0);art(1);
         button('demo','Открыть демо',25,450,296,true,false);
@@ -36,6 +38,7 @@ function panel(cv,text,hit,probe,details) {
         button('probe',caption,1250,450,328,!wait&&probe.state!=='reading',true);
         if(ready)button('manual','Управление',826,69,240,true,true);
         if(ready)button('drive-codes','Данные приводов',1082,69,240,true,false);
+        hit('input-test','Тест касаний',705,4,275,51);
     }
     if(!ready){
         const quiet=probe.state==='idle'||probe.state==='reading';

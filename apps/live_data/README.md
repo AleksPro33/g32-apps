@@ -1,5 +1,13 @@
 # Live Data
 
+## G32 630d · 1.2.22
+
+В режиме автомобиля вкладка двигателя показывает поддерживаемые OBD-II. Для B57 в поставке нет отдельного каталога DDE. Бензиновые показатели ниже относятся к исходной версии и явной демонстрации. Сохранённые сканы не загружаются как свежие, для обновления списка блоков нужен новый опрос. Старый выбор Auto означает «Только автомобиль».
+
+Срок отображения быстрых сигналов составляет 5 с, других сигналов BMW 60 с, ответов диагностики 15 с. Молчание может означать неизменное значение. После истечения срока приложение не считает его подтверждённым. Расход опирается на поддерживаемый OBD 5E или сигнал BMW, откалиброванный по этому параметру. При отсутствии расхода сумма скрывается. Частичные данные поездки могут занижать итог. Для RUB укажите цену вручную. Старая цена 1,80 и неоднозначные старые сводные суммы в RUB не используются.
+
+Далее приведено описание исходного универсального приложения.
+
 Live values from the car and its control units, a trip computer with the fuel cost, and gauge
 screens of your own, one of them as the home-screen widget. It only reads: nothing is written,
 coded, reset or actuated.
@@ -82,7 +90,7 @@ The standard identification and OBD-II values (`std.js`) are public standards an
 | Scan units when opened | on | |
 | Home-screen widget shows | Gauges 1 | and its picture size and redraws a second |
 | Trip computer | on | counts every drive in the background |
-| Currency | EUR | of the fuel price |
+| Currency | RUB | of the fuel price |
 | Temperature unit | Celsius | every temperature, its gauge scale included, in °C or °F |
 | Pressure unit | bar | boost, oil, fuel and tyre pressures (and the ambient pressure) in bar, psi or kPa |
 | Torque unit, Power unit | Nm, kW | lb-ft; hp or PS |

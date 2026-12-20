@@ -1,7 +1,7 @@
 'use strict';
 // A single transaction for both control screens. Never queue another write
 // behind a pending one or treat a successful setter as physical feedback.
-const { FIELDS } = require('./monitor');
+const { FIELDS, FRESH_SECONDS } = require('./monitor');
 const { time } = require('./parking');
 const FIELD = 'operationStratificationSeatHeating';
 const CHANNELS = [0,1,3,4];
@@ -29,7 +29,7 @@ function key(i){return i===2?'seatMassageFL':i===5?'seatMassageFR':FIELD;}
 function create(signals, source, safe, clock=time) {
     let pending=null, result='', inFlight=false, profile=null;
     const proxy=i=>FIELDS[i].pos?source.massageProxy():source.climateProxy();
-    const fresh=r=>r&&!r.stale&&r.data&&Number.isInteger(r.seq)&&Number.isInteger(r.age)&&r.age>=0&&r.age<6;
+    const fresh=r=>r&&!r.stale&&r.data&&Number.isInteger(r.seq)&&Number.isInteger(r.age)&&r.age>=0&&r.age<FRESH_SECONDS;
     let rights={};
     function reason(i,s,recheck=false) {
         if(!profile||!ALL.includes(i)||s.checking||!safe(i))return 'Управление закрыто';
@@ -46,9 +46,15 @@ function create(signals, source, safe, clock=time) {
             const r=s.rows[i];
             if(!fresh(r)||!(r.data.known||r.data.reportedStrength||r.data.noStage))return 'Нет статуса массажа';
         }else{
-            if(!s.online||!CHANNELS.every(k=>fresh(s.rows[k])&&s.rows[k].data.known&&valid(s.rows[k].data.level)))return 'Нет данных климата';
+            if(!s.online)return 'Климат не на связи';
+            // A shared command requires feedback from all four front channels.
+            const bad=CHANNELS.find(k=>!fresh(s.rows[k])||!s.rows[k].data.known||!valid(s.rows[k].data.level));
+            if(bad!==undefined){
+                const r=s.rows[bad];
+                return (r.stale?'Устарел':'Нет данных')+' · '+['нагрев Л','обдув Л','','нагрев П','обдув П'][bad];
+            }
             const mode=s.modes[FIELDS[i].side];
-            if(mode!=='manual')return mode==='AUTO'?'Отключите AUTO':'Режим не определён';
+            if(mode!=='manual')return mode==='AUTO'?'Режим AUTO':s.modeAge>=FRESH_SECONDS?'Режим устарел':'Режим не определён';
         }
         return '';
     }

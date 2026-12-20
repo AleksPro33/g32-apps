@@ -25,7 +25,7 @@ mgu.run({
             dirty=true;
             if(loop&&shown)loop.kick();
         });
-        let climate=false, panic=!ctx.onPanic, revision=0;
+        let climate=false, overview=false, panic=!ctx.onPanic, revision=0;
         let capabilitiesOpen=false, capabilitiesTab=0;
         const capabilities=require('./capabilities').create(ctx.signals,monitor,probe,()=>{
             dirty=true;
@@ -42,6 +42,7 @@ mgu.run({
             page===p&&((p===0&&climate)||p===2),()=>{dirty=true;if(loop&&shown)loop.kick();});
         function climatePage(on) {
             revision++;
+            overview=false;
             liveSession.close();
             monitor.resetCheck(false);
             climate=on;
@@ -88,7 +89,7 @@ mgu.run({
                 else if(id==='cap-back'||id==='cap-close')closeCapabilities();
                 else if(id==='cap-start'&&!capabilities.running()){
                     capabilitiesTab=0;
-                    capabilities.start();
+                    capabilities.start(manual.evidence());
                 }else if(/^cap-[0-4]$/.test(id)&&capabilities.view().state==='ready'){
                     capabilitiesTab=Number(id.slice(-1));
                 }else return;
@@ -99,6 +100,16 @@ mgu.run({
             if(capabilitiesOpen){
                 if(id==='read')return;
                 closeCapabilities();
+            }
+            if(id==='all-seats' && model===bmw && page===0 && !climate){
+                climatePage(false);
+                overview=true;
+                if(loop)loop.kick();
+                return;
+            }
+            if(overview){
+                if(id==='all-back')id='page-0';
+                if(id!=='read'){overview=false;revision++;}
             }
             if(/^live-switch$|^pick-[01]-[1-8]$|^massage-[01]-[0-3]$/.test(id)){
                 if(model!==bmw||!(page===2||climate))return;
@@ -133,7 +144,7 @@ mgu.run({
             if(page===2&&liveSession.isOpen()){liveSession.close();revision++;}
             if(climate && !['toggle','demo','read'].includes(id))climatePage(false);
             if(id==='climate-back')id='page-0';
-            if(id==='manual'||id==='manual-back'||/^(axis|owner|preset)-/.test(id)){
+            if(id==='manual'||id==='input-test'||id==='manual-back'||/^(axis|owner|preset)-/.test(id)){
                 if(model!==bmw||page!==1)return;
                 revision++;focus=-1;manual.select(id);
                 dirty=true;
@@ -211,7 +222,7 @@ mgu.run({
             r.clear('#080f19');
             const cv=surface(r,time);
             const snap=live?monitor.snapshot():null;
-            if(snap){snap.comfort=probe.snapshot();snap.manual=manual.view();}
+            if(snap){snap.comfort=probe.snapshot();snap.manual=manual.view();snap.overview=overview;}
             const screen=revision;
             const state=(climate||page===2)?(live?liveSession.view(snap):{}):null;
             const result=capabilitiesOpen?require('./capability-screen').draw(cv,capabilities.view(),capabilitiesTab):
@@ -219,15 +230,19 @@ mgu.run({
             const owner=model, current=page;
             const controlPage=manual.isOpen();
             for(const h of result.hits)cv.target(h,()=>{
-                if(/^hold-/.test(h.id))return; // direct touch phases only, no tap or iDrive shortcut
-                if(screen===revision&&model===owner&&current===page&&controlPage===manual.isOpen())action(h.id);
+                if(screen!==revision||model!==owner||current!==page||controlPage!==manual.isOpen())return;
+                // A controller click or a synthetic tap can only explain the gesture.
+                if(/^(hold|locked|check)-(plus|minus)$/.test(h.id))return manual.hint(h.id);
+                if(/^hold-/.test(h.id))return;
+                action(h.id);
             });
             manual.bind(r.targets);
             steps=r.targets.filter(t=>/^step-/.test(t.key));
             fallback=r.own?[]:r.targets.filter(t=>!/^picture-|^toggle$|^read$|^hold-/.test(t.key));
             const chosen=fallback[focus];
             if(chosen)r.strokeRoundRect(chosen.x,chosen.y,chosen.w,chosen.h,8,3,'#60d7ff');
-            frame(r,ctx.theme(),menu,page,[{text:live?(controlPage||liveSession.isOpen()?'Тест BMW':'Только чтение'):'Демо',color:live?'#76dfde':'#ffc680'}]);
+            const inputTest=snap&&snap.manual&&snap.manual.testing;
+            frame(r,ctx.theme(),menu,page,[{text:inputTest?'Без команд':live?(controlPage||liveSession.isOpen()?'Тест BMW':'Только чтение'):'Демо',color:live?'#76dfde':'#ffc680'}]);
             return ui.image('MAIN_GFX',r);
         });
     }

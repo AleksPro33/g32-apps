@@ -40,7 +40,6 @@ const ACTION = ['Mark before', 'Save window', 'Mark before', 'Next window', 'Mar
 
 function create(ctx, opts) {
     const { settings, log } = ctx;
-    const native = (opts && opts.native) || (() => false);
     const dir = path.join(ctx.dataDir, 'hunter');
     try { fs.mkdirSync(dir); } catch (e) { /* there, or no data folder: kept in memory */ }
     let fields = {};
@@ -51,7 +50,7 @@ function create(ctx, opts) {
     let real = new Hunter(), demoH = new Hunter({ now: () => Date.now() }), demoStart = Date.now();
     let seen = false, subs = [], listening = false, demoTimer = null, saveTimer = null;
     let gen = 0;                                            // one per start: a watch from an earlier start is let go
-    const demoOn = () => settings.get('demo') === 'on' || (settings.get('demo') !== 'off' && !seen && !native());
+    const demoOn = () => require('./g32').demoEnabled(settings.get('demo'));
     const hunter = () => (demoOn() ? demoH : real);
 
     const FOUND = path.join(dir, 'found.json');

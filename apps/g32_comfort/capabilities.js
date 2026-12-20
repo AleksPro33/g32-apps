@@ -67,6 +67,7 @@ function create(signals,monitor,probe,changed,clock=time,read=catalog) {
             const s=probe.snapshot();
             j.data.comfort=s.state==='reading'?{state:'timeout'}:snapshot(s);
         }
+        j.data.check=require('./capability-report').check(monitor.snapshot(),j.evidence);
         report=j.data;
         release();
         changed();
@@ -93,12 +94,12 @@ function create(signals,monitor,probe,changed,clock=time,read=catalog) {
             j.subs.push(sub);
         }catch(_){/* A missing optional service never implies missing equipment. */}
     }
-    function start(){
+    function start(evidence){
         if(job)return false;
         report=null;
         const data={catalog:'pending',codes:items.map(()=>0),config:profile(signals),
             seen:items.map(()=>0),hints:0,comfort:{state:'idle'}};
-        const j=job={data,subs:[],start:clock(),ownProbe:false};
+        const j=job={data,subs:[],start:clock(),ownProbe:false,evidence};
         timer=setTimeout(()=>{if(job===j&&clock()<j.start){clear();changed();}else finish(j);},WINDOW);
         monitor.observe((name,d)=>{
             if(!current(j))return;

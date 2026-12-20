@@ -6,6 +6,7 @@ function create(ctx,probe,changed){
     let open=false,index=0,zone=0,contact=null,buttons=[],panic=!ctx.onPanic;
     let focused=!!(ctx.ui.onFocus&&ctx.ui.hasFocus);
     let presets=null;
+    let testing=false,notice='',count=0,lastInput=0;
     const lock={blocked:false,after:0};
     const brake=()=>{contact=null;control.cancel();if(presets)presets.cancel();};
     const park=parking.monitor(ctx.signals,()=>{
@@ -13,6 +14,7 @@ function create(ctx,probe,changed){
     },parking.time,true);
     const parked=()=>park.status().ready===true;
     function base(){
+        if(testing)return 'Тест касаний';
         const ui=ctx.ui;
         if(!open||!focused||!ui.isVisible('MAIN')||!ui.hasFocus('MAIN'))return 'Экран не активен';
         if(panic)return 'Блокировка системы';
@@ -29,6 +31,8 @@ function create(ctx,probe,changed){
     function reason(){
         const sample=probe.snapshot(),axis=drive.AXES[zone];
         if(sample.state!=='snapshot')return 'Обновите данные кресел';
+        if(sample.inhibit==='fault')return 'Проверьте привод и обновите данные';
+        if(sample.inhibit==='returning')return 'Ожидается возврат кресла';
         const s=sample.sides[index];
         if(s.state!=='ok'||s.drives[axis]===undefined)return 'Нет данных привода';
         if(!Number.isInteger(s.drives[axis]))return 'Нет показаний положения';
@@ -40,12 +44,16 @@ function create(ctx,probe,changed){
         changed
     });
     function close(){
-        brake();buttons=[];open=false;park.stop();
+        brake();buttons=[];open=false;testing=false;notice='';park.stop();
         if(presets)presets.close();
         presets=null;
     }
     function select(id){
-        brake();buttons=[];
+        brake();buttons=[];notice='';
+        if(id==='input-test'&&!open){
+            open=true;testing=true;count=0;return;
+        }
+        if(testing&&id!=='manual-back'&&!/^(axis-[0-4]|owner-[01])$/.test(id))return;
         if(open&&id==='preset-open'&&!presets){
             presets=require('./seat-presets').create(index,presetGuard,changed,lock,parked);
             return;
@@ -73,10 +81,24 @@ function create(ctx,probe,changed){
     }
     function view(){
         if(!open)return null;
+        if(testing)return {index,zone,testing:true,enabled:false,
+            direction:contact?(contact.key==='check-plus'?1:-1):0,
+            reason:'Команды креслу отключены',detail:notice||'Коснитесь стрелки пальцем'};
         const s=control.status(), v=park.status();
         const why=s.blocked?'Нужна проверка остановки':reason();
+        const f=s.feedback;
+        const same=f&&f.index===index&&f.axis===drive.AXES[zone];
+        const detail=f&&(same||s.blocked)?f.text:'';
         return {zone,index,presets:presets&&presets.view(),gear:v.gear,speed:v.speed,direction:s.direction,
-            enabled:!why&&!s.cooldown,reason:why||s.message||'Удерживайте направление'};
+            enabled:!why&&!s.cooldown,reason:why||((!f||same)&&s.message)||'Удерживайте пальцем на экране',
+            detail:notice||(detail!==(why||s.message)?detail:'')};
+    }
+    function hint(key){
+        if(!open||presets||contact||control.status().running)return;
+        lastInput=key.indexOf('locked-')===0?2:1;
+        notice=key.indexOf('locked-')===0?'Кнопка недоступна · '+(++count):
+            'Коснитесь экрана пальцем · '+(++count);
+        changed();
     }
     function touch(phase,x,y){
         if(!open)return false;
@@ -85,9 +107,20 @@ function create(ctx,probe,changed){
             if(contact||control.status().running){brake();return true;}
             const t=buttons.find(inside);
             if(!t)return false;
+            if(testing){
+                if(/^check-/.test(t.key)){
+                    lastInput=3;
+                    contact=t;t.start=parking.time();
+                    notice='Касание '+(++count)+' · нажато';changed();
+                }
+                return true;
+            }
+            if(/^locked-/.test(t.key)||(!presets&&!view().enabled)){hint('locked-');return true;}
+            notice='';
             if(presets){
                 if(t.index===index&&presets.press(t.key,t.rev,t.full))contact=t;
             }else if(t.index===index&&t.zone===zone&&view().enabled){
+                lastInput=6;
                 contact=t;
                 if(!control.press(index,drive.AXES[zone],t.key==='hold-plus'?1:-1))contact=null;
             }
@@ -96,6 +129,12 @@ function create(ctx,probe,changed){
         if(!contact)return false;
         if(phase!==2||!inside(contact)){
             const commit=phase===3&&inside(contact);
+            if(testing){
+                const ms=Math.round(parking.time()-contact.start);
+                lastInput=commit?4:5;
+                notice='Касание '+count+(commit?' · отпущено':' · прервано')+' · '+ms+' мс';
+                contact=null;changed();return true;
+            }
             contact=null;
             if(presets){if(commit)presets.release();else presets.cancel();}
             else control.release();
@@ -103,7 +142,7 @@ function create(ctx,probe,changed){
         return true;
     }
     function bind(targets){
-        const keys=presets?/^hold-(confirm|recall)$/:/^hold-(plus|minus)$/;
+        const keys=testing?/^check-(plus|minus)$/:presets?/^hold-(confirm|recall)$/:/^(hold|locked)-(plus|minus)$/;
         const p=presets&&presets.view();
         buttons=targets.filter(t=>keys.test(t.key)).map(t=>Object.assign({index,zone,rev:p&&p.rev,full:p&&p.full},t));
     }
@@ -114,6 +153,10 @@ function create(ctx,probe,changed){
         if(!on)close();
         changed();
     });
-    return {view,select,touch,close,bind,brake,isOpen:()=>open};
+    function evidence(){
+        const c=control.status(),f=c.feedback;
+        return {input:lastInput,blocked:c.blocked,feedback:f};
+    }
+    return {view,select,touch,hint,close,bind,brake,evidence,isOpen:()=>open};
 }
 module.exports={create};

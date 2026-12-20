@@ -44,7 +44,7 @@ const TYPICAL = { oil: { drive: 4, idle: 1.5 }, coolant: { drive: 7, idle: 3 }, 
 const HIST = { oil: 1, coolant: 2, gearbox: 5 };   // a value's place in a hist entry
 const GEAR_HOT = 125;                      // deg C: ease off
 const GEAR_C = '#b98cff';                  // the gearbox's colour in the trend
-const TABS = ['Warm-up', 'Ready?', 'Cold starts', 'Drives'];
+const TABS = ['Прогрев', 'Показания', 'Холодные пуски', 'Поездки'];
 const P = { warm: 0, ready: 1, cold: 2, drives: 3 };
 const G0 = 9.80665, CONFIRM_MS = 5000;
 const KOMBI = 'de.bmw.infotainment.KombiIF', TPMS = 'de.bmw.infotainment.vehicle.TPMS';
@@ -107,7 +107,8 @@ mgu.run({
         const engine = new Engine({ settings, dataDir: ctx.dataDir, log: ctx.log });
         // the Ready? tab's other checks: 12 V charge and range as Live Data reads them, the outside temperature
         const x = { soc12: null, range: null, fuel: null, outside: null, p: {}, pt: {} };
-        const car = new Car(ctx, ['rpm', 'speed', 'temps', 'torque'], {
+        const inputs = require('./live')(ctx);
+        const car = new Car(inputs.context, ['rpm', 'speed', 'temps', 'torque'], {
             [Engine.SIGNAL[0]]: engine.handlers(),
             [CDS]: { statusBattery2: (v) => { const c = v && v.conditionBatteryChargingCondition; if (G.isNum(c) && c >= 0 && c <= 100) x.soc12 = c; } },
             [KOMBI]: { statusRangeTankStatus: (v) => {
@@ -151,12 +152,13 @@ mgu.run({
         let lastHist = 0, lastT = 0;
         // cool-down: hardS = seconds of hard use; needS = cool-down it asks for; cool = gentle seconds done
         let hardS = 0, needS = 0, cool = 0, doneAt = 0;
-        car.onSample((d, t) => {
+        car.onSample((sample, t) => {
+            const d = inputs.filter(sample);
             // sample times (the demo replays late steps with theirs) are wall-clock: a step back counts as no time,
             // and "cooled" times its 20 s on the steady clock
             const dt = lastT ? G.clamp(t - lastT, 0, 250) / 1000 : 0, m = mono(); lastT = t;
-            if (G.isNum(d.rpm)) {
-                const kw = G.isNum(d.torque) ? d.torque * d.rpm / 9549 : 0;
+            if (G.isNum(d.rpm) && d.rpm >= 300 && G.isNum(d.torque)) {
+                const kw = d.torque * d.rpm / 9549;
                 const hard = d.rpm > HARD_RPM || kw > HARD_KW;
                 const gentle = d.rpm < GENTLE_RPM && kw < GENTLE_KW;
                 if (hard) {
@@ -204,7 +206,8 @@ mgu.run({
         function eta(key, temp, target, d) {
             if (!G.isNum(temp)) return { state: 'none' };
             if (temp >= target) return { state: 'ready' };
-            if (G.isNum(d.rpm) && d.rpm < 300) return { state: 'off' };
+            if (!G.isNum(d.rpm) || !G.isNum(d.speed)) return { state: 'none' };
+            if (d.rpm < 300) return { state: 'off' };
             const m = measured(HIST[key]);
             const typ = TYPICAL[key][G.isNum(d.speed) && d.speed > 10 ? 'drive' : 'idle'];
             const w = G.clamp(m.span / 120000, 0, 1);
@@ -246,8 +249,8 @@ mgu.run({
         function etaRow(cv, t, y, label, e, target) {
             cv.text(label, 952, y, 22, t.dim, { font: 'bold', spacing: 0.3 });
             let big, col = t.text, right = '', unit = '';
-            if (e.state === 'ready') { big = 'Ready'; col = GO; }
-            else if (e.state === 'off') { big = 'Engine off'; col = t.dim; right = 'electric driving'; }
+            if (e.state === 'ready') { big = 'Порог достигнут'; col = GO; }
+            else if (e.state === 'off') { big = 'Engine off'; col = t.dim; right = ''; }
             else if (e.state === 'stalled') { big = 'Not warming'; col = t.warn; right = 'drive to warm up'; }
             else if (e.state === 'warming') { big = e.min > 60 ? '>60' : '~' + Math.max(1, Math.round(e.min)); unit = 'min'; }
             else { big = '--'; col = t.dim; }
@@ -263,7 +266,7 @@ mgu.run({
             const st = cs.stats(), pct = (n) => (st.starts ? Math.round(n * 100 / st.starts) + ' %' : '');
             const since = new Date(st.since), two = (n) => (n < 10 ? '0' : '') + n;
             [['Engine starts', st.starts, '', t.text], ['With cold oil', st.cold, 'under ' + Math.round(T(COLD_C)) + tU() + '  ' + pct(st.cold), t.cold],
-                ['Cold and revved', st.revved, 'past the safe rev limit  ' + pct(st.revved), t.warn]].forEach(([label, n, note, col], i) => {
+                ['Cold and revved', st.revved, 'выше расчётного порога  ' + pct(st.revved), t.warn]].forEach(([label, n, note, col], i) => {
                 const x = 24 + i * 523;
                 G.panel(cv, t, x, 44, 506, 180, null);
                 cv.text(label, x + 24, 86, 22, t.dim, { font: 'bold', spacing: 0.3 });
@@ -288,7 +291,7 @@ mgu.run({
             cv.text(label, 952, y, 22, t.dim, { font: 'bold', spacing: 0.3 });
             cv.text('target ' + Math.round(T(target)) + tU(), 952, y + 26, 20, t.dim);
             let big, col = t.text, unit = '';
-            if (e.state === 'ready') { big = 'Ready'; col = GO; }
+            if (e.state === 'ready') { big = 'Порог достигнут'; col = GO; }
             else if (e.state === 'off') { big = 'Engine off'; col = t.dim; }
             else if (e.state === 'stalled') { big = 'Not warming'; col = t.warn; }
             else if (e.state === 'warming') { big = e.min > 60 ? '>60' : '~' + Math.max(1, Math.round(e.min)); unit = 'min'; }
@@ -299,7 +302,7 @@ mgu.run({
         }
 
         function render() {
-            const t = ctx.theme(), d = car.data(), now = Date.now();
+            const t = ctx.theme(), d = inputs.filter(car.data()), now = Date.now();
             const cv = ctx.canvas(W, H).clear(t.bg);
             if (drives && page === P.drives) {
                 renderDrives(cv, t, d);
@@ -325,7 +328,7 @@ mgu.run({
                 // three gauges in the room of two: the oil (what matters most) gets the extra room below the page
                 gaugeSmall(cv, t, G.TOP, 144 + half, d.oil, 'Oil', warm);
                 gaugeSmall(cv, t, G.TOP + 161 + half, 144, d.coolant, 'Coolant', warmC);
-                gaugeSmall(cv, t, G.TOP + 322 + half, 145 - half, gb, 'Gearbox oil', warmG);
+                gaugeSmall(cv, t, G.TOP + 322 + half, 145 - half, gb, 'АКПП · ' + (gearbox.source() === 'EGS' ? 'EGS' : 'BasicDataSet'), warmG);
             } else {
                 gauge(cv, t, G.TOP, 225 + half, d.oil, 'Oil', warm);
                 gauge(cv, t, G.TOP + 242 + half, 225 - half, d.coolant, 'Coolant', warmC);
@@ -336,20 +339,22 @@ mgu.run({
             const lim = limit(d.oil);
             // ready: the oil warm, and the gearbox oil too where the car tells it
             const gbCold = hasGb && gb < warmG, gbHot = hasGb && gb > GEAR_HOT;
-            const ready = G.isNum(d.oil) && d.oil >= warm && !gbCold;
+            const ready = G.isNum(d.oil) && d.oil >= warm && d.oil < Ready.HOT.oil[0] && G.isNum(d.coolant) && d.coolant >= warmC && d.coolant < Ready.HOT.coolant[0] && hasGb && !gbCold && gb < Ready.HOT.gearbox[0];
             const hot = G.isNum(d.oil) && d.oil > 125;
-            const cooling = settings.get('cooldown') && needS > 0;
+            const cooling = settings.get('cooldown') && needS > 0 && G.isNum(d.rpm) && d.rpm >= 300 && G.isNum(d.torque);
             let st, col;
-            if (!G.isNum(d.oil)) { st = 'No oil temp'; col = t.dim; }
+            if (!G.isNum(d.oil)) { st = 'Нет данных масла'; col = t.dim; }
             else if (hot) { st = 'Oil hot - ease off'; col = t.crit; }
             else if (gbHot) { st = 'Gearbox hot - ease off'; col = t.crit; }
-            else if (cooling) { st = doneAt ? 'Cooled - OK to switch off' : 'Turbo cool-down'; col = doneAt ? GO : t.warn; }
-            else if (ready) { st = 'Ready'; col = GO; }
+            else if (cooling) { st = doneAt ? 'Расчётное время истекло' : 'Охлаждение · расчёт'; col = doneAt ? GO : t.warn; }
+            else if (!hasGb || !G.isNum(d.coolant)) { st = !hasGb ? 'Нет свежих данных АКПП' : 'Нет свежих данных ОЖ'; col = t.dim; }
+            else if (gb >= Ready.HOT.gearbox[0] || d.oil >= Ready.HOT.oil[0] || d.coolant >= Ready.HOT.coolant[0]) { st = 'Высокая температура'; col = t.warn; }
+            else if (ready) { st = 'Температуры в диапазоне'; col = GO; }
             else if (d.oil >= warm && gbCold) { st = 'Gearbox warming up'; col = t.warn; }
             else if (d.oil >= warm - 20) { st = 'Warming up'; col = t.warn; }
             else { st = 'Cold'; col = t.cold; }
             cv.roundRect(952, 70, 600, 60, 10, withAlpha(col, 0.22));
-            if (st === 'Ready') cv.roundRect(952, 70, 600, 60, 10, withAlpha(col, 0.15 + 0.1 * Math.sin(now / 400)));
+            if (ready && !cooling) cv.roundRect(952, 70, 600, 60, 10, withAlpha(col, 0.15 + 0.1 * Math.sin(now / 400)));
             cv.text(st, 1252, 114, st.length > 14 ? 30 : 38, col, { align: 'center', font: 'bold', spacing: 0.3 });
 
             if (cooling) {
@@ -371,20 +376,20 @@ mgu.run({
                 cv.roundRect(952, 303, 600, 12, 6, t.track);
                 if (f > 0) cv.rampRect(952, 303, Math.max(12, 600 * f), 12, 6, [t.warn, GO], 952, 600);
             } else if (hasGb) {
-                etaLine(cv, t, 166, 'Oil ready in', eta('oil', d.oil, warm, d), warm);
-                etaLine(cv, t, 226, 'Coolant ready in', eta('coolant', d.coolant, warmC, d), warmC);
-                etaLine(cv, t, 286, 'Gearbox ready in', eta('gearbox', gb, warmG, d), warmG);
+                etaLine(cv, t, 166, 'Масло · оценка', eta('oil', d.oil, warm, d), warm);
+                etaLine(cv, t, 226, 'ОЖ · оценка', eta('coolant', d.coolant, warmC, d), warmC);
+                etaLine(cv, t, 286, 'АКПП · оценка', eta('gearbox', gb, warmG, d), warmG);
             } else {
-                etaRow(cv, t, 170, 'Oil ready in', eta('oil', d.oil, warm, d), warm);
-                etaRow(cv, t, 255, 'Coolant ready in', eta('coolant', d.coolant, warmC, d), warmC);
+                etaRow(cv, t, 170, 'Масло · оценка', eta('oil', d.oil, warm, d), warm);
+                etaRow(cv, t, 255, 'ОЖ · оценка', eta('coolant', d.coolant, warmC, d), warmC);
             }
 
             // ---- safe rev limit (always) + trend
             const red = engine.redline(), fl = lim ? lim / red : 0;
-            cv.text('Safe rev limit', 952, 350, 22, t.dim, { font: 'bold', spacing: 0.3 });
+            cv.text('Обороты · расчёт без поправки Stage 1', 952, 350, 22, t.dim, { font: 'bold', spacing: 0.3 });
             cv.text(lim ? lim + ' rpm' : '---- rpm', 1552, 352, 26, ready ? GO : t.text, { align: 'right', font: 'bold' });
-            cv.roundRect(1160, 340, 230, 8, 4, t.track);
-            if (fl > 0) cv.roundRect(1160, 340, 230 * fl, 8, 4, ready ? GO : col);
+            cv.roundRect(952, 358, 600, 6, 3, t.track);
+            if (fl > 0) cv.roundRect(952, 358, 600 * fl, 6, 3, ready ? GO : col);
 
             // trend: last minutes (steady clock, see mono) + up to 5 min projected; nothing is drawn outside the graph
             // (it grows with the status panel where that goes on down to the screen's bottom)
@@ -395,8 +400,8 @@ mgu.run({
             const lo = 0, hi = 140;
             const X = (ts) => nowX - ((now0 - ts) / span) * (gw - 90), Y = (c) => gy + gh - (G.clamp(c, lo, hi) - lo) / (hi - lo) * gh;
             cv.fillRect(gx, gy - 20, 22, 4, t.oil || t.accent); cv.text('Oil', gx + 30, gy - 11, 20, t.dim, { font: 'bold' });
-            cv.fillRect(gx + 100, gy - 20, 22, 4, t.cold); cv.text('Coolant', gx + 130, gy - 11, 20, t.dim, { font: 'bold' });
-            if (hasGb) { cv.fillRect(gx + 250, gy - 20, 22, 4, GEAR_C); cv.text('Gearbox', gx + 280, gy - 11, 20, t.dim, { font: 'bold' }); }
+            cv.fillRect(gx + 100, gy - 20, 22, 4, t.cold); cv.text('ОЖ', gx + 130, gy - 11, 20, t.dim, { font: 'bold' });
+            if (hasGb) { cv.fillRect(gx + 250, gy - 20, 22, 4, GEAR_C); cv.text('АКПП', gx + 280, gy - 11, 20, t.dim, { font: 'bold' }); }
             cv.fillRect(gx, Y(warm), gw, 1, withAlpha(GO, 0.5));
             cv.text(String(Math.round(T(warm))), gx + gw + 4, Y(warm) + 7, 20, GO);
             cv.fillRect(nowX, gy, 1, gh, withAlpha(t.tick, 0.5));       // "now"
@@ -429,19 +434,19 @@ mgu.run({
         /** The state in a word or two and its colour, as the page's status line decides it (no gearbox-only states). */
         function widgetState(t, d) {
             const warm = settings.get('warmOil');
-            if (!G.isNum(d.oil)) return ['No oil temp', t.dim];
+            if (!G.isNum(d.oil)) return ['Нет данных масла', t.dim];
             if (d.oil > 125) return ['Oil hot', t.crit];
-            if (settings.get('cooldown') && needS > 0) return doneAt ? ['Cooled', GO] : ['Turbo cool-down', t.warn];
-            if (d.oil >= warm) return ['Ready', GO];
+            if (settings.get('cooldown') && needS > 0 && G.isNum(d.rpm) && d.rpm >= 300 && G.isNum(d.torque)) return doneAt ? ['Таймер истёк', t.dim] : ['Таймер турбины', t.warn];
+            if (d.oil >= warm) return ['Масло прогрето', GO];
             return d.oil >= warm - 20 ? ['Warming up', t.warn] : ['Cold', t.cold];
         }
         function readyText(d) {
             const e = eta('oil', d.oil, settings.get('warmOil'), d);
-            return e.state === 'ready' ? 'oil warm' : e.state === 'warming' ? 'ready in ~' + Math.max(1, Math.round(e.min)) + ' min'
+            return e.state === 'ready' ? 'oil warm' : e.state === 'warming' ? 'масло ~' + Math.max(1, Math.round(e.min)) + ' min'
                 : e.state === 'off' ? 'engine off' : e.state === 'stalled' ? 'not warming' : '';
         }
         function widgetCells(inst) {
-            const t = ctx.theme(), d = car.data(), on = !inst.big, st = widgetState(t, d), warm = settings.get('warmOil');
+            const t = ctx.theme(), d = inputs.filter(car.data()), on = !inst.big, st = widgetState(t, d), warm = settings.get('warmOil');
             const deg = (c) => (G.isNum(c) ? Math.round(T(c)) + tU() : '--');
             const cells = {
                 Title: [on ? 'Warm-Up' : '', 'Text'],
@@ -465,7 +470,7 @@ mgu.run({
             const sw0 = ctx.spec.startWidget || {};
             const [w, h] = sw0.size || [384, 256], key = w + 'x' + h;
             const cv = (wcan[key] = wcan[key] || new ScaledCanvas(w, h, sw0.scale || 1)).clear([0, 0, 0, 0]);
-            const t = ctx.theme(), d = car.data(), warm = settings.get('warmOil'), st = widgetState(t, d);
+            const t = ctx.theme(), d = inputs.filter(car.data()), warm = settings.get('warmOil'), st = widgetState(t, d);
             const safe = sw0.safe || [0.09, 0.1], sf = safe.length === 4 ? safe : [safe[0], safe[1], safe[0], safe[1]];
             const f = WIDGET_FIT[settings.get('widgetFit')] || WIDGET_FIT.large;
             const x0 = Math.round(w * (sf[0] + f[0])), x1 = w - Math.round(w * (sf[2] + f[2]));
@@ -492,7 +497,7 @@ mgu.run({
             };
             colm(x0, 'Coolant', G.isNum(d.coolant) ? Math.round(T(d.coolant)) + tU() : '--', G.isNum(d.coolant) ? t.text : t.dim);
             if (G.isNum(gb)) colm((x0 + x1) / 2, 'Gearbox', Math.round(T(gb)) + tU(), gb > GEAR_HOT ? t.crit : t.text, 'center');
-            colm(x1, 'Rev limit', lim ? lim + ' rpm' : '--', t.text, 'right');
+            colm(x1, 'Расчёт', lim ? lim + ' rpm' : '--', t.text, 'right');
             return cv.canvas;
         }
         if (ctx.widget) {
@@ -541,7 +546,7 @@ mgu.run({
             page = P.drives; dview = 3;
             if (!armed || Date.now() - armed > CONFIRM_MS) { armed = Date.now(); return render(); }
             armed = 0;
-            const label = settings.get('markLabel') || 'Other', d = car.data();
+            const label = settings.get('markLabel') || 'Other', d = inputs.filter(car.data());
             if (!drives.drives().length && d.demo) demoDrives.marks.push({ at: Date.now(), label, odo: null });
             else { drives.mark(label, bgd.v ? bgd.v.odo : null); ctx.log.info('warm-up: marked ' + label); }
             markSel = 0;
@@ -580,7 +585,7 @@ mgu.run({
             // ready in: the slowest of the cold ones, each from this page's own warm-up estimate
             const keys = { oil: [d.oil, set.warmOil], coolant: [d.coolant, set.warmCoolant], gearbox: [gearT(d), set.warmGearbox] };
             const etas = list.filter((c) => c.temp && c.state === 'cold').map((c) => eta(c.key, keys[c.key][0], keys[c.key][1], d)).filter((e) => e.state === 'warming').map((e) => e.min);
-            const cooling = settings.get('cooldown') && needS > 0;
+            const cooling = settings.get('cooldown') && needS > 0 && G.isNum(d.rpm) && d.rpm >= 300 && G.isNum(d.torque);
             Ready.draw(cv, t, { list, verdict: Ready.verdict(list), eta: etas.length ? Math.max.apply(null, etas) : null,
                 outside: d.demo ? 4 : x.outside, now, T, tU, power,
                 cool: cooling ? { left: Math.max(0, needS - cool), need: needS, done: cool } : null });

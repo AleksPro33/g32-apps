@@ -12,7 +12,7 @@
       "description": "Прогрев масла, антифриза и АКПП, охлаждение турбины и история поездок"
     }
   },
-  "version": "1.12.14",
+  "version": "1.12.15",
   "vendor": "custom",
   "loggingId": "OA9A",
   "iconGlyph": "temp",
@@ -447,26 +447,6 @@
         [
           "software",
           "Software"
-        ]
-      ]
-    },
-    {
-      "key": "demo",
-      "label": "Demo data",
-      "type": "choice",
-      "default": "auto",
-      "options": [
-        [
-          "auto",
-          "Auto"
-        ],
-        [
-          "on",
-          "Always"
-        ],
-        [
-          "off",
-          "Never"
         ]
       ]
     }

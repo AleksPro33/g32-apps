@@ -7,6 +7,12 @@ const MASSAGE = 'de.bmw.infotainment.misc.ComfortFunction2';
 // Optional legacy Climate field. A missing or unfamiliar mode is never manual.
 const MODE = 'statusACFunctionsAvailibility';
 const FIELDS = [];
+// Keep the front indices stable for the command and QR protocols.
+const REAR = ['DRR','PSR'].map((seat,side)=>({
+    side, rear:true, kind:'Подогрев', iface:CLIMATE,
+    name:'statusSeatHeating'+seat, key:'statusSeatHeater'+seat
+}));
+const FRESH_SECONDS = 6;
 function modes(value) {
     const list = flatten(value);
     return ['DR', 'PS'].map(side => {
@@ -106,7 +112,7 @@ function decode(f, value) {
 function create(signals, clock, visible) {
     const now = clock || Date.now;
     let observer = null;
-    let active = null, groups = [], rows = [], history = [], start = 0;
+    let active = null, groups = [], rows = [], rear = [], history = [], start = 0;
     let mode = null, serial = 0, checking = false, summary = false, epoch = 0;
     function resetCheck(on) {
         checking = on;
@@ -120,6 +126,7 @@ function create(signals, clock, visible) {
         if (group.iface === CLIMATE) { mode = null; epoch++; resetCheck(false); }
         for (const row of group.rows) {
             row.data = null;
+            row.previous = null;
             row.reason = row.missing ? 'Нет поля' : message;
         }
     }
@@ -140,13 +147,16 @@ function create(signals, clock, visible) {
         sync(group);
         if (group.offline || (group.sub && group.sub.error)) return;
         const data = decode(row.field, value), t = now();
-        if (row.data && (row.data.raw !== data.raw || row.data.label !== data.label)) {
+        if (row.data && row.data.known && data.known && row.data.level !== data.level &&
+            t >= row.time && t-row.time < FRESH_SECONDS*1000) row.previous = row.data.level;
+        if (!data.known || t < row.time || t-row.time >= FRESH_SECONDS*1000) row.previous = null;
+        if (!row.field.rear && row.data && (row.data.raw !== data.raw || row.data.label !== data.label)) {
             history.unshift({ field: row.field, from: row.data, to: data, sec: Math.floor((t - start) / 1000) });
             if (history.length > 6) history.pop();
         }
         // Only a new transition counts. Initial values and repeated polls do not.
-        if (checking && !row.field.pos && row.data && row.data.known && data.known &&
-            row.data.level !== data.level && t >= row.time && t - row.time < 15000) {
+        if (checking && !row.field.pos && !row.field.rear && row.data && row.data.known && data.known &&
+            row.data.level !== data.level && t >= row.time && t - row.time < FRESH_SECONDS*1000) {
             row.seen |= 1 << data.level;
         }
         row.seq = ++serial;
@@ -191,10 +201,12 @@ function create(signals, clock, visible) {
         history = [];
         mode = null; epoch++; checking = false; summary = false;
         start = now();
-        rows = FIELDS.map(field => ({ field, data: null, reason: 'Ожидание' }));
+        const blank = field => ({ field, data:null, previous:null, reason:'Ожидание' });
+        rows = FIELDS.map(blank);
+        rear = REAR.map(blank);
         if (!on) return;
         groups = [CLIMATE, MASSAGE].map(iface => ({
-            iface, rows: rows.filter(r => r.field.iface === iface), alive: true
+            iface, rows: rows.concat(rear).filter(r => r.field.iface === iface), alive: true
         }));
         groups.forEach(listen);
     }
@@ -204,19 +216,17 @@ function create(signals, clock, visible) {
         const climate = groups.find(g => g.iface === CLIMATE);
         const sub = climate && climate.sub;
         const online = !!(sub && !sub.error && sub.available === true);
-        return {
-            history, checking, summary, epoch, online,
-            modes: online && mode && t >= mode.at && t-mode.at < 6000 ? mode.values : [null,null],
-            rows: rows.map(r => {
-                const age = r.data ? Math.max(0, Math.floor((t - r.time) / 1000)) : null;
-                // Notification-only providers may stay quiet indefinitely.
-                // Keep the last reading on the detail page with its age.
-                const stale = age !== null && (t < r.time || age >= 15);
-                const reason = r.reason === 'Ожидание' && t - start >= 8000 ? 'Нет данных' : r.reason;
-                return { field: r.field, age, seq: r.seq, seen: r.seen || 0, data: r.data, stale,
-                    label: stale ? 'Нет обновлений' : r.data ? r.data.label : reason };
-            })
-        };
+        const modeAge = online && mode && t >= mode.at ? Math.floor((t-mode.at)/1000) : null;
+        function view(r) {
+            const age = r.data ? Math.max(0,Math.floor((t-r.time)/1000)) : null;
+            const stale = age !== null && (t < r.time || age >= FRESH_SECONDS);
+            const reason = r.reason === 'Ожидание' && t-start >= 8000 ? 'Нет данных' : r.reason;
+            return {field:r.field,age,seq:r.seq,previous:stale?null:r.previous,seen:r.seen||0,data:r.data,stale,
+                label:stale?'Нет обновлений':r.data?r.data.label:reason};
+        }
+        return { history, checking, summary, epoch, online, modeAge,
+            modes:modeAge!==null && modeAge<FRESH_SECONDS ? mode.values : [null,null],
+            rows:rows.map(view), rear:rear.map(view) };
     }
     show(visible !== false);
     return { show, snapshot, resetCheck,
@@ -233,4 +243,4 @@ function create(signals, clock, visible) {
         restart() { if (active) { show(false); show(true); } } };
 }
 
-module.exports = { create, decode, FIELDS, MODE, modes };
+module.exports = { create, decode, FIELDS, REAR, FRESH_SECONDS, MODE, modes };

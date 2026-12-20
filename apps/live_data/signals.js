@@ -248,10 +248,10 @@ class Flow {
         }
         this.last = { raw, t };
     }
-    /** counts a second now (0 once the signal stopped changing for 3 s: engine off) */
+    /** A silent feed does not establish zero consumption. */
     rateAt(now) {
         if (!this.last) return null;
-        if (now - this.last.t > 3000) return 0;
+        if (now < this.last.t || now - this.last.t > 3000 || !this.rateT || now < this.rateT || now - this.rateT > 3000) return null;
         return this.rate;
     }
     lph(now) { const r = this.rateAt(now); return r === null || !this.k ? null : r * this.k; }

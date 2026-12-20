@@ -9,7 +9,7 @@ const buttons=['Сигналы','Приводы','Оснащение','Упра�
 const codes=new WeakMap();
 function drawCode(cv,data) {
     if(!codes.has(data))codes.set(data,qr.encode(Buffer.from(report.encode(data),'ascii'),{ecl:'M'}));
-    const q=codes.get(data),step=7/.915,w=(q.size+8)*step,x=329-w/2,y=322-w/2;
+    const q=codes.get(data),step=Math.min(7,Math.floor(344/(q.size+8)))/.915,w=(q.size+8)*step,x=329-w/2,y=322-w/2;
     cv.fillRect(x,y,w,w,'#ffffff');
     for(let v=0;v<q.size;v++)for(let u=0;u<q.size;u++){
         if(!q.get(u,v))continue;
@@ -123,7 +123,8 @@ function draw(cv,view,tab) {
         drawCode(cv,d);
         text('Отчёт о проверке',620,202,36);
         text(catalog[d.catalog],620,252,26,ok?green:amber);
-        text('Ответов по сигналам   '+d.seen.filter(Boolean).length+' из 14',620,295,26,blue);
+        text('Передние сигналы   '+d.seen.filter(Boolean).length+' из 14',620,292,25,blue);
+        text('Задний подогрев и последняя попытка включены в отчёт.',620,327,22,grey);
         text('Сфотографируйте код целиком и пришлите в чат.',620,357,26);
         text('Внутри только результаты проверки. Без VIN,',620,410,24,grey);
         text('координат и положений кресел. Отправки в сеть нет.',620,446,24,grey);

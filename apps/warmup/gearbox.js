@@ -25,12 +25,12 @@ const MIN = -40, MAX = 160, MOVE = 1;
 class Moving {
     constructor(sure) { this.sure = !!sure; this.first = null; this.moved = this.sure; this.v = null; this.at = 0; }
     put(v, now) {
-        if (typeof v !== 'number' || !isFinite(v) || v < MIN || v > MAX) return;
+        if (typeof v !== 'number' || !isFinite(v) || v < MIN || v > MAX) { this.v = null; return; }
         if (this.first === null) this.first = v;
         if (Math.abs(v - this.first) >= MOVE) this.moved = true;
         this.v = v; this.at = now;
     }
-    get(now) { return this.moved && this.v !== null && now - this.at < FRESH_MS ? this.v : null; }
+    get(now) { return this.moved && this.v !== null && now >= this.at && now - this.at < FRESH_MS ? this.v : null; }
 }
 
 class Gearbox {
@@ -47,7 +47,7 @@ class Gearbox {
             signals.watch('de.bmw.infrastructure.analytics.BasicDataSet', '1', {
                 basicDataSet: (v) => {
                     const raw = v && v.valueTemperatureTransmissionOil;
-                    if (typeof raw === 'number' && raw !== 255) this.sig.put(raw - 48, Date.now());
+                    this.sig.put(Number.isInteger(raw) && raw !== 255 ? raw - 48 : null, Date.now());
                     this._once('signal', 'gearbox: BasicDataSet oil ' + raw);
                 },
             }, this.log).then((s) => this.log.info('gearbox: signal ' + (s && s.error ? 'error: ' + s.error : 'subscribed')))

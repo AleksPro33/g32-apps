@@ -29,34 +29,34 @@ function temp(key, label, v, warm) {
     const [check, hot] = HOT[key];
     const zones = [{ from: -40, to: warm, color: 'cold' }, { from: warm, to: check, color: 'go' }, { from: check, to: hot, color: 'warn' }, { from: hot, to: 160, color: 'crit' }];
     const base = { key, label, value: v, unit: 'C', scale: [0, 150], zones, temp: true, warm };
-    if (!isNum(v)) return Object.assign(base, { state: 'none', text: 'not sent by this car yet' });
+    if (!isNum(v)) return Object.assign(base, { state: 'none', text: 'Нет свежих данных' });
     if (v < warm) return Object.assign(base, { state: 'cold', text: 'warming up' });
     if (v >= hot) return Object.assign(base, { state: 'hot', text: 'too hot: drive gently' });
     if (v >= check) return Object.assign(base, { state: 'check', text: 'hot: keep an eye on it' });
-    return Object.assign(base, { state: 'ok', text: 'warm, ready' });
+    return Object.assign(base, { state: 'ok', text: 'В диапазоне' });
 }
 
 function checks(s, set) {
     const out = [
         temp('oil', 'Engine oil', s.oil, set.warmOil),
-        temp('coolant', 'Coolant', s.coolant, set.warmCoolant),
+        temp('coolant', 'ОЖ двигателя', s.coolant, set.warmCoolant),
         temp('gearbox', 'Gearbox oil', s.gearbox, set.warmGearbox),
     ];
     const b = s.soc12;
     out.push({ key: 'battery', label: '12 V battery', value: b, unit: '%', scale: [0, 100],
         zones: [{ from: 0, to: 50, color: 'crit' }, { from: 50, to: 70, color: 'warn' }, { from: 70, to: 100, color: 'go' }],
         state: !isNum(b) ? 'none' : b < 70 ? 'check' : 'ok',
-        text: !isNum(b) ? 'not sent by this car yet' : b < 50 ? 'low charge: a long drive charges it' : b < 70 ? 'charge is a little low' : 'charged' });
+        text: !isNum(b) ? 'Нет свежих данных' : b < 50 ? 'low charge: a long drive charges it' : b < 70 ? 'charge is a little low' : 'charged' });
     const r = s.range;
     out.push({ key: 'fuel', label: 'Fuel', value: r, unit: 'km', scale: [0, 800],
         zones: [{ from: 0, to: 80, color: 'crit' }, { from: 80, to: 150, color: 'warn' }, { from: 150, to: 800, color: 'go' }],
         state: !isNum(r) ? 'none' : r < 150 ? 'check' : 'ok',
-        text: !isNum(r) ? 'not sent by this car yet' : (r < 80 ? 'fill up soon' : r < 150 ? 'under 150 km left' : 'range left') + (isNum(s.fuel) ? ', ' + Math.round(s.fuel) + ' l in the tank' : '') });
+        text: !isNum(r) ? 'Нет свежих данных' : (r < 80 ? 'fill up soon' : r < 150 ? 'under 150 km left' : 'range left') + (isNum(s.fuel) ? ', ' + Math.round(s.fuel) + ' l in the tank' : '') });
     const ty = s.tyres || {}, lo = ty.lowest;
     out.push({ key: 'tyres', label: 'Tyre pressure', value: isNum(lo) ? Math.round(lo * 100) : null, unit: '%', scale: [70, 110],
         zones: [{ from: 70, to: 90, color: 'crit' }, { from: 90, to: 95, color: 'warn' }, { from: 95, to: 110, color: 'go' }],
         state: !isNum(lo) ? 'none' : lo < 0.95 ? 'check' : 'ok',
-        text: !isNum(lo) ? 'not sent by this car yet' : (lo < 0.9 ? 'low: ' : lo < 0.95 ? 'a little low: ' : 'at target, lowest: ') + (ty.which || '') });
+        text: !isNum(lo) ? 'Нет свежих данных' : (lo < 0.9 ? 'low: ' : lo < 0.95 ? 'a little low: ' : 'at target, lowest: ') + (ty.which || '') });
     return out;
 }
 
@@ -66,10 +66,12 @@ function verdict(list) {
     const hot = temps.filter((c) => c.state === 'hot'), cold = temps.filter((c) => c.state === 'cold');
     const names = (l) => l.map((c) => c.label.toLowerCase()).join(' and ');
     const be = (l) => (l.length > 1 ? ' are' : ' is');
-    if (!seen.length) return { word: 'No data', state: 'none', why: 'The car has not sent any temperature yet.', notes };
+    if (!seen.length) return { word: 'Нет данных', state: 'none', why: 'Нет свежих температур масла, ОЖ и АКПП.', notes };
     if (hot.length) return { word: 'Too hot', state: 'hot', why: 'The ' + names(hot) + be(hot) + ' too hot. Drive gently until it comes down.', notes };
     if (cold.length) return { word: 'Not yet', state: 'cold', why: 'The ' + names(cold) + be(cold) + ' still cold. Keep it gentle: no full throttle, no high revs.', notes };
-    return { word: 'Ready', state: 'ok', why: 'Everything the car sends is warm. It is ready for harder driving.', notes };
+    if (temps.some(c => c.state === 'check')) return { word: 'Внимание', state: 'check', why: 'Повышенная температура. Проверьте показания.', notes };
+    if (seen.length !== 3) return { word: 'Нет данных', state: 'none', why: 'Нужны свежие температуры масла, ОЖ и АКПП.', notes };
+    return { word: 'В норме', state: 'ok', why: 'Три температуры в заданных пределах. Расчёт без поправки на Stage 1.', notes };
 }
 
 /* ---------------- drawing ---------------- */
@@ -108,9 +110,9 @@ function band(cv, t, x, y, w, h, c, v, T) {
 /** The cool-down: seconds left as a big number, a bar, and rpm and power over the last 3 minutes. */
 function cooldown(cv, t, x, y, w, s) {
     const c = s.cool, left = Math.max(0, Math.ceil(c.left));
-    cv.text('After a hard drive', x, y, 15, t.warn, { font: 'bold', spacing: 0.3 });
+    cv.text('Охлаждение · расчёт', x, y, 15, t.warn, { font: 'bold', spacing: 0.3 });
     const lw = cv.text(String(left), x, y + 46, 40, left ? t.text : GO, { font: 'num' }) || 40;
-    cv.text(left ? 's of gentle driving before switching off' : 's: cooled, ok to switch off', x + 8 + lw, y + 46, 16, t.dim);
+    cv.text(left ? 'с по расчёту' : 'с · таймер истёк', x + 8 + lw, y + 46, 16, t.dim);
     const f = c.need ? G.clamp(c.done / c.need, 0, 1) : 1;
     cv.roundRect(x, y + 58, w, 8, 4, t.track);
     if (f > 0) cv.roundRect(x, y + 58, Math.max(8, w * f), 8, 4, GO);
@@ -131,7 +133,7 @@ function draw(cv, t, s) {
     let y = 172;
     wrap(cv, vd.why, 18, 392).forEach((l) => { cv.text(l, 48, y, 18, t.text); y += 24; });
     if (isNum(s.eta) && vd.state === 'cold') {
-        cv.text('Ready in about ' + Math.max(1, Math.round(s.eta)) + ' min', 48, y + 8, 16, t.text, { font: 'bold', spacing: 0.3 });
+        cv.text('Прогноз до порога ~' + Math.max(1, Math.round(s.eta)) + ' min', 48, y + 8, 16, t.text, { font: 'bold', spacing: 0.3 });
         y += 30;
     }
     if (vd.notes.length) {
@@ -148,7 +150,7 @@ function draw(cv, t, s) {
     s.list.forEach((c, i) => {
         const x = W0 + (i % 3) * (cw + gap), yy = 44 + Math.floor(i / 3) * (ch + 16), sc = stateCol(t, c.state);
         G.panel(cv, t, x, yy, cw, ch, c.label);
-        const word = c.temp && c.state === 'ok' ? 'Ready' : c.temp && c.state === 'check' ? 'Hot' : PILL[c.state];
+        const word = c.temp && c.state === 'ok' ? 'В норме' : c.temp && c.state === 'check' ? 'Hot' : PILL[c.state];
         G.pill(cv, t, x + cw - 120, yy + 14, 104, 28, word, { color: sc, size: 15, spacing: 0.3 });
         const val = c.temp ? s.T(c.value) : c.value, unit = c.temp ? s.tU() : c.unit;
         const vw = cv.text(isNum(val) ? String(Math.round(val)) : '--', x + 20, yy + 104, 52, isNum(val) ? t.text : t.dim, { font: 'num' }) || 60;

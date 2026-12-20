@@ -23,7 +23,7 @@
  */
 const END_MS = 10 * 60000;          // engine off and standing this long: the trip is over
 const KEEP = 5, DAYS = 31;
-const PRICE = 1.8;                  // the fuel price a new install starts with (a litre, in Settings' currency)
+const PRICE = 0;                    // no cost until a price is entered
 const MAX_DT = 5000;                // a longer gap between two samples isn't counted (the app was held up)
 const DAY = 86400000;
 
@@ -33,16 +33,19 @@ const isNum = (x) => typeof x === 'number' && isFinite(x);
 const num = (x) => (isNum(x) ? x : null);
 const round = (x, d) => Math.round(x * Math.pow(10, d)) / Math.pow(10, d);
 /** a total: its trips, km, litres, the cost of the litres that had a price, the litres that had none (lNp) */
-const blank = () => ({ n: 0, km: 0, l: 0, cost: 0, lNp: 0 });
-const SUMS = ['n', 'km', 'l', 'cost', 'lNp'];
+const blank = () => ({ n: 0, km: 0, l: 0, cost: 0, lNp: 0, missing: 0, unknownCost: 0 });
+const SUMS = ['n', 'km', 'l', 'cost', 'lNp', 'missing', 'unknownCost'];
+const hasFuel = (tr) => !!tr && (tr.l > 0 || !!(tr.src && Object.keys(tr.src).length));
 const valid = (tr) => tr && isNum(tr.start) && isNum(tr.end) && isNum(tr.km) && isNum(tr.l);
 function add(a, tr) {
     a.n++; a.km += tr.km; a.l += tr.l;
+    if (!hasFuel(tr)) a.missing++;
+    if (tr.unknownCost) a.unknownCost++;
     if (tr.price) a.cost += tr.l * tr.price; else a.lNp += tr.l;
 }
 
 class Trips {
-    constructor(saved) {
+    constructor(saved, currency) {
         const s = saved && typeof saved === 'object' ? saved : {};
         this.cur = s.cur && isNum(s.cur.start) && isNum(s.cur.end) ? Object.assign({ src: {} }, s.cur) : null;
         this.trips = Array.isArray(s.trips) ? s.trips.filter(valid).slice(-KEEP) : [];
@@ -50,6 +53,15 @@ class Trips {
         if (s.days && typeof s.days === 'object') Object.keys(s.days).forEach((k) => { if (/^\d{4}-\d\d-\d\d$/.test(k)) this.days[k] = Object.assign(blank(), s.days[k]); });
         this.all = Object.assign(blank(), { since: null }, s.all && typeof s.all === 'object' ? s.all : {});
         this.price = isNum(s.price) ? Math.max(0, s.price) : PRICE;      // (none saved yet: the default)
+        // v1 stored the foreign default without a currency. Keep historical records,
+        // suppress ambiguous totals rather than trying to reprice old litres.
+        if (s.v !== 2 && (currency || 'RUB') === 'RUB') {
+            if (this.price === 1.8) this.price = 0;
+            this.trips = this.trips.map((tr) => tr.price === 1.8 ? Object.assign({}, tr, { unknownCost: true }) : tr);
+            [this.all].concat(Object.keys(this.days).map((k) => this.days[k])).forEach((a) => {
+                if (a.cost > 0) a.unknownCost = 1;
+            });
+        }
         this.last = null;           // when the last sample came (not saved: after a restart nothing is counted over the gap)
         this.ver = 0;               // changes with every sample counted
     }
@@ -111,6 +123,7 @@ class Trips {
     setPrice(p) { this.price = isNum(p) && p > 0 ? round(p, 2) : 0; this.ver++; }
     /** what a trip cost: its own price, else the price now; null without either */
     cost(tr) {
+        if (!hasFuel(tr) || tr.unknownCost) return null;
         const p = tr && (tr.price || this.price);
         return p ? tr.l * p : null;
     }
@@ -127,13 +140,15 @@ class Trips {
         const c = this.cur;
         if (c && kind !== 'last' && (kind === 'all' || dayKey(c.start) >= from)) {
             out.n++; out.km += c.km; out.l += c.l; out.lNp += c.l;      // the trip going on: at the price now
+            if (!hasFuel(c)) out.missing++;
         }
         const cost = out.cost + (this.price ? out.lNp * this.price : 0);
-        return { n: out.n, km: out.km, l: out.l, cost: out.lNp > 1e-9 && !this.price ? null : cost };
+        return { n: out.n, km: out.km, l: out.missing ? null : out.l,
+            cost: out.missing || out.unknownCost || (out.lNp > 1e-9 && !this.price) ? null : cost };
     }
 
     toJSON() {
-        return { v: 1, price: this.price, cur: this.cur, trips: this.trips, days: this.days, all: this.all };
+        return { v: 2, price: this.price, cur: this.cur, trips: this.trips, days: this.days, all: this.all };
     }
 }
 
@@ -163,4 +178,4 @@ class Counts {
 /** l/100 km of a distance and its fuel, null below 1 km */
 const per100 = (km, l) => (km >= 1 ? l / km * 100 : null);
 
-module.exports = { Trips, Counts, END_MS, KEEP, DAYS, PRICE, dayKey, per100 };
+module.exports = { Trips, Counts, END_MS, KEEP, DAYS, PRICE, dayKey, per100, hasFuel };

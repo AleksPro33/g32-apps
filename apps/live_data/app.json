@@ -12,7 +12,7 @@
       "description": "Живые датчики блоков, поездки с расходом в рублях и экраны приборов"
     }
   },
-  "version": "1.2.21",
+  "version": "1.2.22",
   "vendor": "custom",
   "loggingId": "OA9D",
   "iconGlyph": "gauge",
@@ -756,21 +756,17 @@
     },
     {
       "key": "demo",
-      "label": "Demo data",
+      "label": "Демонстрационные данные",
       "type": "choice",
-      "default": "auto",
+      "default": "off",
       "options": [
         [
-          "auto",
-          "Auto"
-        ],
-        [
           "on",
-          "Always"
+          "Включить DEMO"
         ],
         [
           "off",
-          "Never"
+          "Только автомобиль"
         ]
       ]
     }

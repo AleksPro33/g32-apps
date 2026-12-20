@@ -1,0 +1,288 @@
+'use strict';
+// Run the staged MGU client with a virtual monotonic clock. Neither the
+// transport nor the clock below are part of the build.
+const assert=require('assert'),path=require('path'),fs=require('fs'),vm=require('vm');
+const EventEmitter=require('events');
+const {sample}=require('./comfort');
+const dir=path.join(process.env.TEST_APP||path.resolve(__dirname,'../dist/g32_comfort'),'source/javascript');
+const app=name=>require(path.join(dir,name));
+const real=app('drive-control'),probe=app('comfort-probe');
+const names=['SLV','SHV','LNV','SNV','KHV'];
+const seats=['driver','passenger'];
+assert.deepStrictEqual(real.AXES,names);
+const closed=real.create({guard:()=>false,changed(){},connect(){throw Error('Live connection');}});
+for(let i=0;i<2;i++)for(const axis of names)for(const d of [-1,1]){
+    assert.strictEqual(real.allowed(i,axis),true);
+    assert.strictEqual(closed.press(i,axis,d),false);
+}
+for(const i of [0,1])for(const axis of ['STV','LBV','LKV','wheel','__proto__'])assert(!real.allowed(i,axis));
+function payload(){
+    const msg=sample(),s=msg.state.seats;
+    s.axes.passenger=names.slice();
+    s.hall.passenger=true;
+    s.pos.passenger={SHV:23000,SLV:24000,LNV:25000,SNV:26000,KHV:27000};
+    return msg;
+}
+class Socket extends EventEmitter{
+    constructor(){super();this.frames=[];this.writable=true;}
+    setEncoding(e){assert.strictEqual(e,'utf8');}
+    write(s){assert(!this.destroyed);assert(s.endsWith('\n'));this.frames.push(JSON.parse(s));return true;}
+    end(s,fn){this.write(s);fn();}
+    destroy(){this.destroyed=true;this.emit('close');}
+    data(v){this.emit('data',JSON.stringify(v)+'\n');}
+}
+function bench(){
+    let now=0,timer=0,ok=true;
+    const queue=new Map(),sockets=[], clock=()=>now;
+    const profile=app('drive-policy');
+    const sandbox={
+        module:{exports:{}},
+        setTimeout(fn,t){queue.set(++timer,{fn,at:now+t});return timer;},
+        clearTimeout(n){queue.delete(n);},
+        require(id){
+            if(id==='net')return {createConnection(address){
+                assert.strictEqual(address,probe.SOCKET);
+                const sock=new Socket();sockets.push(sock);return sock;
+            }};
+            if(id==='./drive-policy')return profile;
+            if(id==='./comfort-probe')return probe;
+            if(id==='./parking')return {time:clock};
+            throw Error(id);
+        }
+    };
+    function load(name,external){
+        const m={exports:{}};
+        vm.runInNewContext(fs.readFileSync(path.join(dir,name+'.js'),'utf8'),
+            Object.assign({},sandbox,{module:m,require:external||sandbox.require}),{filename:name});
+        return m.exports;
+    }
+    const driver=load('drive-control');
+    const control=driver.create({guard:()=>ok,changed(){}});
+    function advance(t){
+        const end=now+t;
+        for(;;){
+            const q=Array.from(queue.entries()).sort((a,b)=>a[1].at-b[1].at)[0];
+            if(!q||q[1].at>end)break;
+            now=q[1].at;queue.delete(q[0]);q[1].fn();
+        }
+        now=end;
+    }
+    return {control,driver,advance,load,clock,sockets,profile,deny:()=>{ok=false;},
+        get socket(){return sockets[sockets.length-1];}};
+}
+const jog=(s,a,d)=>({op:'jog',seat:seats[s],axis:names[a],dir:d});
+const stop={op:'stop'};
+function negative(){
+    for(const args of [[2,'SLV',1],[0,'STV',1],[0,'SHV',0],[0,'SLV',-2],[1,'wheel',1]]){
+        const b=bench();assert(!b.control.press(...args));assert(!b.socket);
+    }
+    for(const cause of ['release','timeout','late','busy','broken','refused','missing','missingParkFlag','noSensor','duplicate','unsafe','oversized']){
+        const b=bench(),c=b.control;
+        assert(c.press(0,'SLV',1));
+        const s=b.socket,packet=payload();
+        if(cause==='release'){s.data(packet);b.advance(179);c.release();}
+        if(cause==='late'){c.release();s.data(packet);}
+        if(cause==='busy'){packet.state.seats.job='exit';s.data(packet);}
+        if(cause==='broken')s.emit('data','{}\n');
+        if(cause==='refused')s.emit('error',new Error('denied'));
+        if(cause==='missing'){packet.state.seats.axes.driver=[];s.data(packet);}
+        if(cause==='missingParkFlag'){packet.state.parked=null;s.data(packet);}
+        if(cause==='noSensor'){packet.state.seats.hall.driver=false;packet.state.seats.pos.driver={};s.data(packet);}
+        if(cause==='duplicate'){s.data(packet);assert(!c.press(1,'SHV',1));}
+        if(cause==='unsafe'){s.data(packet);b.deny();}
+        if(cause==='oversized')s.emit('data','x'.repeat(65537));
+        b.advance(1500);
+        assert(s.destroyed,cause);assert.deepStrictEqual(s.frames,[],cause);assert(!c.status().running);
+    }
+    for(const cause of ['release','stale','denied','limit','job','otherSeat','failed','disconnect','cancel','otherAxis','malformed']){
+        const b=bench(),c=b.control;
+        c.press(0,'SLV',-1);
+        const s=b.socket,packet=payload();
+        const data=JSON.stringify(packet);
+        s.emit('data',data.slice(0,40));s.emit('data',data.slice(40)+'\n');
+        b.advance(180);
+        assert.deepStrictEqual(s.frames,[jog(0,0,-1)],cause);
+        const a=packet.state.seats;
+        a.moving={seat:'driver',axis:'SLV'};
+        if(cause==='release')c.release();
+        if(cause==='denied')b.deny();
+        if(cause==='cancel')c.cancel();
+        if(cause==='job'){a.job='exit';s.data(packet);}
+        if(cause==='otherSeat'){a.moving.seat='passenger';s.data(packet);}
+        if(cause==='otherAxis'){a.moving.axis='SHV';s.data(packet);}
+        if(cause==='failed'){a.failed={why:'error'};s.data(packet);}
+        if(cause==='disconnect')s.destroy();
+        if(cause==='malformed')s.emit('data','?\n');
+        if(cause==='limit'){
+            for(let i=0;i<3;i++){b.advance(190);s.data(packet);}
+            assert(c.status().running);b.advance(30);assert(!c.status().running);
+        }
+        b.advance(3000);assert(!c.status().running);assert(s.destroyed);
+        const skip=['otherAxis','otherSeat','job','disconnect'].includes(cause);
+        assert.deepStrictEqual(s.frames,skip?[jog(0,0,-1)]:[jog(0,0,-1),stop],cause);
+        assert.strictEqual(b.sockets.length,1);
+    }
+}
+function feedbackBench(){
+    for(const flags of [{pre:{passenger:true}},{roomOut:true},{failed:{why:'error'}}]){
+        const b=bench(),c=b.control,m=payload();
+        Object.assign(m.state.seats,flags);
+        assert(c.press(1,'SHV',1));
+        b.socket.data(m);b.advance(1000);
+        assert.strictEqual(c.status().feedback.outcome,flags.failed?'fault':'returning');
+        assert.deepStrictEqual(b.socket.frames,[]);
+    }
+    for(const mode of ['short','early','initial','silent','noMotion','reported','changed','lost']){
+        const b=bench(),c=b.control,m=payload(),s=m.state.seats;
+        assert(c.press(1,'SHV',1));
+        if(mode!=='initial'&&mode!=='early')b.socket.data(m);
+        if(mode==='short'||mode==='early'){b.advance(100);c.release();}
+        else if(mode==='initial')b.advance(360);
+        else {
+            b.advance(180);
+            if(mode==='silent')b.advance(400);
+            if(mode==='lost')b.socket.destroy();
+            if(mode==='reported'||mode==='changed'){
+                s.moving={seat:'passenger',axis:'SHV'};
+                if(mode==='changed')s.pos.passenger.SHV++;
+                else s.pos.driver.SHV++;
+                b.socket.data(m);
+            }
+            c.release();
+        }
+        const state=c.status(), f=state.feedback;
+        assert.strictEqual(f.index,1);assert.strictEqual(f.axis,'SHV');
+        const expected={short:'Короткое касание',early:'Отпущено до ответа',initial:'Comfort не ответил',
+            silent:'Нет ответа после команды',noMotion:'Движение не подтверждено',
+            reported:'Движение заявлено',changed:'Показание датчика изменилось',lost:'Связь с Comfort потеряна'};
+        assert(f.text.startsWith(expected[mode]),mode);
+        assert.strictEqual(state.blocked,mode==='silent'||mode==='lost');
+        assert.strictEqual(b.socket.frames.length,['short','early','initial'].includes(mode)?0:mode==='lost'?1:2);
+        b.advance(2000);
+        if(state.blocked)assert(!c.press(1,'SHV',1));
+        else {assert(c.press(1,'SHV',1));assert.strictEqual(c.status().feedback,null);c.release();}
+    }
+}
+async function uiBench(){
+    const b=bench();
+    const parking=b.load('parking',require);
+    const screen=b.load('drive-screen',id=>id==='./drive-control'?b.driver:{
+        time:b.clock,monitor:(s,fn)=>parking.monitor(s,fn,b.clock)
+    });
+    const inputs={},subscriptions=[];
+    let panic,focus,own=true;
+    const ctx={signals:{async watch(iface,instance,fields){
+        Object.assign(inputs,fields);
+        const sub={available:true,shutdown(){sub.closed=true;}};
+        subscriptions.push(sub);return sub;
+    }},display:{own:()=>own,active:()=>true},ui:{isVisible:()=>true,hasFocus:()=>true,onFocus(fn){focus=fn;}},
+        onPanic(fn){panic=fn;}};
+    const msg=payload(),s=msg.state.seats;
+    const snapshot={state:'snapshot',sides:seats.map(k=>probe.side(s,k))};
+    const page=screen.create(ctx,{snapshot:()=>snapshot},()=>{});
+    const ui=app('interface'),review=ui.createReview();
+    const {Recorder,play}=app('kit/record');
+    const {Canvas}=app('kit/canvas');
+    const gallery=path.resolve(__dirname,'../preview/mgu-090');
+    if(!fs.existsSync(gallery))fs.mkdirSync(gallery);
+    review.act('page-1');
+    const render=file=>{
+        const r=new Recorder(1600,520);
+        const live={rows:[],comfort:snapshot,manual:page.view()};
+        const view=review.render(ui.surface(r,0),live);
+        if(file){
+            const cv=new Canvas(1600,520).clear('#070e18');
+            play(r.words(),cv);
+            cv.fillRect(0,0,1600,36,'#18314f');
+            cv.text('СТЕНД   ·   КОМФОРТ G32   /   0.9.0',62,26,23,'#78caff',{font:'label',literal:true});
+            cv.text('Имитатор Comfort    ·    Без автомобиля',1538,26,23,'#ffca87',{font:'label',literal:true,align:'right'});
+            fs.writeFileSync(path.join(gallery,file+'.png'),cv.png());
+        }
+        const buttons=view.hits.filter(h=>h.id.startsWith('hold-')).map(t=>Object.assign({key:t.id},t));
+        page.bind(buttons);
+        return buttons;
+    };
+    const signal=(g='P',speed=0)=>{
+        inputs.statusGearboxDrive({statusActualStageDrive:g});
+        inputs.statusCarSpeed2({speedVehicleCentreOfGravity:speed});
+    };
+    function fresh(){
+        signal();for(let i=0;i<4;i++){b.advance(500);signal();}
+    }
+    page.select('manual');await new Promise(setImmediate);
+    assert(page.view().enabled);
+    for(const stage of ['N','R','D','N_OR_P',2,3,4,null]){
+        signal(stage);assert(page.view().enabled);
+    }
+    for(const speed of [1,-1,65535,'0',null]){
+        signal(1,speed);assert(page.view().enabled);
+    }
+    fresh();assert(page.view().enabled);
+    b.advance(801);assert(page.view().enabled);
+    fresh();own=false;assert(!page.view().enabled);own=true;
+    const expected=[['Назад','Вперёд'],['Ниже','Выше'],['Назад','Вперёд'],['Ниже','Выше'],['Ниже','Выше']];
+    let n=0;
+    for(let i=0;i<2;i++)for(let a=0;a<5;a++)for(const d of [-1,1]){
+        page.select('owner-'+i);page.select('axis-'+a);
+        fresh();
+        msg.state.parked=d<0;
+        if(d>0)signal('D',3200);
+        const buttons=render();
+        assert.strictEqual(buttons.length,2);
+        const t=buttons.find(t=>t.label===expected[a][d>0?1:0]);
+        assert(t);
+        const flipped=i===1&&(a===0||a===2);
+        assert.strictEqual(t.x>1200,flipped?d<0:d>0);
+        assert(page.touch(1,t.x+20,t.y+20));
+        const sock=b.socket;sock.data(msg);b.advance(200);
+        assert.deepStrictEqual(sock.frames,[jog(i,a,d)]);
+        const active=payload();active.state.parked=msg.state.parked;
+        active.state.seats.moving={seat:seats[i],axis:names[a]};
+        sock.data(active);
+        if(d>0)render('hold-'+i+'-'+a);
+        page.touch(3,t.x+20,t.y+20);
+        assert.deepStrictEqual(sock.frames,[jog(i,a,d),stop]);
+        assert(!page.view().enabled);
+        n++;
+    }
+    for(const event of ['slide','speed','selector','panic','visibility','focus','side','axis','lost']){
+        if(!page.isOpen()){page.select('manual');await new Promise(setImmediate);}
+        fresh();
+        const t=render()[0];assert(t,event);
+        assert(page.touch(1,t.x+10,t.y+10));
+        b.socket.data(msg);b.advance(200);assert.strictEqual(b.socket.frames.length,1);
+        if(event==='slide')page.touch(2,0,0);
+        if(event==='speed')signal('P',1);
+        if(event==='selector')signal('N');
+        if(event==='panic'){panic(true);panic(false);}
+        if(event==='visibility')page.close();
+        if(event==='focus'){focus('MAIN',false);focus('MAIN',true);}
+        if(event==='side')page.select('owner-0');
+        if(event==='axis')page.select('axis-2');
+        if(event==='lost'){subscriptions[subscriptions.length-1].available=false;b.advance(25);}
+        if(['lost','speed','selector'].includes(event)){
+            assert.strictEqual(b.socket.frames.length,1);
+            page.touch(3,0,0);
+        }
+        assert.deepStrictEqual(b.socket.frames[1],stop,event);
+        page.touch(3,0,0);
+    }
+    if(!page.isOpen()){page.select('manual');await new Promise(setImmediate);}
+    fresh();page.select('owner-1');page.select('axis-1');
+    const higher=render().find(t=>t.label==='Выше');
+    assert(page.touch(1,higher.x+30,higher.y+30));
+    b.socket.data(msg);b.advance(580);page.touch(3,0,0);
+    assert.strictEqual(page.view().detail,'Нет ответа после команды');
+    assert.strictEqual(page.view().reason,'Нужна проверка остановки');
+    assert(!page.view().enabled);
+    assert.strictEqual(render().length,0);
+    page.close();await new Promise(setImmediate);
+    assert(subscriptions.every(s=>s.closed));
+    console.log(n+' touch directions through renderer and transport, 6 interruptions, 3 independent parking changes OK');
+}
+if(require.main===module){
+    negative();
+    feedbackBench();
+    uiBench().catch(e=>{console.error(e);process.exitCode=1;});
+}
+module.exports={bench,payload};

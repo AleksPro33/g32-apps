@@ -12,6 +12,12 @@ const { decode, field, format, split, masked } = require(path.join(kit, 'sgbd'))
 const STD = require(path.join(ROOT, 'apps', 'live_data', 'std'));
 
 const quiet = { info() {}, warn() {}, error() {} };
+// Node 8.7.0 predates assert.rejects.
+async function rejects(promise, match) {
+    try { await promise; }
+    catch (err) { assert.ok(match.test(String(err)), String(err)); return; }
+    assert.fail('Expected a rejection matching ' + match);
+}
 
 /** a head unit diagnostic transport that records what is sent and answers like a unit would */
 function fakeTransport(answer) {
@@ -73,16 +79,16 @@ async function main() {
     assert.deepStrictEqual(await link.read(0x12, 0x4A36), [0x62, 0x4A, 0x36, 0x01]);
     assert.deepStrictEqual(await link.readMany(0x12, [0x4402, 0x586F]), [0x62, 0x44, 0x02, 0x01, 0x58, 0x6F, 0x01]);
     assert.deepStrictEqual(t.sent[t.sent.length - 1].data, [0x44, 0x02, 0x58, 0x6F], 'both identifiers in one request');
-    await assert.rejects(link.readMany(0x12, [1, 2, 3, 4, 5, 6, 7, 8, 9]), /1 to 8 identifiers/);
+    await rejects(link.readMany(0x12, [1, 2, 3, 4, 5, 6, 7, 8, 9]), /1 to 8 identifiers/);
     assert.deepStrictEqual(await link.physical(0x12, 0x01, [0x0C], 500, (u) => u[0] === 0x41), [0x41, 0x0C, 0x20]);
     const units = await link.discover();
     assert.deepStrictEqual(Array.from(units.entries()), [[0x12, '0F26E8'], [0x40, '']]);
     // every service but reading is refused before it is sent
     const before = t.sent.length;
     for (const sid of [0x10, 0x11, 0x14, 0x19, 0x27, 0x28, 0x2C, 0x2E, 0x2F, 0x31, 0x34, 0x36, 0x37, 0x3D, 0x3E, 0x85]) {
-        await assert.rejects(link.physical(0x12, sid, [0x01, 0x02], 100), /not allowed/);
+        await rejects(link.physical(0x12, sid, [0x01, 0x02], 100), /not allowed/);
     }
-    await assert.rejects(link.physical(0xDF, 0x22, [0xF1, 0x90], 100), /functional/);
+    await rejects(link.physical(0xDF, 0x22, [0xF1, 0x90], 100), /functional/);
     assert.strictEqual(t.sent.length, before, 'nothing refused reached the transport');
     assert.strictEqual(link.stats.blocked, 18);
     // the bytes checked are the bytes sent, even if the caller changes its array afterwards
@@ -320,7 +326,7 @@ async function main() {
         assert.deepStrictEqual(cat['1000'].f, [{ n: 'STAT_READ', t: 'u16', at: 0, k: 0.1, u: 'bar' }]);
         assert.deepStrictEqual(cat['1007'].f.map((f) => [f.n, f.t, f.at, f.k]), [['STAT_A', 'u8', 0, undefined], ['STAT_B', 's16', 1, 0.01]]);
     } finally {
-        fs.rmSync(tmp, { recursive: true, force: true });
+        require('./redline_test_harness').rmTree(tmp);
     }
 
     /* ---------- car signals: what they need, how they read, the fuel signal's scaling ---------- */
@@ -408,7 +414,7 @@ async function main() {
     for (let n = 0; n < 12; n++) { fl.feed(cnt, tt); cnt = (cnt + 500) % 65536; learned = fl.learn(18 * (1 + (n % 3 - 1) * 0.02), tt) || learned; tt += 100; }
     assert.ok(learned && Math.abs(fl.k - 0.0036) < 0.0001, 'k learned from the engine unit: ' + fl.k);
     assert.ok(Math.abs(fl.lph(tt) - 18) < 0.5, 'l/h from the counter');
-    assert.strictEqual(fl.rateAt(tt + 4000), 0, 'nothing for 3 s: 0 (engine off)');
+    assert.strictEqual(fl.rateAt(tt + 4000), null, 'silence does not prove zero consumption');
     const fl2 = new SIG.Flow(null);
     for (let n = 0; n < 30; n++) { fl2.feed(n * 300, n * 100); fl2.learn(n % 2 ? 4 : 30, n * 100); }
     assert.strictEqual(fl2.k, null, 'ratios that disagree teach nothing');
@@ -550,7 +556,7 @@ assert.strictEqual(SCR.MAX_SLOTS, 6, 'a screen holds up to 6 gauges');
         ids.forEach((id) => assert.ok(SIG.ITEMS[id] && !SIG.ITEMS[id].raw, lid + ': ' + id + ' is a car signal with a known scale'));
     });
     const setting = (k) => aspec.settings.find((x) => x.key === k);
-    assert.ok(setting('currency').default === 'EUR' && setting('currency').options.some((o) => o[0] === 'EUR'), 'currency: EUR');
+    assert.ok(setting('currency').default === 'RUB' && setting('currency').options.some((o) => o[0] === 'RUB'), 'currency: RUB');
     assert.strictEqual(setting('details').default, false, 'sources and unverified values: off');
     assert.ok(setting('tempUnit').default === 'c' && setting('tempUnit').options.map((o) => o[0]).join() === 'c,f', 'temperature unit: Celsius by default, or Fahrenheit');
     assert.ok(setting('show').options.some((o) => o[0] === setting('show').default) && setting('show').reset >= 2, 'unit pages: a known default, reset from the old one');
@@ -562,7 +568,7 @@ assert.strictEqual(SCR.MAX_SLOTS, 6, 'a screen holds up to 6 gauges');
     const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'live-data-app-'));
     fs.symlinkSync(kit, path.join(stage, 'kit'), 'dir');
     fs.copyFileSync(path.join(ROOT, 'apps', 'live_data', 'picker.js'), path.join(stage, 'picker.js'));
-    process.on('exit', () => fs.rmSync(stage, { recursive: true, force: true }));
+    process.on('exit', () => require('./redline_test_harness').rmTree(stage));
     const PICK = require(path.join(stage, 'picker'));
     const picked = [];
     let lay = 'dial2', removed = 0;
@@ -636,7 +642,7 @@ assert.strictEqual(SCR.MAX_SLOTS, 6, 'a screen holds up to 6 gauges');
     tq.finish();
     assert.strictEqual(tq.trips.length, 2, 'started, warmed up, stopped: not a trip');
     // the fuel price: a new install starts with the default, a saved one is kept (also none)
-    assert.ok(TR.PRICE === 1.8 && new TR.Trips(null).price === TR.PRICE, 'a new install: 1.80 a litre');
+    assert.ok(TR.PRICE === 0 && new TR.Trips(null).price === TR.PRICE, 'a new install: price not specified');
     assert.ok(new TR.Trips({ price: 2.05 }).price === 2.05 && new TR.Trips({ price: 0 }).price === 0, 'a saved price is kept');
     // costs (no price from the start): a trip without a price takes the one set; one with a price keeps it
     assert.strictEqual(tq.total('today', tnow).cost, null, 'no price: no cost');
