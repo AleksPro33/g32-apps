@@ -8,7 +8,7 @@ const { Parking }=load('parking');
 const { Recorder,play }=load('kit/record'),{Canvas}=load('kit/canvas');
 const colour=load('colour');
 const eq=assert.strictEqual;
-eq(load('kit/app-spec.json').version,'2.10.2');
+eq(load('kit/app-spec.json').version,'2.10.3');
 let ms=0, events=0;
 const parking=new Parking(()=>{events++;},()=>ms);
 const speed=n=>parking.speed({speedVehicleCentreOfGravity:n});
@@ -57,4 +57,4 @@ for(const state of ['seats','unreadable','colours','socket','absent']){
 }
 for(const message of ['цвета выключены','Не прочитаны цвета','В Comfort включены цвета','Статус Comfort недоступен','Сокет Comfort не найден'])
     assert(labels.some(label=>label.includes(message)),message);
-console.log('Light 2.10.2: passive conflict guard, five status frames, zero socket calls, stale speed and recovery OK');
+console.log('Light 2.10.3: passive conflict guard, five status frames, zero socket calls, stale speed and recovery OK');

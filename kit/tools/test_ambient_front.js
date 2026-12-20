@@ -155,7 +155,40 @@ async function test(){
             assert(cv.png().length>35000);
         }
     }
-    console.log('PASS front: 300 series configurations, direction, timing, samples, controls, isolation, two renderers');
+    // Front view: left of the car is right of the screen. Only turn signals
+    // have mirror strips. Compare both software and MGU command playback.
+    function amber(cv,x,y){
+        for(let row=y-3;row<=y+3;row++)for(let col=x-3;col<=x+3;col++){
+            const offset=(row*cv.w+col)*4;
+            if(cv.d[offset]>200&&cv.d[offset+1]>70&&cv.d[offset+2]<115)return true;
+        }
+        return false;
+    }
+    for(const lamp of ['turn','','fog','high','low','park','corner','unit']){
+        for(const side of (lamp==='turn'?['left','right','both']:['both'])){
+            const rec=new Recorder(660,275), soft=new Canvas(660,275), replay=new Canvas(660,275);
+            for(const cv of [rec,soft]){
+                cv.clear('#000000');
+                front.car(cv,{lamp,side},78);
+            }
+            play(rec.words(),replay);
+            for(const cv of [soft,replay]){
+                for(const [sign,key] of [[1,'left'],[-1,'right']]){
+                    const on=lamp==='turn'&&(side===key||side==='both');
+                    assert.strictEqual(amber(cv,330+sign*268,95),on,'mirror '+key+' '+side+' '+lamp);
+                    assert.strictEqual(amber(cv,330+sign*178,126),on,'front '+key+' '+side+' '+lamp);
+                }
+            }
+        }
+    }
+    for(const key of ['indL','indR','high']){
+        const cv=new Canvas(600,415);
+        cv.clear('#000000');
+        load('exterior').car(cv,12,100,.716,new Set([key]));
+        assert.strictEqual(amber(cv,188,297),key==='indL','near mirror');
+        assert.strictEqual(amber(cv,210,114),key==='indR','far mirror');
+    }
+    console.log('PASS front: mirror direction, 300 series configurations, direction, timing, samples, controls, isolation, two renderers');
 }
 hu.start();
 setTimeout(()=>test().then(()=>process.exit(0),e=>{console.error(e);process.exit(1);}),550);

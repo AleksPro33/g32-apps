@@ -79,6 +79,27 @@ async function test(){
     await tap('seq-custom');checkLayout();snap('editor');
     await tap('seq-ready');checkLayout();snap('offline');
     assert(!target('program-play-signature-400'));
+    // Exercise both sides while disconnected. Preview must never call play.
+    await tap('program-echo');
+    const mirrorFrames=process.env.G32_MIRROR_FRAMES;
+    const frameCount=mirrorFrames?128:48;
+    for(let i=0;i<frameCount;i++){
+        await hu.loopFn();
+        if(mirrorFrames)fs.writeFileSync(path.join(mirrorFrames,('000'+i).slice(-3)+'.png'),frame.png());
+        const amber=x=>{
+            for(let y=119;y<=127;y++){
+                const offset=(y*1600+x)*4;
+                if(frame.d[offset]>190 && frame.d[offset+2]<160)return true;
+            }
+            return false;
+        };
+        const position=i%64;
+        assert.strictEqual(amber(598),position>=8&&position<11,'left mirror on viewer right, frame '+i);
+        assert.strictEqual(amber(62),position>=40&&position<43,'right mirror on viewer left, frame '+i);
+        now+=50;
+    }
+    assert.strictEqual(calls.length,0);
+    await tap('program-signature');
     fixture.kind='fn';await hu.loopFn();
     for(const mode of ['strobe','show','sequence'])assert(fixture.allowed(mode),'unknown speed '+mode);
     assert(!target('program-play-signature-400'));

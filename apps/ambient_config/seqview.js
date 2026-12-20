@@ -46,6 +46,11 @@ function carView(cv, t, x, y, w, h, lit, o) {
     lamp('high', l + cw * 0.3, fy + 2, fw * 0.6, 12, 'front'); lamp('high', r - cw * 0.3 - fw * 0.6, fy + 2, fw * 0.6, 12, 'front');
     lamp('cornL', l + 4, fy + 22, 14, 22, 'front'); lamp('cornR', r - 18, fy + 22, 14, 22, 'front');
     lamp('indL', l + cw * 0.1, fy + 24, fw * 0.7, 8); lamp('indR', r - cw * 0.1 - fw * 0.7, fy + 24, fw * 0.7, 8);
+    for(const left of [true,false]){
+        const mx=left?l-16:r-2, my=top+ch*.31;
+        cv.roundRect(mx,my,18,10,4,'#414857');
+        lamp(left?'indL':'indR',mx+1,my+2,16,4);
+    }
     lamp('fog', l + cw * 0.22, top - 6, cw * 0.14, 8, 'front'); lamp('fog', r - cw * 0.22 - cw * 0.14, top - 6, cw * 0.14, 8, 'front');
     // rear: brake / tail outer, indicators, reverse, rear fog
     const ry = bot - 26;
@@ -80,6 +85,10 @@ const rows=['Дальний свет','Поворотный лев.','Повор
 function progress(s){
     return s.beat==null?'Ожидание ответа блока':'Шаг '+(s.beat+1)+' из 16 · состояние ламп не считывается';
 }
+function mirrorHint(cv,s){
+    if(!s.playing && s.preset.beats.some(beat=>beat.includes('indL')||beat.includes('indR')))
+        cv.text('Зеркала на модели мигают вместе с поворотниками',28,436,18,dim,label);
+}
 function drawPrograms(cv,t,s){
     const p=s.preset, accent=s.playing?gold:ice;
     V.header(cv,s.playing?'Управление фарами':s.tour?'На экране · повтор '+s.tour.repeat+' из 3':'Предпросмотр',655,accent);
@@ -109,6 +118,7 @@ function drawPrograms(cv,t,s){
         choice(cv,'program-speed-'+ms,x,345,170,65,title,()=>s.speed(ms),selected,s.playing,accent);
         for(let j=0;j<5;j++)cv.roundRect(x+51+j*14,397,11,3,1,j>i?'#43505e':selected?accent:'#a7bacd');
     });
+    mirrorHint(cv,s);
     if(s.tour){
         cv.text('Просмотр на модели · без команд на автомобиль',28,462,20,ice,label);
         cv.text('Выберите реплику, чтобы перейти к ней',28,497,21,dim,label);
@@ -152,6 +162,7 @@ function drawSequencer(cv,t,s){
     });
     if(b!=null)cv.strokeRoundRect(gx+b*cw,105,cw,318,4,2,accent);
     const blocked=!s.playing&&s.blocked;
+    mirrorHint(cv,s);
     const note=s.saveFailed?'Не удалось сохранить изменения':blocked?V.reason(s.blocked):s.playing?progress(s):sequenceStatus(s.note)||'Изменения сохраняются сразу · до 30 с на стоянке';
     fit(cv,note,28,464,561,21,blocked||s.noteType==='warn'?red:dim);
     cv.text('Только на закрытой территории',28,497,21,gold,label);

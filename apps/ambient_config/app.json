@@ -12,7 +12,7 @@
       "description": "Подсветка салона, поворотники, стробоскоп и шесть сценариев фар с предпросмотром"
     }
   },
-  "version": "2.10.2",
+  "version": "2.10.3",
   "vendor": "custom",
   "loggingId": "OAA4",
   "iconGlyph": "ambient",

@@ -67,6 +67,13 @@ function car(cv,x,y,scale,lit){
         const back=near?[[710,272],[737,263],[762,244],[778,219]]:[[713,68],[741,80],[758,100]];
         const head=lit.has('high')||lit.has('park'+side)||lit.has('corn'+side);
         const turn=lit.has('ind'+side);
+        if(turn){
+            // Driver's left is the near mirror in this three-quarter view.
+            const mirror=near?[[239,260],[245,275],[257,286],[274,291]]:
+                [[267,32],[276,20],[287,13],[298,11]];
+            glow(...mirror[1],61,'#ff9415',.7);
+            stripe(mirror,'#ffa314');
+        }
         if(head||turn){
             const colour=turn?'#ff9b18':lit.has('high')?white:'#c5e8ff';
             glow(...front[1],lit.has('high')?177:117,colour,.68);

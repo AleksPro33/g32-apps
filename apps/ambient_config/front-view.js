@@ -47,6 +47,24 @@ function car(cv, frame, top) {
             stroke(pts,w+13,alpha(c,.12)); stroke(pts,w+6,alpha(c,.36));
             stroke(pts,w,c); stroke(pts,1.4,'#ffffff');
         };
+        // The near edge of each mirror sits just outside the cropped bonnet.
+        // This is a visual component of the side indicator, never a new BDC output.
+        const panel=(pts,c)=>cv.fill(pts.map(p=>[x(p[0]),top+p[1]]),c);
+        panel([[203,9],[222,18],[246,14],[253,21],[239,28],[221,29],[210,25]],'#15191f');
+        stroke([[210,17],[222,22],[242,18]],2,'#444a52');
+        const shell=[[234,10],[238,6],[246,3],[258,2],[272,3],[283,6],[289,10],
+            [291,15],[289,19],[285,23],[273,25],[250,25],[241,22],[236,17],[234,10]];
+        panel(shell,'#242932');
+        stroke(shell,1.1,'#646974');
+        panel([[235,10],[242,6],[255,3],[271,4],[283,7],[288,11],[289,15],
+            [278,17],[258,17],[245,15]],'#545b67');
+        panel([[237,10],[247,5],[258,3],[274,5],[283,8],[287,11],[273,9],
+            [256,9],[243,12]],'#828a97');
+        stroke([[241,8],[248,5],[257,4],[269,5],[280,7]],1.3,'#c7cdd5');
+        stroke([[248,22],[267,23],[281,21],[287,18]],1,'#454e5b');
+        const repeater=[[246,15],[257,17],[272,17],[283,16],[289,14]];
+        stroke(repeater,5,'#12171c');
+        stroke(repeater,2,'#9099a3');
         const ice = '#a0daff';
         const drl = [[[137,68],[144,76],[165,76],[172,62],[168,54]],
             [[180,63],[188,74],[208,73],[215,58],[210,49]]];
@@ -54,7 +72,11 @@ function car(cv, frame, top) {
         const fog = [[163,130],[203,129]];
         if (!detailed) for (const line of drl.concat([brow,fog])) stroke(line,3,'#637587');
         if (lamp === 'unit' || lamp === 'park') for (const line of drl) lit(line,ice,3);
-        if (lamp === 'turn') lit(brow,'#ff9b0e',5);
+        if (lamp === 'turn') {
+            lit(brow,'#ff9b0e',5);
+            glow(270,16,56,'#ff9208');
+            lit(repeater,'#ffa314',3.6);
+        }
         if (lamp === 'fog') {
             glow(183,129,84,ice);
             lit(fog,'#e1f3ff',6);
@@ -76,7 +98,7 @@ function draw(cv, preview, frame, refresh) {
     const again = preview.stopped || preview.sample;
     const toggle = () => { preview.toggle(); return refresh(); };
     keys.target('front-toggle',20,41,270,35,toggle);
-    keys.target('front-car',72,78,516,188,toggle);
+    keys.target('front-car',35,78,590,188,toggle);
     if (again) cv.fill([[30,51],[30,69],[46,60]],V.ice);
     else cv.roundRect(31,53,14,14,2,V.ice);
     cv.text(again?'Смотреть мигание':'Предпросмотр',57,68,24,V.white,V.label);

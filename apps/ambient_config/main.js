@@ -878,7 +878,7 @@ mgu.run({
                 strobe.head&&!strobe.high?'Дальний свет пока не распознан':
                 running||rest?'Состояние ламп не считывается':'Предпросмотр не включает фары автомобиля.';
             const inspecting=frontPreview.sample;
-            fit(cv,inspecting?'Предпросмотр секции · фары не включаются':name,27,403,605,21,inspecting?ice:available?white:gold);
+            fit(cv,inspecting==='turn'?'Поворотники и зеркала · только на модели':inspecting?'Предпросмотр секции · фары не включаются':name,27,403,605,21,inspecting?ice:available?white:gold);
             const signal=leverStatus(), speed=signal.moving;
             const beam=lever&&signal.seen;
             const status=[
