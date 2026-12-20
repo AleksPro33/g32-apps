@@ -91,6 +91,30 @@ async function run(){
     await watch();
     eq(states()[0],['unknown','ok','waiting']);
     await close();
+    // Installed profiles can contain either or neither of the stalk notifiers.
+    const names=require('../../apps/ambient_config/turn-stalk').fields;
+    const manifest=require('../../apps/ambient_config/app.json').signals[light];
+    eq(names.map(n=>manifest[n]),['s','s']);
+    for(const enabled of [[],[0],[1],[0,1]]){
+        fields={};
+        for(const i of enabled)fields[names[i]]={notifier:{}};
+        const got={},c={settings:{get:k=>k==='turnGlow'},log,turn(side){this._turn=side;}};
+        const test=new TurnSync(c,{now:()=>1,set(){},clear(){}});
+        proxy.subscribe=({name,onReceive})=>{got[name]=onReceive;};
+        proxy.subscribeToAvailability=fn=>{change=fn;fn(true);};
+        let ready;
+        test.watch({loadConfig:signals.loadConfig,watch(iface,id,h,logger,opts){
+            if(iface===light)return ready=signals.watch(iface,id,h,logger,opts);
+            return Promise.resolve({available:false});
+        }},log);
+        const sub=await ready;
+        eq(Object.keys(got),enabled.map(i=>names[i]));
+        eq(test.monitor.snapshot(test).stalks.map(r=>r.subscription),names.map(n=>got[n]?'ok':'skipped'));
+        for(const i of enabled)got[names[i]]({operationColumnStalks:8});
+        eq(test.side,enabled.length?'left':null);
+        change(false);eq(test.side,null);
+        await sub.shutdown();
+    }
     proxy.init=async()=>{throw Error('init failed');};
     await watch();
     eq(states()[0],['error','skipped','error']);

@@ -34,6 +34,7 @@ function serviceState(g){
 class TurnMonitor {
     constructor(){
         this.rows=fields.map((field,i)=>({field,i}));
+        this.stalks=require('./turn-stalk').fields.map(field=>({field}));
         this.vehicle={field:'statusLightStatus',i:4};
         this.scan=new TurnFields();
         this.clear();
@@ -41,7 +42,7 @@ class TurnMonitor {
     clear(){
         this.scan.reset();
         this.generation=(this.generation||0)+1;
-        for(const row of this.rows.concat(this.vehicle)){
+        for(const row of this.rows.concat(this.vehicle,this.stalks)){
             row.count=0; row.last=row.left=row.right=row.both=row.other=null;
             row.firstEvent=null;
             row.events=row.reads=0;
@@ -50,8 +51,8 @@ class TurnMonitor {
             row.history=[];
         }
     }
-    watch(signals,log,iface,handlers) {
-        const rows=this.rows.filter(r=>own(handlers,r.field));
+    watch(signals,log,iface,handlers,serviceChanged) {
+        const rows=this.rows.concat(this.stalks).filter(r=>own(handlers,r.field));
         const group={iface,signals,waiting:true};
         rows.forEach(r=>{r.group=group;r.subscription='unknown';r.failed=null;});
         const onSubscription=(field,state,e)=>{
@@ -70,6 +71,7 @@ class TurnMonitor {
         const failed=e=>{
             group.waiting=false;group.error=errorText(e);
             group.service='error';
+            if(serviceChanged)serviceChanged('error');
             rows.forEach(r=>{if(r.subscription==='unknown')onSubscription(r.field,'skipped');});
             log.warn('turn '+iface+': '+e);
         };
@@ -78,6 +80,7 @@ class TurnMonitor {
                 onService(state,e){
                     group.service=state;
                     group.serviceError=state==='error' && e!=null?errorText(e):null;
+                    if(serviceChanged)serviceChanged(state);
                 },
                 onSubscribeError(field,e){onSubscription(field,'failed',e);}
             };
@@ -106,6 +109,12 @@ class TurnMonitor {
         if(!g)return null;
         this.config(g);
         return g.fields && g.fields[row.field];
+    }
+    stalkValue(i,signal){
+        const r=this.stalks[i];
+        r.events++;
+        if(!signal){r.other=true;return;}
+        if(signal.side)r[signal.side]=true;
     }
     vehicleValue(value,now,read){
         const r=this.vehicle;
@@ -170,7 +179,9 @@ class TurnMonitor {
             field:r.field,i:r.i,status:this.status(r),count:r.count,access:this.access(r),
             last:r.last,left:r.left,right:r.right,both:r.both,other:r.other,history:r.history.slice()
         }));
-        return {now,rows,vehicle:this.access(this.vehicle),fields:this.scan.snapshot(),side:sync.side,away:!!c._away,enabled:sync.settings.get('turnGlow')===true,
+        const stalks=this.stalks.map((r,i)=>({field:r.field,subscription:r.subscription||'unknown',
+            events:r.events,left:!!r.left,right:!!r.right,invalid:!!r.other,active:sync.stalkIndex===i}));
+        return {now,rows,stalks,vehicle:this.access(this.vehicle),fields:this.scan.snapshot(),side:sync.side,away:!!c._away,enabled:sync.settings.get('turnGlow')===true,
             held:!!(lights && lights.held),blind:!!(lights && lights.blind)};
     }
 }

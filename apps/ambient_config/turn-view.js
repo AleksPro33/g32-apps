@@ -20,6 +20,7 @@ function phase(input) {
         const measured=timing.source && (timing.count>=2 || timing.toggles);
         source=!sync?'Собственный ритм':!measured?'Расчётный ритм':
             timing.source==='repeat'?'По повторным сигналам':'По вспышкам ламп';
+        if(timing.stalkIndex!=null)source=measured&&sync?'Рычаг · по лампам':'Рычаг · расчётный ритм';
         // Use the actual controller phase for the applied settings. For unsaved
         // changes, illustrate the draft relative to the last observed edge.
         if(applied!==undefined) lit=applied;

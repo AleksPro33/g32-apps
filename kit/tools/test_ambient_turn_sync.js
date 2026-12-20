@@ -27,12 +27,16 @@ function rig(values, diag) {
     const control = new Control({ lights, settings, log });
     const sync = control.sync = new TurnSync(control, clock);
     const handlers = {};
-    sync.watch({ watch: async (name, id, fields) => { handlers[name] = fields; } }, log);
+    let service;
+    sync.watch({ watch: async (name, id, fields, logger, opts) => {
+        handlers[name] = fields;
+        if(name==='de.bmw.body.Light')service=opts.onService;
+    } }, log);
     const body = handlers['de.bmw.body.Light'], cds = handlers['de.bmw.infotainment.vehicle.CDS2'];
     const direction = (side) => body.StatusFunctionsIndicators({ activeFunctionIndicateDirection: side });
     const lamp = (lit, fast) => body.Indicators({ statusIndicateDirection: lit, frequencyIndicateDirection: fast ? 2 : 1 });
     const at = (i) => lights.at(lights.lights[i]);
-    return { body, cds, control, sync, lights, prefs, direction, lamp, advance, at, idle: () => !pending };
+    return { body, cds, control, sync, lights, prefs, direction, lamp, advance, at, service, idle: () => !pending };
 }
 
 const a = rig();
@@ -152,6 +156,68 @@ function selected(r) {
 function expectDoors(r, ids, msg) {
     assert.deepStrictEqual(selected(r), ids, msg);
     checks++;
+}
+// Recorded changes, milliseconds and decimal values only. Source:
+// https://github.com/jaimeen77-cmyk/apps/blob/34abc66d4ed4f63abb46450b10c91d8b18cb714e/tests/cluster_redline/fixtures/cars/id65-g30-2026-12-02/probe-turns.txt#L254-L278
+const changes=[[0,0],[21010,4],[21110,8],[32100,0],[40620,1],[40730,2],[49920,0],[51370,4],[51870,0]];
+{
+    const r=rig({turnShift:-150}),emit=r.body.IndicatorSteeringColumn;
+    r.direction(6);emit(1);expectDoors(r,[5,9,12,16],'hazards own both sides');
+    r.direction(0);emit(4);expectDoors(r,[5,9],'hazards alone do not prove a working left/right source');
+    emit(0);r.advance(1764);expectDoors(r,[],'no early fourth pulse');
+}
+for(const name of ['IndicatorSteeringColumn','IndicatorSteeringColumnComplete']){
+    const r=rig({turnFrontOnly:true});
+    let now=0;
+    const to=t=>{r.advance(t-now);now=t;};
+    for(const [t,value] of changes){
+        to(t);
+        r.body[name]({operationColumnStalks:value});
+        expectDoors(r,t===0||t===32100||t===49920?[]:t>=40620&&t<49920?[12]:[5],name+' change '+t);
+    }
+    // Last tap was released at 500 ms. Verify the three distinct pulses.
+    for(const [t,lit] of [[51880,0],[52009,100],[52331,0],[52647,100],[52968,0]]){
+        to(t);check(r.at(0).bright===lit,'tap phase '+t);
+    }
+    to(53284);expectDoors(r,[],'tap stops');
+    to(54340);r.lamp(3);expectDoors(r,[],'no stalk signal for hazard button');
+    const row=r.sync.monitor.snapshot(r.sync).stalks.find(a=>a.field===name);
+    check(row.left && row.right && row.events===9,'two recorded sides');
+}
+{
+    const r=rig(),emit=r.body.IndicatorSteeringColumn,mirror=r.body.IndicatorSteeringColumnComplete;
+    for(const n of [null,undefined,NaN,{},-1,1.5,255,64,16,32,128,3,5,12,15,241,'4']){
+        emit(n);expectDoors(r,[],'invalid, ambiguous or non-turn input');
+    }
+    emit(4);r.advance(90);emit(8);mirror(8);r.advance(250);
+    check(r.at(0).bright===0,'detent did not restart phase');
+    r.advance(300);check(r.at(0).rgb.join()==='255,100,0','chosen colour');
+    mirror(0);expectDoors(r,[5,9],'mirror release ignored');
+    emit(0);mirror(8);expectDoors(r,[],'delayed echo ignored');
+    r.advance(200);mirror(2);expectDoors(r,[12,16],'other stream can lead next turn');
+    r.direction(7);expectDoors(r,[5,9],'primary direction takes over');
+    mirror(0);expectDoors(r,[5,9],'stalk release cannot end primary');
+    r.direction(0);emit(1);expectDoors(r,[],'no shadow flash after primary');
+    r.control.away(true);emit(2);r.control.away(false);expectDoors(r,[],'no stale wake');
+    emit(2);expectDoors(r,[12,16],'new wake session');
+    r.service('offline');expectDoors(r,[],'service disconnect');
+    emit(8);expectDoors(r,[],'offline');
+    r.service('online');emit(8);r.advance(60001);expectDoors(r,[],'missing release bounded');
+    emit(2);r.prefs.turnGlow=false;r.sync.refresh();expectDoors(r,[],'off immediately');
+    emit(1);expectDoors(r,[],'disabled');
+    check(r.idle(),'no stale timer');
+}
+{
+    const r=rig(),emit=r.body.IndicatorSteeringColumn;
+    emit(4);r.advance(95);emit(0);r.advance(100);emit(1);
+    expectDoors(r,[12,16],'tap reverses immediately');
+    r.advance(500);r.lamp(1);check(!r.sync.source,'ignore opposite lamp for fallback');
+    r.lamp(0);r.advance(140);r.lamp(2);check(r.sync.source==='Indicators','matching lamp timing');
+    r.body.StatusFunctionsIndicators2({controlIndicateDirection:3});
+    expectDoors(r,[5,9],'control enum steady left');
+    r.body.StatusFunctionsIndicators2({controlIndicateDirection:2});
+    expectDoors(r,[12,16],'control enum right tap');
+    r.body.StatusFunctionsIndicators2({controlIndicateDirection:0});expectDoors(r,[],'control off');
 }
 for (const sync of [true, false]) {
     const r = rig({ turnSync: sync, turnFrontOnly: true });

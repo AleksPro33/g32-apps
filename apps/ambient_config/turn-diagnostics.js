@@ -27,7 +27,8 @@ function explain(s){
     if(!s.enabled)return 'Мигание дверей выключено в сохранённых настройках';
     if(s.held)return 'Обновление подсветки приостановлено';
     if(s.blind)return 'Доступен только общий цвет салона';
-    if(s.side)return 'Сейчас · '+sides[s.side];
+    if(s.side)return (s.stalks.some(r=>r.active)?'Рычаг · ':'Сейчас · ')+sides[s.side];
+    if(s.stalks.some(r=>r.left||r.right))return 'Получен сигнал рычага · см. «Подписки Light»';
     const seen=r=>r.left||r.right||r.both;
     if(s.rows.slice(0,2).some(seen))return 'Сейчас нет поворота · показаны последние коды';
     if(s.rows.slice(2).some(seen))return 'Есть вспышки ламп · направление не распознано';
@@ -69,20 +70,28 @@ function draw(cv,ui){
         title(44,'Источник BMW');title(428,'Служба Light');title(725,'Подписка');
         title(1040,'События');title(1210,'Первое событие');
         s.rows.slice(0,2).forEach((r,i)=>{
-            const a=r.access,e=a.firstEvent,y=137+i*146;
+            const a=r.access,e=a.firstEvent,y=137+i*99;
             const online=a.service==='online',ok=a.subscription==='ok';
-            cv.card(22,y,1556,138,4,[[0,'#1a2636'],[1,'#0e151e']]);
+            cv.card(22,y,1556,95,4,[[0,'#1a2636'],[1,'#0e151e']]);
             fit(r.field,44,y+41,365,23,white);
             fit(service[a.service]||service.unknown,428,y+41,280,23,online?green:a.service==='error'?red:gold);
             fit(subscription[a.subscription]||subscription.unknown,725,y+41,300,23,ok?ice:a.subscription==='failed'?red:gold);
             fit(String(a.events),1040,y+41,150,26,a.events?green:gold);
             fit(e?describe(e):'Нет событий',1210,y+41,340,23,e?green:dim);
-            fit(a.notifier?'Уведомления в профиле':'Нет отметки об уведомлениях',44,y+78,640,20,dim);
-            fit('Прямых чтений  '+a.reads,725,y+78,430,20,dim);
-            fit(e?age(s.now-e.time):'—',1210,y+78,340,20,dim);
+            fit('Чтений '+a.reads+'   ·   '+(e?age(s.now-e.time):'—'),1210,y+78,340,20,dim);
             const hint=a.error || (e?e.key+' = '+e.code:a.subscription==='skipped'?'Вызов подписки пропущен для этого поля':
                 ok?'Вызов завершён. BMW пока не прислала событие.':'Получение событий пока не подтверждено');
-            fit(hint,44,y+115,1490,21,a.error?red:e?ice:dim);
+            fit(hint,44,y+78,1130,21,a.error?red:e?ice:dim);
+        });
+        s.stalks.forEach((r,i)=>{
+            const x=22+782*i;
+            cv.card(x,335,774,94,4,[[0,r.active?'#104858':'#142c3c'],[1,'#0e151e']]);
+            fit(i?'Рычаг · Complete':'Рычаг · основной',x+21,369,285,23,white);
+            fit(subscription[r.subscription],x+317,369,257,21,r.subscription==='failed'?red:ice);
+            fit('Событий '+r.events,x+585,369,174,20,r.events?green:dim);
+            fit('Левый  '+(r.left?'получен':'—'),x+21,407,216,21,r.left?green:dim);
+            fit('Правый  '+(r.right?'получен':'—'),x+250,407,229,21,r.right?green:dim);
+            fit(r.active?'Управляет подсветкой':r.invalid?'Есть другие коды':'',x+483,407,280,19,r.active?green:gold);
         });
         button('back',22,360,'К источникам',ui.back,false);
         button('freeze',394,384,ui.frozen?'Продолжить':'Зафиксировать',ui.freeze,false);

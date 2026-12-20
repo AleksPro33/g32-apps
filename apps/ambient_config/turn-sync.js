@@ -13,7 +13,9 @@ const TURN_NO = { 1: 'both', 6: 'both', 7: 'left', 8: 'right', 9: 'left', 10: 'r
     20: 'left', 21: 'right', 22: 'left', 23: 'right', 24: 'both', 25: 'both' };
 // OEM controlIndicateDirection has its own enum. Do not borrow the numbers
 // from activeFunctionIndicateDirection, even if they look like known codes.
-const CONTROL={DAUER_BLINKEN_LINKS_EIN:'left',TIPP_BLINKEN_LINKS_EIN:'left',
+// Independent control enum in M850i-amn/idrive7-apps @0dfa583, amn_sideview.
+const CONTROL={1:'left',3:'left',2:'right',4:'right',8:'both',
+    DAUER_BLINKEN_LINKS_EIN:'left',TIPP_BLINKEN_LINKS_EIN:'left',
     DAUER_BLINKEN_RECHTS_EIN:'right',TIPP_BLINKEN_RECHTS_EIN:'right',BEIDSEITIGES_BLINKEN_EIN:'both'};
 const directionKey=v=>v && typeof v==='object' && v.activeFunctionIndicateDirection==null &&
     v.controlIndicateDirection!=null?'controlIndicateDirection':'activeFunctionIndicateDirection';
@@ -27,6 +29,7 @@ const turnOf = (v) => {
 const LIGHT = 'de.bmw.body.Light', CDS = 'de.bmw.infotainment.vehicle.CDS2';
 const {TurnMonitor}=require('./turn-monitor');
 const {TurnReader}=require('./turn-reader');
+const Stalk=require('./turn-stalk');
 const LAMP = { BLINKER_LINKS_EIN: 1, BLINKER_RECHTS_EIN: 2, BEIDE_BLINKER_EIN: 3, BEIDE_BLINKER_AUS: 0 };
 const mono = () => { const t = process.hrtime(); return t[0] * 1000 + t[1] / 1e6; };
 const shiftOf = (n) => Number.isInteger(n) && Math.abs(n) <= 200 ? n : 0;
@@ -48,23 +51,73 @@ class TurnSync {
     }
 
     watch(signals, log) {
-        const subscribe = (iface, fields) => Promise.resolve(this.monitor.watch(signals,log,iface,fields))
+        const subscribe = (iface, fields,service) => Promise.resolve(this.monitor.watch(signals,log,iface,fields,service))
             .then(()=>this.reader.update());
         subscribe(LIGHT, {
             StatusFunctionsIndicators: (v) => this.direction(v, 1),
             StatusFunctionsIndicators2: (v) => this.direction(v, 2),
             Indicators: (v) => this.lamp(v, 'Indicators'),
+            [Stalk.fields[0]]: v=>this.stalk(v,0),
+            [Stalk.fields[1]]: v=>this.stalk(v,1),
+        },state=>{
+            if(state==='offline'||state==='error'){
+                this.primarySeen=false;
+                if(this.stalkIndex!=null)this.stop();
+            }
         });
         subscribe(CDS, { statusIndicate: (v) => this.lamp(v, 'CDS2') });
     }
 
     stop() {
+        if(this.control._away)this.primarySeen=false;
+        this.stalkIndex=null;
         this.readField=null;
         this.owner=null;
         this.clock.clear(this.timer);
         this.timer = null;
         this.side = this.source = null;
         if (this.control._turn) this.control.turn(null);
+    }
+
+    // Both subscriptions may echo the same move. The first reporting
+    // channel owns the gesture through release. Never infer hazards here.
+    stalk(value,index){
+        const signal=Stalk.decode(value);
+        this.monitor.stalkValue(index,signal);
+        if(this.control._away || this.reader.closed || this.primarySeen || this.side==='both' ||
+            this.settings.get('turnGlow')!==true)return;
+        const group=this.monitor.stalks[index].group;
+        if(group && (group.service==='offline'||group.service==='error'))return;
+        const now=this.clock.now();
+        if(this.stalkIndex!=null && this.stalkIndex!==index)return;
+        if(this.stalkIndex==null && this.lastStalk && index!==this.lastStalk.index &&
+            now-this.lastStalk.end<150)return;
+        if(!signal){
+            if(this.stalkIndex===index)this.stop();
+            return;
+        }
+        if(!signal.side){
+            if(this.stalkIndex!==index)return;
+            if(this.latched){
+                this.lastStalk={index,end:now};
+                return this.stop();
+            }
+            this.released=true;
+            return this.refresh();
+        }
+        if(this.stalkIndex==null || this.side!==signal.side || this.released){
+            this.eventSerial++;
+            this.stalkIndex=index;
+            this.side=signal.side;
+            this.owner=this.readField=this.source=this.fall=null;
+            this.keys={};
+            this.count=0;
+            this.fast=this.toggles=this.latched=this.released=false;
+            this.period=Stalk.cycle;
+            this.rise=this.stalkStart=this.lastDirection=now;
+        }
+        if(signal.latched)this.latched=true;
+        this.refresh();
     }
 
     // Observe the input before any early return. A diagnostic failure cannot
@@ -76,7 +129,7 @@ class TurnSync {
             const raw=v && typeof v==='object'?v[key]:v;
             const n=typeof raw==='number'?raw:LAMP[raw];
             const side=dir?turnOf(v):n===1?'left':n===2?'right':n===3?'both':null;
-            const reason=raw==null?'empty':(!dir && n===0 || dir && (key==='controlIndicateDirection'?raw==='BLINKEN_AUS':raw===0))?'off':
+            const reason=raw==null?'empty':(!dir && n===0 || dir && (raw===0||raw==='BLINKEN_AUS'))?'off':
                 !side?'unknown':this.control._away?'away':!dir && !this.side?'lampOnly':'ok';
             this.monitor.record(i,v,key,raw,side,reason,this.clock.now(),read);
         }catch(e){ /* keep signal handling independent of the display */ }
@@ -86,9 +139,17 @@ class TurnSync {
         this.observe(v,field===2?1:0,read);
         if (this.control._away || this.reader.closed || v == null || (typeof v === 'object' && v[directionKey(v)] == null)) return;
         const side = turnOf(v), now = this.clock.now();
+        if(read && (!this.reader.active() || (this.side && this.stalkIndex==null && this.owner!==field) ||
+            (this.eventsAt[field]!=null && now-this.eventsAt[field]<600)))return;
+        if(this.stalkIndex!=null && !side)return; // idle or unrelated field
+        if(side){
+            if(side!=='both')this.primarySeen=true;
+            if(this.stalkIndex!=null){
+                this.stalkIndex=null;
+                this.side=null; // initialise the real direction without a dark pulse
+            }
+        }
         if(read){
-            if(!this.reader.active() || (this.side && this.owner!==field) ||
-                (this.eventsAt[field]!=null && now-this.eventsAt[field]<600))return;
             if(!side)return this.stop();
             this.owner=this.readField=field;
             if(side===this.side){
@@ -138,6 +199,7 @@ class TurnSync {
         const raw = typeof v === 'object' ? v.statusIndicateDirection : v;
         const n = typeof raw === 'number' ? raw : LAMP[raw];
         if (![0, 1, 2, 3].includes(n)) return;
+        if(this.stalkIndex!=null && n!==0 && n!==(this.side==='left'?1:2))return;
         const now = this.clock.now();
         // Trust the first live lamp stream. Do not mix slightly delayed copies of one edge.
         if (this.source && this.source !== 'repeat' && this.source !== source && now - this.rise < this.period * 1.25) return;
@@ -191,6 +253,12 @@ class TurnSync {
         const sync = s.get('turnSync') !== false;
         const measured = this.count >= 2 || this.toggles;
         let expires = sync && measured ? this.rise + p * 1.7 : Math.max(this.lastDirection, this.rise) + DIRECTION_TIMEOUT;
+        if(this.stalkIndex!=null){
+            if(!enabled || this.reader.closed)return this.stop();
+            // A negative phase adjustment must not start a fourth flash.
+            const advance=sync?Math.min(0,shiftOf(s.get('turnShift'))):0;
+            expires=Math.min(expires,this.stalkStart+(this.latched?DIRECTION_TIMEOUT:3*(sync?p:DEFAULT_MS)+advance));
+        }
         if(this.readField)expires=Math.min(expires,this.lastDirection+1200);
         if (now >= expires || this.control._away) return this.stop();
         let next = expires, phase;

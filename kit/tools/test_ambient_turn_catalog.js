@@ -100,15 +100,23 @@ eq(parsed.alternatives.direction,3);eq(parsed.sources[4].event,true);
 eq(parsed.sources[0].catalog.notifier,true);eq(parsed.sources[0].installed.notifier,false);
 eq(report.decode(report.encode(run(io('',{code:'EPERM'})),s)).catalog,'denied');
 eq(qr.encode(Buffer.from(text),{ecl:'M'}).size<=37,true);
-eq(text.startsWith('G32L/296/'),true);
+eq(text.startsWith('G32L/297/'),true);
 eq(parsed.sources[0].delivery,{service:'online',subscription:'ok',firstEvent:'left',events:3,eventLimit:false});
 eq(parsed.sources[1].delivery,{service:'offline',subscription:'failed',firstEvent:'none',events:0,eventLimit:false});
 eq(parsed.sources[2].delivery,null);
-const old=text.slice(0,-13).replace('296','295');
+const prev=text.slice(0,-5).replace('297','296');
+eq(report.decode(prev).stalks,null);
+eq(report.decode(prev).sources[0].delivery.events,3);
+const old=prev.slice(0,-13).replace('296','295');
 eq(report.decode(old).sources[0].delivery,null);
 eq(report.decode(old).sources[0].event,true);
-for(const invalid of [text+'A',text.replace('296','294'),text.replace('/57133/','/99999/'),secret,
-    text.replace('296','295'),text.slice(0,-13),text.replace('131003','131000'),text.replace('131003','171003')]){
+s.stalks=[{subscription:'ok',events:4,left:true,right:true,active:true,raw:secret},{subscription:'skipped'}];
+const withStalk=report.encode(data,s);
+eq(withStalk.includes(secret),false);
+eq(report.decode(withStalk).stalks[0],{field:'IndicatorSteeringColumn',subscription:'ok',event:true,left:true,right:true,active:true,invalid:false});
+eq(report.decode(withStalk).stalks[1].subscription,'skipped');
+for(const invalid of [text+'A',text.replace('297','294'),text.replace('/57133/','/99999/'),secret,
+    text.replace('297','295'),text.replace('297','296'),text.slice(0,-5),text.slice(0,-13),text.replace('131003','131000'),text.replace('131003','171003')]){
     assert.throws(()=>report.decode(invalid));count++;
 }
 for(const state of ['unknown','online','offline','error']){
