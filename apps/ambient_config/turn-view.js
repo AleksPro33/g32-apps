@@ -71,7 +71,10 @@ function draw(cv,t,v){
         cv.text(dir<0?'Левый':'Правый',x+102-dir*19,y+39,26,usable||on?text:'#79838f',mid);
     }
     const caption=!v.enabled?'Проверка отключена':test?'Тест на экране':v.live?'Сигнал автомобиля':'Проверка на экране';
-    cv.text(caption,detail?402:590,detail?484:335,detail?23:19,dim,mid);
+    const dx=detail?242:456,dy=detail?446:306,dw=detail?316:270;
+    keycap('turn-diagnostics',dx,dy,dw,60,v.diagnostics,false);
+    cv.text('Диагностика',dx+dw/2,dy+25,23,'#61daff',mid);
+    cv.text(caption,dx+dw/2,dy+49,18,dim,mid);
     cv.card(813,41,777,388,0,[[0,'#141a21'],[1,'#070a0e']]);
     Colour.drawWheel(cv,ring,[{rgb}],v.name);
     cv.circle(ring.cx,ring.cy,64,alpha(rgb,.10));

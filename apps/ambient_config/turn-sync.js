@@ -18,6 +18,7 @@ const turnOf = (v) => {
 };
 
 const LIGHT = 'de.bmw.body.Light', CDS = 'de.bmw.infotainment.vehicle.CDS2';
+const {TurnMonitor}=require('./turn-monitor');
 const LAMP = { BLINKER_LINKS_EIN: 1, BLINKER_RECHTS_EIN: 2, BEIDE_BLINKER_EIN: 3, BEIDE_BLINKER_AUS: 0 };
 const mono = () => { const t = process.hrtime(); return t[0] * 1000 + t[1] / 1e6; };
 const shiftOf = (n) => Number.isInteger(n) && Math.abs(n) <= 200 ? n : 0;
@@ -29,15 +30,14 @@ class TurnSync {
         this.settings = control.settings;
         this.clock = clock || { now: mono, set: setTimeout, clear: clearTimeout };
         this.normal = DEFAULT_MS;
+        this.monitor = new TurnMonitor();
         this.side = null;
         this.timer = null;
         this.source = null;
     }
 
     watch(signals, log) {
-        const subscribe = (iface, fields) => signals.watch(iface, '1', fields, log)
-            .then((r) => { if (r && r.error) log.warn('turn ' + iface + ': ' + r.error); })
-            .catch((e) => log.warn('turn ' + iface + ': ' + e));
+        const subscribe = (iface, fields) => this.monitor.watch(signals,log,iface,fields);
         subscribe(LIGHT, {
             StatusFunctionsIndicators: (v) => this.direction(v, 1),
             StatusFunctionsIndicators2: (v) => this.direction(v, 2),
@@ -53,7 +53,23 @@ class TurnSync {
         if (this.control._turn) this.control.turn(null);
     }
 
+    // Observe the input before any early return. A diagnostic failure cannot
+    // prevent the original controller from receiving the message.
+    observe(v,i) {
+        try {
+            const dir=i<2;
+            const key=dir?'activeFunctionIndicateDirection':'statusIndicateDirection';
+            const raw=v && typeof v==='object'?v[key]:v;
+            const n=typeof raw==='number'?raw:LAMP[raw];
+            const side=dir?turnOf(v):n===1?'left':n===2?'right':n===3?'both':null;
+            const reason=raw==null?'empty':(!dir && n===0 || dir && raw===0)?'off':
+                !side?'unknown':this.control._away?'away':!dir && !this.side?'lampOnly':'ok';
+            this.monitor.record(i,v,key,raw,side,reason,this.clock.now());
+        }catch(e){ /* keep signal handling independent of the display */ }
+    }
+
     direction(v, field) {
+        this.observe(v,field===2?1:0);
         if (this.control._away || v == null || (typeof v === 'object' && v.activeFunctionIndicateDirection == null)) return;
         const side = turnOf(v), now = this.clock.now();
         if (!side) return this.stop();
@@ -87,6 +103,7 @@ class TurnSync {
     }
 
     lamp(v, source) {
+        this.observe(v,source==='CDS2'?3:2);
         if (!this.side || v == null || this.control._away) return;
         const raw = typeof v === 'object' ? v.statusIndicateDirection : v;
         const n = typeof raw === 'number' ? raw : LAMP[raw];

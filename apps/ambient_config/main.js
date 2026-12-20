@@ -350,6 +350,7 @@ mgu.run({
         let demoSide = 0, demoStart = 0, demoPhase = 0, glowDraft = false;
         // A separate draft keeps ring gestures away from the cabin look and the settings file.
         let turnDraft = null, frontDraft = false, syncDraft = true, shiftDraft = 0, lastTiming;
+        let diagnostic=null;
         const T0 = Date.now();
 
         const look = () => (editing ? control.modeLook(editing) || control.look() : control.look());
@@ -417,6 +418,7 @@ mgu.run({
         }
 
         function closeTurns() {
+            diagnostic=null;
             if (drag) { clearTimeout(drag.timer); drag=null; }
             manualSide=0;
             turnDraft=null;
@@ -436,6 +438,7 @@ mgu.run({
         }
 
         function openTurns() {
+            diagnostic=null;
             sliding = null;
             if (turnDraft) return redraw();
             if (page !== 1 || editing) page = HOME;
@@ -484,6 +487,25 @@ mgu.run({
             });
         }
 
+        function diagnosticScreen(cv){
+            const state=diagnostic, sync=control.sync;
+            state.rendered=sync.clock.now();
+            state.frame=state.frozen || sync.monitor.snapshot(sync);
+            const update=change=>()=>{
+                if(diagnostic!==state)return;
+                change();
+                return render();
+            };
+            require('./turn-diagnostics').draw(cv,{
+                row:state.row,snapshot:state.frame,frozen:!!state.frozen,history:state.history,
+                select:i=>update(()=>{state.row=i;state.history=false;})(),
+                toggle:update(()=>{state.history=!state.history;}),
+                back:update(()=>{if(state.row>=0)state.row=-1;else diagnostic=null;}),
+                freeze:update(()=>{state.frozen=state.frozen?null:state.frame;}),
+                clear:update(()=>{sync.monitor.clear();state.frozen=null;})
+            });
+        }
+
         function drawTurnColour(cv,t) {
             const phase=turnPhase();
             lastTiming=phase.key;
@@ -492,6 +514,13 @@ mgu.run({
                 look:control.look(),rhd:rhd(),decorLower:settings.get('decorWith')==='lower',
                 rgb:turnDraft,enabled:glowDraft,front:frontDraft,sync:syncDraft,shift:shiftDraft,
                 quick:TURN_QUICK,paint:setRgb,name:nearest,hue:stepHue,
+                diagnostics(){
+                    if(!turnDraft || !control.sync)return;
+                    if(drag){clearTimeout(drag.timer);drag=null;}
+                    sliding=null;manualSide=0;
+                    diagnostic={row:-1,frozen:null};
+                    return render();
+                },
                 demo(side) {
                     if(!glowDraft || (control.sync && control.sync.side)) return;
                     manualSide=side===manualSide?0:side;
@@ -892,7 +921,8 @@ mgu.run({
             const names = tabs();
             if (ORDER.indexOf(page) >= names.length) page = HOME;
             if(page!==4)leverDraft=null;
-            if (turnDraft) drawTurnColour(cv, t);
+            if (diagnostic) diagnosticScreen(cv);
+            else if (turnDraft) drawTurnColour(cv, t);
             else if (page === HOME) drawHome(cv, t);
             else [drawColour, drawAnimations, drawModes, drawFavs, drawStrobe, drawSeq, drawStealthTab][page](cv, t);
             const frameTheme=page===2 && !turnDraft ? Object.assign({},t,{sel:Modes.accent(selectedMode)}) : t;
@@ -928,6 +958,10 @@ mgu.run({
         // changes
         let movedAt = 0;
         const tick = () => {
+            if(diagnostic){
+                const elapsed=control.sync.clock.now()-diagnostic.rendered;
+                return !diagnostic.frozen && (elapsed>=250 || elapsed<0) ? render() : null;
+            }
             if (page >= 4) { strobeSeen = Date.now(); pauseCheck(); }
             const effectPage=page===1 && !turnDraft;
             const moving=page===3 ? favMoves : page===2 ? modeMoves
@@ -969,6 +1003,7 @@ mgu.run({
         };
         if (ctx.onTouch) {
             ctx.onTouch((phase, x, y) => {
+                if(diagnostic)return false;
                 if (phase === 1) {
                     if (drag) clearTimeout(drag.timer);
                     drag = null;
@@ -1021,6 +1056,7 @@ mgu.run({
             });
         } else if (ctx.onTap) {
             ctx.onTap((x, y) => {
+                if(diagnostic)return null;
                 if (page === HOME && !turnDraft) {
                     const zone = Studio.sliderAt(x, y);
                     return zone ? setHomeBright(zone, Studio.sliderValue(x)) : null;
@@ -1035,6 +1071,7 @@ mgu.run({
             sliding = null;
             if (drag) { clearTimeout(drag.timer); drag = null; }
             if (i < 0 || i >= tabs().length) return;
+            diagnostic=null;
             leverDraft=null;
             demoSide = 0;
             manualSide = 0;
