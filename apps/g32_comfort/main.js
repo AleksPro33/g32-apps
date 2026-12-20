@@ -37,17 +37,14 @@ mgu.run({
             capabilities.clear();
             focus=-1;revision++;dirty=true;
         }
-        const park=parking.monitor(ctx.signals,()=>climateControl.cancel());
-        const climateControl=require('./climate-control').create(ctx.signals,monitor,()=>
-            climate && shown && model===bmw && page===0 && !panic && ui.hasFocus &&
-            ui.hasFocus('MAIN') && ui.isVisible('MAIN') && park.status().ready);
+        const liveSession=require('./live-session').create(ctx.signals,monitor,p=>
+            model===bmw&&shown&&!panic&&ui.hasFocus&&ui.hasFocus('MAIN')&&ui.isVisible('MAIN')&&
+            page===p&&((p===0&&climate)||p===2),()=>{dirty=true;if(loop&&shown)loop.kick();});
         function climatePage(on) {
             revision++;
-            climateControl.cancel();
+            liveSession.close();
             monitor.resetCheck(false);
-            park.stop();
             climate=on;
-            if(on&&model===bmw&&climateControl.enabled)park.start();
             dirty=true;
         }
         if(ctx.onPanic)ctx.onPanic(on=>{panic=!!on;if(on){closeCapabilities();climatePage(false);}});
@@ -103,6 +100,19 @@ mgu.run({
                 if(id==='read')return;
                 closeCapabilities();
             }
+            if(/^live-switch$|^pick-[01]-[1-8]$|^massage-[01]-[0-3]$/.test(id)){
+                if(model!==bmw||!(page===2||climate))return;
+                if(id==='live-switch'){
+                    if(liveSession.isOpen())liveSession.close();
+                    else liveSession.open(page);
+                }else if(page===2){
+                    const [kind,side,n]=id.split('-');
+                    if(kind==='pick')liveSession.select(+side,+n);
+                    else liveSession.request(3*Number(side)+2,+n);
+                }
+                revision++;dirty=true;if(loop)loop.kick();
+                return;
+            }
             if(/^climate(-[0134])?$/.test(id)&&page===0){
                 climatePage(true);
                 if(loop)loop.kick();
@@ -110,16 +120,17 @@ mgu.run({
             }
             if(climate && (id==='compare'||/^temp-[0134]-[0-3]$/.test(id))){
                 if(id==='compare'){
-                    if(model===bmw&&!climateControl.enabled){
+                    if(model===bmw&&!liveSession.isOpen()){
                         if(monitor.snapshot().checking)monitor.finishCheck();
                         else monitor.resetCheck(true);
                     }
                 }else if(model===demo)demo.act(id);
-                else climateControl.request(Number(id[5]),Number(id[7]));
+                else {liveSession.request(Number(id[5]),Number(id[7]));revision++;}
                 dirty=true;
                 if(loop)loop.kick();
                 return;
             }
+            if(page===2&&liveSession.isOpen()){liveSession.close();revision++;}
             if(climate && !['toggle','demo','read'].includes(id))climatePage(false);
             if(id==='climate-back')id='page-0';
             if(id==='manual'||id==='manual-back'||/^(axis|owner)-/.test(id)){
@@ -187,13 +198,13 @@ mgu.run({
             if(!on){held=null;focus=-1;steps=[];fallback=[];model=bmw;page=0;bmw.act('page-0');}
             dirty=true;
         });
-        ctx.onLayout(()=>{if(climate)climatePage(false);manual.brake();dirty=true;});
+        ctx.onLayout(()=>{climatePage(false);manual.brake();dirty=true;});
         loop=ctx.loop('MAIN',8,()=>{
             const time=Date.now(), live=model===bmw;
             if(held&&time>held.expires)held=null;
             if(held&&time>=held.next){demo.act(held.t.key);held.next=time+250;dirty=true;}
             const moving=!live&&page===1&&motion.some(m=>m.end>=last);
-            const delay=climate||manual.isOpen()||held||moving||(!live&&(page===0||page===2))?110:600;
+            const delay=climate||liveSession.isOpen()||manual.isOpen()||held||moving||(!live&&(page===0||page===2))?110:600;
             if(!dirty&&time>=last&&time-last<delay)return;
             last=time;dirty=false;
             const r=ctx.canvas(1600,520);
@@ -202,7 +213,7 @@ mgu.run({
             const snap=live?monitor.snapshot():null;
             if(snap){snap.comfort=probe.snapshot();snap.manual=manual.view();}
             const screen=revision;
-            const state=climate?(live?climateControl.view(snap):{}):null;
+            const state=(climate||page===2)?(live?liveSession.view(snap):{}):null;
             const result=capabilitiesOpen?require('./capability-screen').draw(cv,capabilities.view(),capabilitiesTab):
                 model.render(cv,snap,(s,p)=>animate(s,p,time),state);
             const owner=model, current=page;
@@ -216,7 +227,7 @@ mgu.run({
             fallback=r.own?[]:r.targets.filter(t=>!/^picture-|^toggle$|^read$|^hold-/.test(t.key));
             const chosen=fallback[focus];
             if(chosen)r.strokeRoundRect(chosen.x,chosen.y,chosen.w,chosen.h,8,3,'#60d7ff');
-            frame(r,ctx.theme(),menu,page,[{text:live?(controlPage?'Проверка':climate&&climateControl.enabled?'Климат':'Только чтение'):'Демо',color:live?'#76dfde':'#ffc680'}]);
+            frame(r,ctx.theme(),menu,page,[{text:live?(controlPage?'Проверка':liveSession.isOpen()?'Тест BMW':'Только чтение'):'Демо',color:live?'#76dfde':'#ffc680'}]);
             return ui.image('MAIN_GFX',r);
         });
     }

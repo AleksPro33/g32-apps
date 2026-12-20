@@ -1,6 +1,6 @@
 'use strict';
 
-// Declarations match the two optional interfaces in app.json. Never infer
+// Status monitoring uses two optional interfaces from app.json. Never infer
 // "off" from an absent field or from another member of the same structure.
 const CLIMATE = 'de.bmw.infotainment.climate.Climate';
 const MASSAGE = 'de.bmw.infotainment.misc.ComfortFunction2';
@@ -72,6 +72,9 @@ function decode(f, value) {
         const flag = one(['', f.name, 'statusMassage' + p, 'statusMassage' + p.slice(0, 2)]);
         const strength = one(['statusIntensityPneumaticSeat' + p, 'statusPneumaticSeat' + p + 'Intensity']);
         const program = one(['statusProgramPneumaticSeat' + p, 'statusPneumaticSeat' + p + 'Program']);
+        if(typeof program==='string' && /^PROGRAMM_[1-8]$/.test(program)) result.program=Number(program.slice(-1));
+        else if(Number.isInteger(program)&&program>=1&&program<=8) result.program=program;
+        if(flag==='SIGNAL_UNBEFUELLT'&&strength==='RESERVIERT')result.noStage=true;
         if (flag !== undefined) details.push(String(flag));
         if (strength !== undefined) details.push('Сила ' + strength);
         if (program !== undefined) {
@@ -219,6 +222,10 @@ function create(signals, clock, visible) {
     return { show, snapshot, resetCheck,
         observe(fn) { observer = fn; },
         finishCheck() { if (checking) { checking = false; summary = true; } },
+        massageProxy() {
+            const g=groups.find(group=>group.iface===MASSAGE);
+            return g && g.sub && !g.sub.error && g.sub.available===true ? g.sub.proxy : null;
+        },
         climateProxy() {
             const g = groups.find(group => group.iface === CLIMATE);
             return g && g.sub && !g.sub.error && g.sub.available === true ? g.sub.proxy : null;

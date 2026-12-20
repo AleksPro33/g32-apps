@@ -1,8 +1,8 @@
 {
   "id": "g32_comfort",
   "title": "Комфорт G32",
-  "description": "Возможности автомобиля. Проверка сигналов кресел, климата и массажа с QR-отчётом. Только чтение, управление в демо.",
-  "version": "0.6.0",
+  "description": "Тест на стоянке. Подогрев, вентиляция и массаж двух передних кресел с проверкой ответа BMW. QR-отчёт.",
+  "version": "0.7.0",
   "vendor": "custom",
   "loggingId": "G32C",
   "mguHmi": [
@@ -14,17 +14,20 @@
   },
   "signals": {
     "de.bmw.infotainment.climate.Climate": {
-      "_optional": "Состояние подогрева и вентиляции",
+      "_optional": "Подогрев и вентиляция передних кресел",
       "statusSeatHeatingDR": "rs",
       "statusSeatHeatingPS": "rs",
       "statusSeatClimateDR": "rs",
       "statusSeatClimatePS": "rs",
-      "statusACFunctionsAvailibility": "rs"
+      "statusACFunctionsAvailibility": "rs",
+      "operationStratificationSeatHeating": "w"
     },
     "de.bmw.infotainment.misc.ComfortFunction2": {
-      "_optional": "Показания массажа передних кресел",
+      "_optional": "Массаж передних кресел",
       "statusSeatMassageFL": "rs",
-      "statusSeatMassageFR": "rs"
+      "statusSeatMassageFR": "rs",
+      "seatMassageFL": "w",
+      "seatMassageFR": "w"
     },
     "de.bmw.infotainment.misc.SeatFunction": {
       "_optional": "Состояние регулировок и настройки посадки",
@@ -42,7 +45,8 @@
     },
     "de.bmw.infrastructure.VehicleInformation": {
       "_optional": "Положение селектора",
-      "statusGearboxDrive": "s"
+      "statusGearboxDrive": "rs",
+      "DataPowerTrain2": "rs"
     },
     "de.bmw.infotainment.vehicle.Vehicle2": {
       "_optional": "Скорость автомобиля",

@@ -10,7 +10,7 @@ function time(){
     const t=process.hrtime();
     return t[0]*1000+Math.floor(t[1]/1000000);
 }
-function monitor(signals, invalid, clock){
+function monitor(signals, invalid, clock, comfortOnly=false){
     const now=clock||time;
     let group=null, since=null;
     function drop(sub){
@@ -28,6 +28,10 @@ function monitor(signals, invalid, clock){
                 if(r)r.at=null;
                 return null;
             }
+            if (comfortOnly && r.selector) {
+                const recent = Object.keys(r.selector).map(k=>r.selector[k]).filter(v=>t>=v.at&&t-v.at<=FRESH);
+                return recent.length ? recent.every(v=>v.parked) : null;
+            }
             return r.value;
         });
         if(!values.every(x=>x===true))since=null;
@@ -39,18 +43,29 @@ function monitor(signals, invalid, clock){
         const g=group=FIELDS.map(()=>({sub:null,value:null,at:null}));
         FIELDS.forEach(async ([iface,field,member],i)=>{
             const r=g[i];
-            function receive(v){
+            function receive(v,alt=false){
                 if(group!==g)return;
                 const t=now();
                 if(r.at===null||t<r.at||t-r.at>FRESH)since=null;
                 const x=v&&typeof v==='object'?v[member]:undefined;
                 r.value=i===0?(x==='P'||x===1?true:['D','R','N',2,3,4].includes(x)?false:null):
                     Number.isInteger(x)&&x>=0&&x<65535?x===0:null;
+                if (comfortOnly && i===0) {
+                    const stage=v && v.statusGearSelectionDrive;
+                    if(!r.selector)r.selector={};
+                    r.selector[alt?'secondary':'main']={at:t,parked:alt?(stage==='P'||stage===3):r.value===true};
+                }
                 r.at=t;
                 if(!status().ready)invalid();
             }
             try{
-                const sub=await signals.watch(iface,'1',{[field]:receive});
+                const handlers={[field]:v=>receive(v)};
+                if(comfortOnly && i===0){
+                    const cfg=signals.loadConfig(iface).fields;
+                    if(cfg.DataPowerTrain2)handlers.DataPowerTrain2=v=>receive(v,true);
+                    if(!cfg[field]&&cfg.DataPowerTrain2)delete handlers[field];
+                }
+                const sub=await signals.watch(iface,'1',handlers,null,comfortOnly?{pollMs:400}:undefined);
                 if(group!==g)drop(sub);
                 else r.sub=sub;
             }catch(_){if(group===g)invalid();}

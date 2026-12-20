@@ -478,7 +478,7 @@ function climatePage(cv,rows,text,hit,live,state){
         cv.roundRect(752,6,320,48,9,checking?'#154763':'#142b42');
         text(label,912,39,25,'#79d4ff','center');
         hit('compare',label,752,4,320,52);
-    }else if(live)text(state.result,906,39,23,WHITE,'center');
+    }
     for(let s=0;s<2;s++){
         const x=s?1194:42, a=s*3, name=s?'Пассажир':'Водитель';
         seat(cv,s,[active(rows[a]),active(rows[a+1]),0]);
@@ -507,9 +507,47 @@ function climatePage(cv,rows,text,hit,live,state){
         }
         if(live){
             const count=[a,a+1].reduce((sum,i)=>sum+[0,1,2,3].filter(n=>rows[i].seen&(1<<n)).length,0);
-            const hint=checking?'Точки отмечают изменения':live.summary?'Отмечено уровней  '+count+' из 8':state.enabled?'По данным BMW':'Меняйте штатной кнопкой';
-            text(hint,x+182,477,23,checking?'#78e2d4':MUTED,'center');
+            const hint=checking?'Точки отмечают изменения':live.summary?'Отмечено уровней  '+count+' из 8':state.enabled?(state.hints[s]||'Выберите уровень'):'Меняйте штатной кнопкой';
+            text(hint,x+182,477,23,state.hints[s]?'#ffcd87':checking?'#78e2d4':MUTED,'center');
         }
+    }
+}
+
+function massagePage(cv,rows,text,hit,state){
+    cv.gradientRect(0,61,1600,459,[[0,'#080f19'],[.82,'#112035'],[1,'#060d18']]);
+    glyph(cv,'B',300,62,'#39386e78',4.1);
+    glyph(cv,'F',260,302,'#60469565',2.97);
+    for(let s=0;s<2;s++){
+        const x=s?1194:42,i=s*3+2,r=rows[i],d=!r.stale&&r.data;
+        const title=s?'Пассажир':'Водитель',can=state.allowed.includes(i);
+        const status=d?d.label:r.label;
+        const chosen=state.programs[s], options=state.options[s]||[];
+        seat(cv,s,[0,0,0]);
+        text(title,x,110,35,WHITE);
+        text(status,x,152,26,d?'#d2afff':MUTED);
+        text('BMW  ·  '+(d&&d.program?'Программа '+d.program:'Программа неизвестна'),x,187,22,MUTED);
+        if(!state.enabled)continue;
+        cv.roundRect(x,209,364,72,10,'#182c43');
+        text(chosen?'Программа '+chosen:'Программа —',x+182,254,26,WHITE,'center');
+        for(const dir of [-1,1]){
+            const u=dir<0?x:x+292;
+            const color=can?'#caafff':MUTED;
+            cv.line(u+25,245,u+47,245,3,color);
+            if(dir>0)cv.line(u+36,234,u+36,256,3,color);
+            if(can&&options.length>1){
+                const next=options[(options.indexOf(chosen)+dir+options.length)%options.length];
+                hit('pick-'+s+'-'+next,title+' · программа '+next,u,209,72,72);
+            }
+        }
+        text('Сила массажа',x,327,26,WHITE);
+        for(let n=0;n<4;n++){
+            const u=x+(n?116+(n-1)*84:0),w=n?79:110,label=n?String(n):'Выкл.';
+            const on=d&&(n===0?d.active===false:d.active===true&&d.intensity===n);
+            cv.roundRect(u,348,w,69,9,on?'#594580':can?'#213954':'#152637');
+            text(label,u+w/2,392,26,can?WHITE:MUTED,'center');
+            if(can)hit('massage-'+s+'-'+n,title+' · '+label,u,348,w,69,on);
+        }
+        text(state.hints[s]||'Выберите силу для запуска',x+182,466,23,state.hints[s]?'#ffcd87':MUTED,'center');
     }
 }
 
@@ -636,7 +674,7 @@ function home(cv, rows, text) {
     }
 }
 
-return {home,status,programs,picker,setting,climatePage};})();
+return {home,status,programs,picker,setting,climatePage,massagePage};})();
 function seatMemory(storage){
     const key='comfort-g32.preview.seating.v1';
     const valid=s=>s&&Array.isArray(s.m1)&&s.m1.length===10&&
@@ -935,7 +973,7 @@ function createReview(clock=Date.now,storage=null){
                 }
             }
             if(page===2){
-                if(live)seats.status(cv,snap.rows,text);
+                if(live)seats.massagePage(cv,snap.rows,text,hit,climate);
                 else if(picker>=0)seats.picker(cv,snap.rows,text,hit,picker);
                 else seats.setting(cv,snap.rows,text,hit,pending);
             }
@@ -1028,6 +1066,15 @@ function createReview(clock=Date.now,storage=null){
             }
         }
 
+        if(live&&climate&&(page===0||page===2)&&!live.checking){
+            const x=page===0?552:762, w=page===0?188:290;
+            cv.roundRect(x,6,w,48,9,climate.enabled?'#483524':'#125572');
+            const action=climate.enabled?'Завершить':'Управлять';
+            center(action,x+w/2,39,24,climate.enabled?'#ffd19d':paper);
+            hit('live-switch',action,x,4,w,51);
+            if(climate.enabled&&climate.result)
+                center(climate.result,page===0?912:610,39,20,'#88e2ed');
+        }
         cv.roundRect(1342,6,230,48,9,live?'#123947':'#493018');
         center(live?(live.manual?'Открыть демо':'Данные BMW'):'Демо-режим',1457,39,24,live?'#73e7e0':'#ffc680');
         hit('toggle','Сменить режим',1342,3,230,53);

@@ -9,7 +9,7 @@ const reason=e=>e&&['EACCES','EPERM'].includes(e.code)?'denied':e&&e.code==='ENO
 
 // Fixed local file only. Read asynchronously and check the size before parsing.
 // Discard everything except the small allowlisted result.
-function catalog(done,alive,io=fs) {
+function catalog(done,alive,io=fs,parse=inspect) {
     io.stat(PATH,(err,st)=>{
         if(!alive())return;
         if(err)return done(reason(err));
@@ -20,7 +20,7 @@ function catalog(done,alive,io=fs) {
             if(err)return done(reason(err));
             if(Buffer.byteLength(text)>LIMIT)return done('large');
             let view;
-            try{view=inspect(JSON.parse(text));}catch(_){return done('format');}
+            try{view=parse(JSON.parse(text));}catch(_){return done('format');}
             done('ok',view);
         });
     });

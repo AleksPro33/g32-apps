@@ -1,0 +1,66 @@
+'use strict';
+const parking=require('./parking');
+const commands=require('./climate-control');
+const {catalog}=require('./capabilities');
+const {inspect}=require('./command-schema');
+
+// Session local to the current live control page. Discard all selections on exit.
+function create(signals,monitor,active,changed){
+    let job=null;
+    const park=parking.monitor(signals,()=>ctl.cancel(),parking.time,true);
+    const ctl=commands.create(signals,monitor,i=>!!job&&active(job.page)&&
+        (i%3===2)===(job.page===2)&&park.status().ready);
+    function close(){
+        job=null;
+        ctl.arm(null);
+        park.stop();
+    }
+    function open(page){
+        if(job||!active(page)||monitor.snapshot().checking)return;
+        const j=job={page,at:parking.time(),message:'Сверяем каталог BMW',programs:[null,null]};
+        park.start();
+        catalog((state,data)=>{
+            if(job!==j||!active(page)||j.expired||parking.time()-j.at>8000)return;
+            j.message=state==='ok'?'':'Не прочитан каталог MGU';
+            if(state==='ok'){j.profile=data;ctl.arm(data);}
+            changed();
+        },()=>job===j&&!j.expired,undefined,inspect);
+    }
+    function program(s,snap){
+        const i=s*3+2, d=snap.rows[i].data;
+        const shape=job&&job.profile&&job.profile[i];
+        if(!shape)return null;
+        const n=job.programs[s]||(d&&d.program);
+        return shape.programs.includes(n)?n:shape.programs[0];
+    }
+    function select(s,n){
+        const i=s*3+2,snap=monitor.snapshot();
+        if(!job||job.page!==2||!ctl.view(snap).allowed.includes(i))return;
+        if(job.profile[i].programs.includes(n))job.programs[s]=n;
+    }
+    function request(i,n){
+        if(!job||!job.profile)return;
+        let choice;
+        if(i===2||i===5){
+            const snap=monitor.snapshot(),side=i===2?0:1,d=snap.rows[i].data;
+            choice=!n&&d&&job.profile[i]&&job.profile[i].programs.includes(d.program)?d.program:program(side,snap);
+        }
+        ctl.request(i,n,choice);
+    }
+    function view(snap){
+        if(!job)return {enabled:false,allowed:[],hints:[],programs:[],options:[]};
+        const v=ctl.view(snap), p=park.status();
+        if(!job.profile&&parking.time()-job.at>8000&&job.message==='Сверяем каталог BMW'){
+            job.expired=true;job.message='Каталог не ответил';
+        }
+        const why=job.message||(!p.ready?(p.gear!==true?'Ожидаем P':p.speed!==true?'Ожидаем 0 км/ч':'Проверяем стоянку'):'');
+        return Object.assign(v,{enabled:true,programs:[0,1].map(s=>program(s,snap)),
+            options:[2,5].map(i=>job.profile&&job.profile[i]?job.profile[i].programs:[]),
+            hints:[0,1].map(s=>{
+                const i=s*3+(job.page===2?2:0);
+                return why||v.reasons[i]||(job.page!==2&&v.reasons[i+1])||'';
+            })});
+    }
+    return {open,close,select,request,view,isOpen:()=>!!job};
+}
+module.exports={create};

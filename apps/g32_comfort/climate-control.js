@@ -1,11 +1,11 @@
 'use strict';
-// Candidate typed legacy Climate contract. No diagnostic traffic. The installed
-// manifest has no setter and no channel has a validated G32 profile.
+// A single transaction for both control screens. Never queue another write
+// behind a pending one or treat a successful setter as physical feedback.
 const { FIELDS } = require('./monitor');
 const { time } = require('./parking');
 const FIELD = 'operationStratificationSeatHeating';
 const CHANNELS = [0,1,3,4];
-const G32 = Object.freeze([]);
+const ALL=CHANNELS.concat([2,5]);
 const valid = n => Number.isInteger(n) && n >= 0 && n <= 3;
 
 function encode(index, level) {
@@ -25,68 +25,112 @@ function encode(index, level) {
     return value;
 }
 
-function create(signals, source, safe, profile=G32, clock=time) {
-    let pending=null, result='', inFlight=false;
-    const enabled = profile.length > 0;
-    function ready(i, snap) {
-        if (!CHANNELS.includes(i) || !profile.includes(i) || !snap.online || snap.checking ||
-            snap.modes[FIELDS[i].side] !== 'manual' || !safe()) return false;
-        return CHANNELS.every(k => {
-            const row=snap.rows[k];
-            return row && !row.stale && row.data && row.data.known && valid(row.data.level) &&
-                Number.isInteger(row.seq) && row.age !== null && row.age >= 0 && row.age < 6;
-        });
+function key(i){return i===2?'seatMassageFL':i===5?'seatMassageFR':FIELD;}
+function create(signals, source, safe, clock=time) {
+    let pending=null, result='', inFlight=false, profile=null;
+    const proxy=i=>FIELDS[i].pos?source.massageProxy():source.climateProxy();
+    const fresh=r=>r&&!r.stale&&r.data&&Number.isInteger(r.seq)&&Number.isInteger(r.age)&&r.age>=0&&r.age<6;
+    let rights={};
+    function reason(i,s,recheck=false) {
+        if(!profile||!ALL.includes(i)||s.checking||!safe(i))return 'Управление закрыто';
+        if(!profile[i])return 'Формат BMW отличается';
+        if(!proxy(i))return 'Нет связи с BMW';
+        try{
+            if(recheck||rights[i]===undefined){
+                const field=signals.loadConfig(FIELDS[i].iface).fields[key(i)];
+                rights[i]=!!(field&&field.setter);
+            }
+            if(!rights[i]||typeof signals.set!=='function')return 'Нет права записи';
+        }catch(_){return 'Нет доступа к BMW';}
+        if(FIELDS[i].pos){
+            const r=s.rows[i];
+            if(!fresh(r)||!(r.data.known||r.data.reportedStrength||r.data.noStage))return 'Нет статуса массажа';
+        }else{
+            if(!s.online||!CHANNELS.every(k=>fresh(s.rows[k])&&s.rows[k].data.known&&valid(s.rows[k].data.level)))return 'Нет данных климата';
+            const mode=s.modes[FIELDS[i].side];
+            if(mode!=='manual')return mode==='AUTO'?'Отключите AUTO':'Режим не определён';
+        }
+        return '';
     }
-    function finish(reason) {
-        result=reason;
-        pending=null;
-    }
-    function check(snap) {
+    function finish(message){pending=null;result=message;}
+    function check(s) {
         const p=pending;
         if(!p)return;
-        const now=clock();
-        if(now<p.at || now-p.at>=5500)return finish('Нет подтверждения');
-        if(snap.epoch!==p.epoch || !ready(p.index,snap) || source.climateProxy()!==p.proxy)
-            return finish('Связь прервана');
-        if(CHANNELS.some(k=>k!==p.index && snap.rows[k].data.level!==p.before[k]))
+        const dt=clock()-p.at;
+        if(dt<0||dt>=5500)return finish('Нет подтверждения');
+        if(s.epoch!==p.epoch||reason(p.index,s)||proxy(p.index)!==p.proxy)return finish('Проверка прервана');
+        const i=p.index,r=s.rows[i],d=r.data;
+        if(!FIELDS[i].pos&&CHANNELS.some(k=>k!==i&&s.rows[k].data.level!==p.before[k]))
             return finish('Изменились другие настройки');
-        const row=snap.rows[p.index];
-        if(row.seq>p.seq && row.data.level!==p.before[p.index]){
-            if(row.data.level!==p.level)return finish('Уровень отличается');
-            if(p.accepted)finish('Получен нужный уровень');
+        if(FIELDS[i].pos){
+            const other=s.rows[i===2?5:2];
+            if(p.other&&other.data&&other.data.raw!==p.other)return finish('Изменилось другое кресло');
+        }else if(r.seq>p.seq&&d.level!==p.before[i]&&d.level!==p.level)return finish('Уровень отличается');
+        if(!p.accepted||r.seq<=p.seq||d.raw===p.raw)return;
+        if(!FIELDS[i].pos){
+            if(d.level===p.level)finish('Получен нужный уровень');
+        }else if(p.level===0){
+            if(d.active===false)finish('BMW подтвердил отключение');
+            else if(d.noStage)finish('Нет ступени · статус неизвестен');
+        }else if(d.program===p.program&&(d.intensity||d.reportedStrength)===p.level){
+            finish(d.active===true?'BMW подтвердил массаж':'Сила и программа получены');
         }
     }
-    function request(index,level) {
-        if(pending || inFlight || !valid(level) || !CHANNELS.includes(index))return false;
-        const snap=source.snapshot();
-        if(!ready(index,snap))return false;
-        const row=snap.rows[index];
-        if(row.data.level===level){finish('Уже установлено');return false;}
+    function request(index,level,program) {
+        if(pending||inFlight||!valid(level)||!ALL.includes(index))return false;
+        const snap=source.snapshot(),why=reason(index,snap,true);
+        if(why){result=why;return false;}
+        const row=snap.rows[index],data=row.data;
+        let payload;
+        if(FIELDS[index].pos){
+            const shape=profile[index];
+            if(!shape.programs.includes(program))return false;
+            if(level===0&&data.active===false){result='Уже выключено';return false;}
+            if(level&&data.active===true&&data.program===program&&data.intensity===level){result='Уже установлено';return false;}
+            // Structure requires a valid intensity and program even for INACTIVE.
+            const intensity=level||data.intensity||data.reportedStrength||1;
+            payload={[shape.on]:level?'MASSAGE_ACTIVE':'MASSAGE_INACTIVE',
+                [shape.strength]:'STUFE_'+intensity,[shape.program]:'PROGRAMM_'+program};
+        }else{
+            if(data.level===level){result='Уже установлено';return false;}
+            payload=encode(index,level);
+        }
+        const peer=snap.rows[index===2?5:2];
+        const p=pending={index,level,program,other:peer.data&&peer.data.raw,proxy:proxy(index),seq:row.seq,raw:data.raw,epoch:snap.epoch,at:clock(),
+            accepted:false,before:snap.rows.map(r=>r.data&&r.data.level)};
+        result='Ждём ответ BMW';
+        inFlight=true;
+        // The kit serializes native operations. Recheck at actual dispatch,
+        // including screen ownership, freshness and the original target state.
+        const guarded={setValue(field,value,timeout){
+            const now=source.snapshot(),dt=clock()-p.at;
+            if(pending!==p||dt<0||dt>900||now.epoch!==p.epoch||reason(index,now,true)||proxy(index)!==p.proxy||
+                now.rows[index].data.raw!==p.raw||field!==key(index)||value!==payload||
+                (!FIELDS[index].pos&&CHANNELS.some(k=>now.rows[k].data.level!==p.before[k])))
+                throw Error('cancelled');
+            p.seq=now.rows[index].seq;
+            return p.proxy.setValue(field,value,timeout);
+        }};
+        const fail=()=>{inFlight=false;if(pending===p)finish('Ошибка запроса BMW');};
         try {
-            const cfg=signals.loadConfig(FIELDS[index].iface);
-            const proxy=source.climateProxy();
-            if(!proxy || !cfg.fields[FIELD] || !cfg.fields[FIELD].setter)return false;
-            const p=pending={index,level,proxy,seq:row.seq,epoch:snap.epoch,at:clock(),
-                accepted:false,before:snap.rows.map(r=>r.data && r.data.level)};
-            result='Ждём ответ BMW';
-            inFlight=true;
-            Promise.resolve(signals.set(proxy,FIELD,encode(index,level),3000)).then(reply=>{
+            Promise.resolve(signals.set(guarded,key(index),payload,3000)).then(reply=>{
                 inFlight=false;
                 if(pending!==p)return;
-                if(reply===false || (reply && (reply.error || reply.accepted===false)))return finish('Запрос отклонён');
+                if(reply===false||(reply&&(reply.error||reply.accepted===false||reply.success===false)))
+                    return finish('Запрос отклонён');
                 p.accepted=true;
                 check(source.snapshot());
-            },()=>{
-                inFlight=false;
-                if(pending===p)finish('Ошибка запроса');
-            });
+            },fail);
             return true;
-        } catch(e) {inFlight=false;finish('Команда недоступна');return false;}
+        }catch(_){fail();return false;}
     }
     function view(snap) {
         check(snap);
-        return {result, pending, enabled, allowed:pending || inFlight ? [] : CHANNELS.filter(i=>ready(i,snap))};
+        const reasons={};
+        for(const i of ALL)reasons[i]=reason(i,snap);
+        return {result,pending,enabled:!!profile,reasons,allowed:pending||inFlight?[]:ALL.filter(i=>!reasons[i])};
     }
-    return {enabled, request, view, cancel:()=>finish('')};
+    return {request,view,cancel(){if(pending)finish('Проверка прервана');},
+        arm(schema){finish('');profile=schema;rights={};}};
 }
-module.exports={create, encode, FIELD, CHANNELS};
+module.exports={create,encode,FIELD,CHANNELS,ALL};
