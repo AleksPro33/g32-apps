@@ -27,6 +27,7 @@ const { watchPower } = require('./kit/condition');
 const { Ambient, SLOTS } = require('./ambient');
 const { Lights } = require('./lights');
 const { Control, GLOW } = require('./control');
+const { TurnSync, shiftOf } = require('./turn-sync');
 const { Others } = require('./others');
 const { gateChecks, gateWhy } = require('./strobe');
 // the strobe with your own light sequence and Stealth (lamps.js, presets.js, seqview.js: from Exterior Lights, PR #254)
@@ -53,16 +54,6 @@ const MOVE_DRAW_MS = 250;            // a moving scene's picture: at most 4 a se
 const FIND_LATER_MS = 5000;          // lights known from an earlier start: read again once the first colour is out
 const FAULT_RECHECK_MS = 30000;      // a light faulty at the search: read again this long after our colour is on
 const IDLE_MS = 15 * 60000;          // without the car's own state: not driven nor the app used this long = parked and left
-/* The car's turn signals (Light.StatusFunctionsIndicators activeFunctionIndicateDirection, by name or number): the
- * driver's (held or tapped), the driving assistant's, and the hazards; the lock and alarm flashes are none. */
-const TURN = { DAUERBLINKEN_LINKS: 'left', TIPPBLINKEN_LINKS: 'left', DAUERBLINKEN_RECHTS: 'right', TIPPBLINKEN_RECHTS: 'right',
-    WARNBLINKEN_MANUELL: 'both', CRASH_BLINKEN: 'both', AUFFAHRWARNBLINKEN: 'both', WARNBLINKEN_NACH_GEFAHRENBREMSUNG: 'both',
-    FAS_WARNBLINKEN_AUSPRAEGUNG_1: 'both', FAS_WARNBLINKEN_AUSPRAEGUNG_2: 'both', FAS_WARNBLINKEN_AUSPRAEGUNG_3: 'both',
-    FAS_RICHTUNGSBLINKEN_LOWPRIO_LINKS: 'left', FAS_RICHTUNGSBLINKEN_MIDPRIO_LINKS: 'left', FAS_RICHTUNGSBLINKEN_HIGHPRIO_LINKS: 'left',
-    FAS_RICHTUNGSBLINKEN_LOWPRIO_RECHTS: 'right', FAS_RICHTUNGSBLINKEN_MIDPRIO_RECHTS: 'right', FAS_RICHTUNGSBLINKEN_HIGHPRIO_RECHTS: 'right' };
-const TURN_NO = { 1: 'both', 6: 'both', 7: 'left', 8: 'right', 9: 'left', 10: 'right', 12: 'both', 13: 'both', 16: 'both', 18: 'left', 19: 'right',
-    20: 'left', 21: 'right', 22: 'left', 23: 'right', 24: 'both', 25: 'both' };
-const turnOf = (v) => { const x = v && typeof v === 'object' ? v.activeFunctionIndicateDirection : v; return (typeof x === 'number' ? TURN_NO[x] : TURN[x]) || null; };
 /* The doors (DoorsWindowsRoofMirrors.CentralLockingSystemAndPanelStatus): each door's switch, open = 1 or ..._OFFEN. */
 const DOOR_FIELDS = { statusDoorSwitchDRD: 'driver front', statusDoorSwitchPSD: 'passenger front', statusDoorSwitchDRDR: 'driver rear',
     statusDoorSwitchPSDR: 'passenger rear' };
@@ -190,22 +181,12 @@ async function background(bg) {
         log.info('vehicle state: none from the car, not driven or used for ' + IDLE_MS / 60000 + ' min: parked');
         control.away(true);
     }, 30000);
-    // the turn signals: that side's door lines blink; an open door: its line red (settings turnGlow, doorRed, both off
-    // until switched on)
-    // each value the car sends logged once (#330: why a glow doesn't come on), with the settings that show it
-    const turnSeen = [];
-    signals.watch('de.bmw.body.Light', '1', { StatusFunctionsIndicators: (v) => {
-        const raw = v && typeof v === 'object' ? v.activeFunctionIndicateDirection : v, side = turnOf(v);
-        if (turnSeen.length < 16 && turnSeen.indexOf(String(raw)) < 0) {
-            turnSeen.push(String(raw));
-            log.info('turn signals: the car sends ' + JSON.stringify(raw) + ' -> ' + (side || 'none')
-                + ' (Turn signal glow ' + (settings.get('turnGlow') === true ? 'on' : 'off') + ', Hazard red ' + (settings.get('hazardRed') === true ? 'on' : 'off') + ')');
-        }
-        control.turn(side);
-    } }, log).then((r) => { if (r && r.error) log.warn('turn signals: ' + r.error); }, (e) => log.warn('turn signals: ' + (e && e.message || e)));
+    control.sync = new TurnSync(control);
+    control.sync.watch(signals, log);
     signals.watch('de.bmw.body.DoorsWindowsRoofMirrors', '1', { CentralLockingSystemAndPanelStatus: (v) => control.doors(doorsOf(v)) }, log)
         .catch((e) => log.warn('doors: ' + (e && e.message || e)));
     settings.onChange((key) => {
+        if (key === 'turnGlow' || key === 'hazardRed' || key === 'turnSync' || key === 'turnShift') control.sync.refresh();
         if (key === 'nightDim' || key === 'dayOff') control.night(null);
         if (key === 'decorWith') { S.setDecor(settings.get('decorWith')); lights.redraw(); }
         if (key === 'follow') control.apply();
@@ -327,7 +308,7 @@ mgu.run({
         // editing: null (the driver's own look) or a driving mode whose look the Colour and Animations tabs change
         let page = 0, part = 'all', dirty = true, editing = null;
         // A separate draft keeps ring gestures away from the cabin look and the settings file.
-        let turnDraft = null;
+        let turnDraft = null, syncDraft = true, shiftDraft = 0, lastTiming;
         const T0 = Date.now();
 
         const look = () => (editing ? control.modeLook(editing) || control.look() : control.look());
@@ -410,6 +391,14 @@ mgu.run({
             G.button(cv, t, 480, 446, 56, 48, '>', () => stepHue(15), { key: 'h+' });
         }
 
+        function timingLabel() {
+            if (!syncDraft) return 'Frame timing';
+            const timing = control.sync;
+            if (!timing || !timing.side) return 'Waiting for turn';
+            if (!timing.source || (timing.count < 2 && timing.fall === null)) return 'Estimated timing';
+            return timing.source === 'repeat' ? 'Repeated turn timing' : 'Lamp timing';
+        }
+
         function drawTurnColour(cv, t) {
             G.panel(cv, t, 24, 44, 532, 468, 'Turn signal colour');
             drawRing(cv, t, turnDraft, 100, S.hex(turnDraft).toUpperCase());
@@ -424,10 +413,24 @@ mgu.run({
                 if (selected) cv.strokeRoundRect(x, y, 176, 108, 8, 2, rgb);
                 cv.target(x, y, 176, 108, () => setRgb(rgb), 'turn-' + name, 8);
             });
-            cv.text('Turn colour applies to both sides', 598, 388, 22, t.dim);
+            G.button(cv, t, 598, 352, 288, 54, syncDraft ? 'Turn sync on' : 'Turn sync off', () => {
+                syncDraft = !syncDraft;
+                return redraw();
+            }, { primary: syncDraft, key: 'turn-sync' });
+            lastTiming = timingLabel();
+            cv.text(lastTiming, 910, 386, 22, t.dim);
+            if (syncDraft) {
+                const adjust = (delta) => { shiftDraft = Math.max(-200, Math.min(200, shiftDraft + delta)); return redraw(); };
+                G.button(cv, t, 850, 424, 124, 60, 'Blink earlier', () => adjust(-25), { key: 'turn-earlier', busy: shiftDraft <= -200 });
+                cv.text((shiftDraft > 0 ? '+' : '') + shiftDraft + ' ' + translate('ms'), 1042, 462, 24, t.text, { align: 'center' });
+                G.button(cv, t, 1110, 424, 124, 60, 'Blink later', () => adjust(25), { key: 'turn-later', busy: shiftDraft >= 200 });
+            }
             G.button(cv, t, 598, 424, 232, 60, 'Cancel colour', () => { turnDraft = null; return redraw(); }, { key: 'turn-cancel' });
             G.button(cv, t, 1254, 424, 296, 60, 'Save colour', () => {
-                if (turnDraft) settings.set('turnRgb', turnDraft, 'user');
+                if (!turnDraft) return;
+                if (S.hex(turnDraft) !== S.hex(control.turnColour())) settings.set('turnRgb', turnDraft, 'user');
+                if (shiftDraft !== shiftOf(settings.get('turnShift'))) settings.set('turnShift', shiftDraft, 'user');
+                if (syncDraft !== (settings.get('turnSync') !== false)) settings.set('turnSync', syncDraft, 'user');
                 turnDraft = null;
                 return redraw();
             }, { primary: true, key: 'turn-save' });
@@ -518,6 +521,8 @@ mgu.run({
             G.button(cv, t, x, 240, 180, 48, 'Original colour', () => { control.carColour(); return redraw(); }, { primary: !control.on(), key: 'car2' });
             G.button(cv, t, x + 192, 240, 208, 48, 'Blink colour', () => {
                 turnDraft = control.turnColour().slice();
+                syncDraft = settings.get('turnSync') !== false;
+                shiftDraft = shiftOf(settings.get('turnShift'));
                 return redraw();
             }, { key: 'turn-colour' });
             cv.roundRect(x + 202, 254, 20, 20, 5, control.turnColour());
@@ -793,7 +798,7 @@ mgu.run({
             const due = moving && page <= 1 && !turnDraft && Date.now() - movedAt >= MOVE_DRAW_MS;
             if (due) movedAt = Date.now();
             // (the Strobe tab: its checks follow the car, so it draws on each tick)
-            return dirty || due || page >= 4 ? render() : null;
+            return dirty || due || page >= 4 || (turnDraft && lastTiming !== timingLabel()) ? render() : null;
         };
 
         // the colour ring and the brightness dial under a finger (Colour tab): 'ring' or 'dial', else null

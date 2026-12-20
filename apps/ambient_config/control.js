@@ -51,7 +51,12 @@ const isLine = (l, both) => (both ? / door line( 2)?$/i : / door line$/i).test(S
 const CAR_DOOR_MODE = { 'driver front': 0x23, 'driver rear': 0x24, 'passenger front': 0x25, 'passenger rear': 0x26 };
 const CAR_DOOR_S = 4, CAR_DOOR_RENEW_MS = 3000;
 // both: the second strips too (setting blinkBoth: the whole strip blinks, at half the pace on a G26)
-const linesOf = (all, pick, both) => (l) => pick(l) && (isLine(l, both) || !all().some((x) => pick(x) && isLine(x, both)));
+const linesOf = (all, pick, both, synced) => {
+    // BDC_G11 names the lines by height. Don't spend a blink writing handles,
+    // footwells and trim before the door strips on a G32.
+    const line = (l) => isLine(l, both) || (synced && (both ? / door (top|bottom)$/i : / door top$/i).test(l.name));
+    return (l) => pick(l) && (line(l) || !all().some((x) => pick(x) && line(x)));
+};
 
 const copy = (x) => (x == null ? x : JSON.parse(JSON.stringify(x)));
 const valid = (l) => !!l && typeof l === 'object' && !!l.upper && Array.isArray(l.upper.rgb) && !!l.lower && Array.isArray(l.lower.rgb);
@@ -90,7 +95,11 @@ class Control {
         this._poll = setInterval(() => this._flashFile(), 300);
     }
 
-    stop() { clearInterval(this._poll); clearTimeout(this._carDoorTimer); }
+    stop() {
+        clearInterval(this._poll);
+        clearTimeout(this._carDoorTimer);
+        if (this.sync) this.sync.stop();
+    }
 
     /** The driving mode changed. */
     mode(m) {
@@ -110,6 +119,7 @@ class Control {
         on = !!on;
         if (on === this._away) return;
         this._away = on;
+        if (on && this.sync) this.sync.stop();
         this.log.info('ambient: ' + (on ? 'the car is parked: the car\'s own light' : 'someone is in the car: our colour again'));
         this.signals();
         const t = this.target();
@@ -123,7 +133,20 @@ class Control {
             && rgb.some((v) => v > 0) ? rgb : GLOW;
     }
     /** The turn signals: 'left', 'right', 'both' (hazards) or null. */
-    turn(side) { this._turn = side || null; this.signals(); }
+    turn(side, phase) {
+        const changed = this._turn !== side, edge = this._turnPhase !== phase;
+        const sameMode = (phase === undefined) === (this._turnPhase === undefined);
+        this._turnPhase = phase;
+        if (!changed && edge && sameMode) {
+            // Timing alone must not restart an open door's warning timer.
+            this.lights.turnEdge();
+            return;
+        }
+        this._turn = side || null;
+        this.signals();
+        if (!changed && edge && this._hazard) this.lights.turnEdge();
+    }
+    _lit(frame) { return this._turnPhase === undefined ? frame : this._turnPhase; }
     /** The doors open: some of DOORS. */
     doors(open) { this._doors = (open || []).filter((d) => DOORS.indexOf(d) >= 0); this.signals(); }
     /** The turn signal's glow, the hazards' red pulse and the open doors' red, as the settings and the car say now. */
@@ -132,19 +155,21 @@ class Control {
         const hazard = this.settings.get('hazardRed') === true && !this._away && this._turn === 'both';
         if (hazard !== this._hazard) {
             this._hazard = hazard;
-            this.lights.overlay('hazard', hazard ? () => true : null, pulse(RED));
+            const red = pulse(RED);
+            this.lights.overlay('hazard', hazard ? () => true : null, (t, on) => red(t, this._lit(on)));
         }
         const turn = this.settings.get('turnGlow') === true && !this._away && !hazard ? this._turn : null;
         const sides = turn === 'both' ? ['driver', 'passenger'] : turn ? [side(turn)] : [];
         const all = () => this.lights.lights || [];
         const both = this.settings.get('blinkBoth') === true;
-        const key = sides.join() + (both ? '+2' : '');
+        const synced = this._turnPhase !== undefined;
+        const key = sides.join() + (both ? '+2' : '') + (synced ? '+sync' : '');
         // Change an active blink in place, keeping the priority of a later door warning.
         this._turnBlink = blink(this.turnColour());
         if (key !== this._glow) {
             this._glow = key;
-            this.lights.overlay('turn', sides.length ? linesOf(all, (l) => sides.indexOf(sideOf(l)) >= 0, both) : null,
-                (t, on) => this._turnBlink(t, on));
+            this.lights.overlay('turn', sides.length ? linesOf(all, (l) => sides.indexOf(sideOf(l)) >= 0, both, synced) : null,
+                (t, on) => this._turnBlink(t, this._lit(on)), synced);
         }
         this._carDoor();
         this._footwell();

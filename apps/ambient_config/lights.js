@@ -295,8 +295,12 @@ class Lights extends EventEmitter {
         }, (ms || 600) + 20);
     }
 
+    // Discard the previous phase's pending writes. The single writer finishes any
+    // in-flight request before planning the current phase, including on BMW colours.
+    turnEdge() { this._frame = null; this._kick(); }
+
     /** A colour over the lights test(light) picks: at(ms since it began) -> { rgb, bright }; test null: taken off. */
-    overlay(key, test, at) {
+    overlay(key, test, at, synced) {
         if (!this._overs) this._overs = new Map();
         if (!test) {
             if (!this._overs.delete(key)) return;
@@ -304,10 +308,18 @@ class Lights extends EventEmitter {
             if (!this.scene && !this._overs.size) this._giveBack();
         } else {
             this._overs.delete(key);
-            this._overs.set(key, { test, at, t0: this.now() });
+            this._overs.set(key, { test, at, t0: this.now(), synced });
         }
+        if (!this.scene && this._overs.size) this._releaseUnused();
         this._frame = null;
         this._kick();
+    }
+
+    // With BMW colours there is no underlying scene to repaint the old side.
+    _releaseUnused() {
+        for (const l of this._last.keys()) {
+            if (!this.at(l) && !this._release.some((r) => r.light === l || r.bus === l.bus)) this._release.push({ light: l });
+        }
     }
 
     /**
@@ -415,7 +427,16 @@ class Lights extends EventEmitter {
         // colours that follow each other fast (a drag on the ring) reach every light in turn, not the front ones only
         const since = (it) => { const had = this._last.get(it.lights[0]); return had ? had.at : -Infinity; };
         singles.sort((a, b) => (since(a) - since(b)) || ((a.lights[0].y || 0) - (b.lights[0].y || 0)));
-        return whole.concat(singles);
+        const turn = this._overs && this._overs.get('turn');
+        if (!turn || !turn.synced) return whole.concat(singles);
+        // Prioritise the front strips on a slow gateway. Keep the existing order
+        // for the rest, including the oldest pending animation writes.
+        const front = [], rest = [];
+        for (const it of whole.concat(singles)) {
+            const first = it.lights.some((l) => / front door /i.test(l.name) && turn.test(l));
+            (first ? front : rest).push(it);
+        }
+        return front.concat(rest);
     }
 
     /** A still colour's writes once more (a light that missed one takes it now), or the give-back once more. */
@@ -499,6 +520,8 @@ class Lights extends EventEmitter {
                         this._last.set(e.light, { rgb: e.want.rgb, bright: e.want.bright, at: this.now(), hold: w.hold });
                         this._sentNow.add(e.light);
                     });
+                    // The signal may have stopped or changed side while the first write was in flight.
+                    if (!w.off && !this.scene && !this._frame) this._releaseUnused();
                     if (this.error) { this.error = null; this.emit('change'); }
                 } else {
                     // a give-back not taken: tried RELEASE_TRIES times, then left (the light's colour runs out by itself

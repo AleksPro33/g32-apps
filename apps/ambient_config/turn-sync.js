@@ -1,0 +1,181 @@
+'use strict';
+// Signal names and blink sources follow cauliflowermossgrape/idrive7-apps
+// apps/redline/hud-signals.js (MIT). Only a direction message can start a turn:
+// lock/alarm flashes alone must never light up the doors.
+/* The car's turn signals (Light.StatusFunctionsIndicators activeFunctionIndicateDirection, by name or number): the
+ * driver's (held or tapped), the driving assistant's, and the hazards; the lock and alarm flashes are none. */
+const TURN = { DAUERBLINKEN_LINKS: 'left', TIPPBLINKEN_LINKS: 'left', DAUERBLINKEN_RECHTS: 'right', TIPPBLINKEN_RECHTS: 'right',
+    WARNBLINKEN_MANUELL: 'both', CRASH_BLINKEN: 'both', AUFFAHRWARNBLINKEN: 'both', WARNBLINKEN_NACH_GEFAHRENBREMSUNG: 'both',
+    FAS_WARNBLINKEN_AUSPRAEGUNG_1: 'both', FAS_WARNBLINKEN_AUSPRAEGUNG_2: 'both', FAS_WARNBLINKEN_AUSPRAEGUNG_3: 'both',
+    FAS_RICHTUNGSBLINKEN_LOWPRIO_LINKS: 'left', FAS_RICHTUNGSBLINKEN_MIDPRIO_LINKS: 'left', FAS_RICHTUNGSBLINKEN_HIGHPRIO_LINKS: 'left',
+    FAS_RICHTUNGSBLINKEN_LOWPRIO_RECHTS: 'right', FAS_RICHTUNGSBLINKEN_MIDPRIO_RECHTS: 'right', FAS_RICHTUNGSBLINKEN_HIGHPRIO_RECHTS: 'right' };
+const TURN_NO = { 1: 'both', 6: 'both', 7: 'left', 8: 'right', 9: 'left', 10: 'right', 12: 'both', 13: 'both', 16: 'both', 18: 'left', 19: 'right',
+    20: 'left', 21: 'right', 22: 'left', 23: 'right', 24: 'both', 25: 'both' };
+const turnOf = (v) => {
+    const x = v && typeof v === 'object' ? v.activeFunctionIndicateDirection : v;
+    const table = typeof x === 'number' ? TURN_NO : TURN;
+    return Object.prototype.hasOwnProperty.call(table, x) ? table[x] : null;
+};
+
+const LIGHT = 'de.bmw.body.Light', CDS = 'de.bmw.infotainment.vehicle.CDS2';
+const LAMP = { BLINKER_LINKS_EIN: 1, BLINKER_RECHTS_EIN: 2, BEIDE_BLINKER_EIN: 3, BEIDE_BLINKER_AUS: 0 };
+const mono = () => { const t = process.hrtime(); return t[0] * 1000 + t[1] / 1e6; };
+const shiftOf = (n) => Number.isInteger(n) && Math.abs(n) <= 200 ? n : 0;
+const DEFAULT_MS = 660, DIRECTION_TIMEOUT = 60000;
+
+class TurnSync {
+    constructor(control, clock) {
+        this.control = control;
+        this.settings = control.settings;
+        this.clock = clock || { now: mono, set: setTimeout, clear: clearTimeout };
+        this.normal = DEFAULT_MS;
+        this.side = null;
+        this.timer = null;
+        this.source = null;
+    }
+
+    watch(signals, log) {
+        const subscribe = (iface, fields) => signals.watch(iface, '1', fields, log)
+            .then((r) => { if (r && r.error) log.warn('turn ' + iface + ': ' + r.error); })
+            .catch((e) => log.warn('turn ' + iface + ': ' + e));
+        subscribe(LIGHT, {
+            StatusFunctionsIndicators: (v) => this.direction(v, 1),
+            StatusFunctionsIndicators2: (v) => this.direction(v, 2),
+            Indicators: (v) => this.lamp(v, 'Indicators'),
+        });
+        subscribe(CDS, { statusIndicate: (v) => this.lamp(v, 'CDS2') });
+    }
+
+    stop() {
+        this.clock.clear(this.timer);
+        this.timer = null;
+        this.side = this.source = null;
+        if (this.control._turn) this.control.turn(null);
+    }
+
+    direction(v, field) {
+        if (this.control._away || v == null || (typeof v === 'object' && v.activeFunctionIndicateDirection == null)) return;
+        const side = turnOf(v), now = this.clock.now();
+        if (!side) return this.stop();
+        const key = JSON.stringify([v.controlIndicateDirection, v.activeFunctionIndicateDirection == null ? v : v.activeFunctionIndicateDirection]);
+        if (side !== this.side) {
+            this.side = side;
+            this.source = null;
+            this.period = this.normal;
+            this.rise = now;
+            this.toggles = false;
+            this.fall = null;
+            this.fast = false;
+            this.count = 0;
+            this.keys = {};
+            this.changed = now;
+        } else if (this.keys[field] !== undefined && this.keys[field] !== key) {
+            this.changed = now; // tap became a held turn; its echo isn't another flash
+        } else if ((!this.source || this.source === 'repeat') && now - this.changed > 180) {
+            const dt = now - this.rise;
+            if (dt >= 480 && dt <= 1100) {
+                if (!this.source) {
+                    // The initial direction and this repeat already span one full period.
+                    this.edge('repeat', this.rise, false);
+                }
+                this.edge('repeat', now, false);
+            }
+        }
+        this.keys[field] = key;
+        this.lastDirection = now;
+        this.refresh();
+    }
+
+    lamp(v, source) {
+        if (!this.side || v == null || this.control._away) return;
+        const raw = typeof v === 'object' ? v.statusIndicateDirection : v;
+        const n = typeof raw === 'number' ? raw : LAMP[raw];
+        if (![0, 1, 2, 3].includes(n)) return;
+        const now = this.clock.now();
+        // Trust the first live lamp stream. Do not mix slightly delayed copies of one edge.
+        if (this.source && this.source !== 'repeat' && this.source !== source && now - this.rise < this.period * 1.25) return;
+        if (n === 0) {
+            // The very first rise can arrive just before the direction. Use its
+            // falling edge only if a plausible lit interval has elapsed.
+            if (!this.source && now - this.rise >= 100 && now - this.rise <= 0.75 * this.period) {
+                this.edge(source, this.rise, false);
+            }
+            if (this.source !== source || this.fall !== null) return;
+            this.fall = now;
+            this.toggles = true;
+        } else {
+            const flag = v.statusIndicateDirectionStop;
+            const sync = flag === 1 || flag === 2 || flag === 'SYNCHRONISATION' || flag === 'NEUEN_BLINKTAKT_STARTEN';
+            const fast = v.frequencyIndicateDirection === 2 || v.frequencyIndicateDirection === 'DEFEKT_MINUS_BLINKTAKT';
+            if (source === this.source && fast === this.fast) {
+                const gap = now - this.rise;
+                if (gap < 0.4 * this.period || (!sync && this.fall === null && gap < 0.75 * this.period)) return;
+            }
+            this.edge(source, now, fast);
+        }
+        this.refresh();
+    }
+
+    edge(source, now, fast) {
+        const dt = now - this.rise;
+        if (this.source !== source || this.fast !== fast) {
+            this.count = 0;
+            this.toggles = false;
+            this.period = this.normal / (fast ? 2 : 1);
+            this.control.log.info('turn: timing from ' + source + (fast ? ' (fast)' : ''));
+        } else if (dt >= (fast ? 230 : 480) && dt <= (fast ? 550 : 1100)) {
+            this.period = this.count < 2 ? dt : (this.period * 3 + dt) / 4;
+            if (!fast && this.count >= 2) this.normal = this.period;
+        }
+        this.count++;
+        this.source = source;
+        this.fast = fast;
+        this.rise = now;
+        this.fall = null;
+    }
+
+    // One deadline, recomputed from the latest edge. Late callbacks skip obsolete phases.
+    refresh() {
+        this.clock.clear(this.timer);
+        this.timer = null;
+        if (!this.side) return;
+        const s = this.settings, now = this.clock.now(), p = this.period;
+        const enabled = s.get('turnGlow') === true || (this.side === 'both' && s.get('hazardRed') === true);
+        const sync = s.get('turnSync') !== false;
+        const measured = this.count >= 2 || this.toggles;
+        const expires = sync && measured ? this.rise + p * 1.7 : Math.max(this.lastDirection, this.rise) + DIRECTION_TIMEOUT;
+        if (now >= expires || this.control._away) return this.stop();
+        let next = expires, phase;
+        if (sync && enabled) {
+            const limit = Math.floor(p / 3);
+            const shift = Math.min(limit, Math.max(-limit, shiftOf(s.get('turnShift'))));
+            const start = this.rise + shift, half = p / 2;
+            if (now < start) {
+                phase = false;
+                next = start;
+            } else if (!measured) {
+                const step = Math.floor((now - start) / half);
+                phase = step % 2 === 0;
+                next = start + (step + 1) * half;
+            } else {
+                // With a real stream, wait for the next rise. A negative offset can
+                // anticipate it, but cancel the prediction if no confirmation comes.
+                // Follow real falling edges on units that send them. A missing off
+                // message cannot leave the lamp bright through the next cycle.
+                const width = this.toggles && shift >= 0 ? 0.75 * p : half;
+                const end = Math.min(start + width, this.fall === null ? Infinity : this.fall + shift);
+                const early = start + p, guard = this.rise + p + Math.min(120, p / 4);
+                phase = now < end;
+                if (phase) next = end;
+                else if (shift < 0 && now < guard) {
+                    phase = now >= early;
+                    next = phase ? guard : early;
+                }
+            }
+        }
+        if (this.control._turn !== this.side || this.control._turnPhase !== phase) this.control.turn(this.side, phase);
+        this.timer = this.clock.set(() => this.refresh(), Math.max(1, Math.ceil(Math.min(next, expires) - now)));
+    }
+}
+
+module.exports = { TurnSync, shiftOf };
