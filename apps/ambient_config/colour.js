@@ -111,7 +111,7 @@ function draw(cv,t,v){
     const {keycap}=keys(cv,t.sel);
     const button=(key,x,y,w,title,fn,active)=>{
         keycap(key,x,y,w,60,fn,active);
-        cv.text(title,x+w/2,y+39,25,fn?text:'#818997',mid);
+        cv.text(title,x+w/2,y+39,w<200?22:25,fn?text:'#818997',mid);
     };
     cv.roundRect(0,36,1600,484,0,'#000000');
     if(v.model){
@@ -141,17 +141,48 @@ function draw(cv,t,v){
             button('slot-'+n,845+i%4*181,208+Math.floor(i/4)*75,165,String(n),v.available?()=>v.slot(n):null,n===v.current);
         }
         button('again',845,437,708,'Повторить поиск',v.again);
-        cv.text('Показаны сохранённые настройки',407,485,23,dim,mid);
+        cv.text('Показаны сохранённые настройки',24,485,23,dim,label);
+        button('light-diag',528,446,252,'Диагностика',v.diagnostics);
         return;
     }
     controls(cv,t,v);
-    if(canShowCar(v.rhd)) button('view-toggle',24,446,232,v.model?'Вид G32':'3D-схема',v.toggle);
+    if(canShowCar(v.rhd)) button('view-toggle',24,446,v.profile?232:172,v.model?'Вид G32':'3D-схема',v.toggle);
     if(v.profile){
         cv.text('Профиль '+v.profile,396,485,25,t.sel,mid);
         button('done',535,446,245,'Готово',v.done,true);
     }else{
-        button('car',266,446,252,'Штатный цвет',v.stock,!v.on);
-        button('save',528,446,252,'В избранное',v.save);
+        button('car',206,446,190,'Штатный цвет',v.stock,!v.on);
+        button('save',406,446,178,'В избранное',v.save);
+        button('light-diag',594,446,186,'Диагностика',v.diagnostics,!!v.error);
     }
 }
-module.exports={draw,ring,sliderAt,sliderValue,canShowCar,drawWheel};
+function diagnostics(cv,t,lights,comfort,back) {
+    const report=lights.status, last=report.last, accent='#48dedf';
+    const {keycap}=keys(cv,accent);
+    cv.roundRect(0,36,1600,484,0,'#070d15');
+    cv.text('Диагностика подсветки',32,94,34,text,label);
+    const status=comfort?'Светом управляет Comfort':lights.notice ||
+        (lights.state==='none'?'Нет связи с подсветкой':lights.state==='finding'?'Поиск модулей':'Нет текущих ошибок');
+    cv.text(status,1566,92,24,lights.error || lights.state==='none' || comfort?t.warn:accent,right);
+    const row=(x,y,w,name,value,colour)=>{
+        cv.card(x,y,w,80,4,[[0,'#202f40'],[1,'#101925']]);
+        cv.text(name,x+22,y+31,20,dim,label);
+        cv.text(String(value),x+22,y+63,25,colour||text,label);
+    };
+    const when=ms=>{
+        const d=new Date(ms);
+        return [d.getHours(),d.getMinutes(),d.getSeconds()].map(v=>('0'+v).slice(-2)).join(':');
+    };
+    const op={read:'Чтение модулей',write:'Изменение света',release:'Возврат штатного света'};
+    row(32,124,498,'Модулей в списке',lights.lights.length);
+    row(32,214,498,'Команд подтверждено',lights.writes);
+    row(32,304,498,'Ошибок за сеанс',report.count+'     /     Канал занят    '+report.busyCount);
+    row(546,124,1022,'Последняя ошибка',last?when(last.at)+'     /     '+op[last.op]+'     /     Шина '+(last.bus+1):'Нет записей');
+    row(546,214,1022,'Код ответа',last?last.code:'—',last?t.warn:dim);
+    row(546,304,1022,'Управление',comfort?'Comfort':lights.held?'Приостановлено':lights.state==='finding'?'Поиск модулей':
+        lights.state==='none'?'Нет модулей':lights.scene?'G32 Light':'Штатный свет BMW');
+    keycap('light-diag-back',32,432,340,66,back);
+    cv.text('Вернуться к цвету',202,475,25,text,mid);
+    cv.text('Последняя ошибка сохраняется до перезапуска приложения',1566,474,22,dim,right);
+}
+module.exports={draw,diagnostics,ring,sliderAt,sliderValue,canShowCar,drawWheel};

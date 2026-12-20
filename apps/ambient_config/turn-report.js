@@ -31,13 +31,13 @@ function encode(d,s){
     const stats=[s.fields.all.length,s.fields.seen,s.fields.changed.length].concat(buckets);
     const stalks=(s.stalks||[{},{}]).map(r=>String(index(subscriptions,r.subscription))+
         (bit(r.events,1)+bit(r.left,2)+bit(r.right,4)+bit(r.invalid,8)+bit(r.active,16)).toString(32).toUpperCase());
-    return ['G32L','298',states.indexOf(d.status),modes(d.codes),modes(d.config),
+    return ['G32L','299',states.indexOf(d.status),modes(d.codes),modes(d.config),
         rows.map(r=>mask(r).toString(32).toUpperCase()).join(''),rows.map(issue).join(''),
         d.hints.join(''),stats.map(hex).join(''),bit(d.limited,1)+bit(s.fields.limited,2),
         rows.slice(0,2).map(delivery).join(''),stalks.join('')].join('/');
 }
 function decode(text){
-    const schema=/^G32L\/29[5678]\/[0-6]\/[01357X]{5}\/[01357X]{5}\/[0-9A-V]{5}\/[0-5]{5}\/[0-4]{5}\/[0-9A-F]{21}\/[0-3](?:\/(?:[0-3][0-4][0-5][0-9A-F]{3}){2}(?:\/(?:[0-4][0-9A-V]){2})?)?$/;
+    const schema=/^G32L\/29[56789]\/[0-6]\/[01357X]{5}\/[01357X]{5}\/[0-9A-V]{5}\/[0-5]{5}\/[0-4]{5}\/[0-9A-F]{21}\/[0-3](?:\/(?:[0-3][0-4][0-5][0-9A-F]{3}){2}(?:\/(?:[0-4][0-9A-V]){2})?)?$/;
     if(typeof text!=='string'||!schema.test(text))throw Error('Invalid G32L report');
     const p=text.split('/'),v=p[8].match(/.../g).map(x=>parseInt(x,16));
     if(p.length!==Math.min(12,10+(Number(p[1])-295)))throw Error('Invalid G32L version');

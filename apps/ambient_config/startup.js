@@ -1,0 +1,64 @@
+'use strict';
+
+// Display._syncVisible waits for the HMI opening transition (350 ms).
+// Give a connecting renderer some headroom, then let Display use its fallback.
+const WAIT_MS = 750;
+
+function drawSplash(cv) {
+    const x = cv.w / 2, y = cv.h / 2;
+    cv.clear('#080c12');
+    cv.text('G32 LIGHT', x, y + 13, 70, '#f4f8ff', { align: 'center', literal: true, spacing: 8 });
+    const colours = ['#080c12', '#6248ff', '#00dffa', '#35f2da', '#080c12'];
+    cv.rampRect(x - 299, y + 46, 598, 19, 9, ['#080c12','#141339','#083344','#0d2b37','#080c12']);
+    cv.rampRect(x - 300, y + 51, 600, 9, 4, ['#080c12','#272263','#046b88','#196664','#080c12']);
+    cv.rampRect(x - 300, y + 54, 600, 3, 1, colours);
+    return cv;
+}
+
+// Startup owns no timers. The app keeps its normal dirty flag until it
+// submits the first real page, so ctx.loop checks readiness while visible.
+function createStartup(ctx, width, height, invalidate, options) {
+    const d = ctx.display, ui = ctx.ui;
+    const now = options && options.now || Date.now;
+    let began = null, painted = false, done = false;
+    if (ctx.onLayout) ctx.onLayout(invalidate);
+    if (ui.onVisible) ui.onVisible((name, visible) => {
+        if (name !== 'MAIN') return;
+        if (!visible) began = null;
+        else invalidate();
+    });
+
+    function pending() {
+        if (done) return false;
+        if (!d || !d.gpu || d.blocked || ctx.settings.get('layout') === 'standard') {
+            done = true;
+            return false;
+        }
+        // Autostart may run long before the first tile tap. Do not spend the
+        // visible budget or draw a reduced cabin while MAIN is still hidden.
+        if (!ui.isVisible('MAIN')) return true;
+        const t = now();
+        if (began === null) began = t;
+        if (d.active('MAIN') && d.gpu.visible !== false) done = true;
+        else if (t < began || t - began >= WAIT_MS) done = true;
+        return !done;
+    }
+
+    function paint() {
+        if (painted || done) return;
+        painted = true;
+        const warn = err => ctx.log.warn('G32 Light startup: ' + err);
+        try {
+            // A plain Canvas goes straight to the HMI. Never save a splash as
+            // the renderer's last frame or let a slow HMI push block the loop.
+            const Canvas = options && options.Canvas || require('./kit/canvas').Canvas;
+            const logo = drawSplash(new Canvas(width, height));
+            Promise.resolve(ui.image('MAIN_GFX', logo)).catch(warn);
+        } catch (e) { warn(e); }
+    }
+
+    // Input must not complete startup ahead of the first real render.
+    return { pending, paint, blocked: () => !done };
+}
+
+module.exports = { createStartup, drawSplash };

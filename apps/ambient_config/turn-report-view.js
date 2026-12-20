@@ -66,7 +66,7 @@ function draw(cv,ui){
         return;
     }
     code(cv,state);
-    cv.text('G32 LIGHT   2.9.8',457,81,27,white,label);
+    cv.text('G32 LIGHT   2.9.9',457,81,27,white,label);
     fit(title,757,81,793,24,ok?green:gold);
     const columns=[457,872,1107,1356];
     ['Источник','Каталог MGU','Приложение','Приём'].forEach((t,i)=>cv.text(t,columns[i],127,21,dim,label));

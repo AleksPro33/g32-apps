@@ -370,7 +370,7 @@ mgu.run({
         let demoSide = 0, demoStart = 0, demoPhase = 0, glowDraft = false;
         // A separate draft keeps ring gestures away from the cabin look and the settings file.
         let turnDraft = null, frontDraft = false, syncDraft = true, shiftDraft = 0, lastTiming;
-        let diagnostic=null;
+        let diagnostic=null, lightDetails=false;
         const leaveDiagnostic=()=>{
             if(diagnostic && diagnostic.report)diagnostic.report.cancel();
             if(diagnostic)control.sync.reader.diagnostic(false);
@@ -630,7 +630,12 @@ mgu.run({
                 look:l, part, model:view, rhd:rhd(), decorLower:settings.get('decorWith')==='lower',
                 on:isOn(), profile:MODE_NAMES[editing], name:nearest, notice,
                 warn:others.comfort || offline || lights.blind,
-                error:others.comfort ? 'Для управления светом отключите цвета салона в Comfort' : offline ? null : lights.error,
+                error:others.comfort ? 'Для управления светом отключите цвета салона в Comfort' : lights.notice,
+                diagnostics() {
+                    if (drag) clearTimeout(drag.timer);
+                    drag = null; sliding = null; lightDetails = true;
+                    return render();
+                },
                 pick(zone) { if (!offline) { sliding=null; part=zone; return redraw(); } },
                 hue:stepHue, white:()=>setRgb([255,255,255]),
                 adjust:delta=>setBright(partColour(look()).bright+delta),
@@ -659,7 +664,7 @@ mgu.run({
             const warning=others.comfort || offline || lights.blind || !!lights.error;
             const notice=others.comfort?'В Comfort отключите подсветку салона и режимов. Кресла останутся доступны.'
                 :offline?'Нет связи с подсветкой. На экране показан пример.'
-                :lights.error?String(lights.error).slice(0,62)
+                :lights.error?lights.notice
                 :lights.blind?'Для всего салона доступен один цвет'
                 :!editing && control.target().why==='mode'?'Сейчас действует отдельный профиль режима езды'
                 :!editing && !control.on() && !effectDraft?'Включён штатный цвет BMW. На экране сохранённый эффект.'
@@ -979,7 +984,9 @@ mgu.run({
             });
         }
 
+        const startup = require('./startup').createStartup(ctx, W, H, () => { dirty = true; });
         async function render() {
+            if (startup.pending()) return startup.paint();
             const base=ctx.theme();
             const t = page===3 ? Object.assign({},base,{sel:Favourites.gold})
                 : editing ? Object.assign({},base,{sel:Modes.accent(editing)})
@@ -988,7 +995,10 @@ mgu.run({
             const names = tabs();
             if (ORDER.indexOf(page) >= names.length) page = HOME;
             if(page!==4)leverDraft=null;
-            if (diagnostic) diagnosticScreen(cv);
+            if (lightDetails && page===0 && !turnDraft) Colour.diagnostics(cv,t,lights,others.comfort,()=>{
+                lightDetails=false; return render();
+            });
+            else if (diagnostic) diagnosticScreen(cv);
             else if (turnDraft) drawTurnColour(cv, t);
             else if (page === HOME) drawHome(cv, t);
             else [drawColour, drawAnimations, drawModes, drawFavs, drawStrobe, drawSeq, drawStealthTab][page](cv, t);
@@ -1023,8 +1033,12 @@ mgu.run({
         setInterval(pauseCheck, 250);
         // moving lights redraw MOVE_DRAW_MS apart (the lights' writes share the app's one thread), the rest when something
         // changes
-        let movedAt = 0;
+        let movedAt = 0, lastDiagWrites = -1;
         const tick = () => {
+            if (lightDetails && lights.writes !== lastDiagWrites) {
+                lastDiagWrites = lights.writes;
+                dirty = true;
+            }
             control.sync.reader.diagnostic(!!diagnostic);
             if(diagnostic){
                 if(diagnostic.report){
@@ -1078,7 +1092,8 @@ mgu.run({
         };
         if (ctx.onTouch) {
             ctx.onTouch((phase, x, y) => {
-                if(diagnostic)return false;
+                if(startup.blocked())return true;
+                if(diagnostic || lightDetails)return false;
                 if (phase === 1) {
                     if (drag) clearTimeout(drag.timer);
                     drag = null;
@@ -1131,7 +1146,7 @@ mgu.run({
             });
         } else if (ctx.onTap) {
             ctx.onTap((x, y) => {
-                if(diagnostic)return null;
+                if(startup.blocked() || diagnostic || lightDetails)return null;
                 if (page === HOME && !turnDraft) {
                     const zone = Studio.sliderAt(x, y);
                     return zone ? setHomeBright(zone, Studio.sliderValue(x)) : null;
@@ -1143,6 +1158,8 @@ mgu.run({
             });
         }
         ctx.onTab((i) => {
+            if(startup.blocked())return null;
+            lightDetails=false;
             sliding = null;
             if (drag) { clearTimeout(drag.timer); drag = null; }
             if (i < 0 || i >= tabs().length) return;
