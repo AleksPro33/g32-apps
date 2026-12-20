@@ -1,0 +1,220 @@
+'use strict';
+// Finite rolling archive. Each slot is independent and can be replaced atomically.
+const fs=require('fs'), path=require('path');
+const passive=require('./passive'), driving=require('./driving');
+const {now}=require('./experiment');
+const HOUR=3600000, SLOTS=72, MAX=128*1024, EVENTS=1400;
+const index=Object.create(null), channels=passive.channels;
+const order=channels.map(q=>q.key).join(',');
+channels.forEach((c,i)=>{index[c.key]=i;});
+function read(file,max){
+    try{
+        if(fs.statSync(file).size>max)throw Error('limit');
+        return JSON.parse(fs.readFileSync(file,'utf8'));
+    }catch(e){if(e.code==='ENOENT')return null;throw e;}
+}
+function write(file,obj,max){
+    const text=JSON.stringify(obj);
+    if(Buffer.byteLength(text)>max)throw Error('limit');
+    fs.writeFileSync(file+'.tmp',text,{mode:384});
+    fs.renameSync(file+'.tmp',file);
+}
+const number=v=>Number.isSafeInteger(v)&&v>=0;
+function valid(b,i){
+    return b && b.version===2 && b.order===order && number(b.id) && b.id%SLOTS===i && number(b.at) &&
+        number(b.ms) && b.ms<=HOUR && b.summary && Array.isArray(b.points) && b.points.length<=1801 &&
+        b.points.every(p=>Array.isArray(p)&&p.length===2&&number(p[0])&&p[0]<=b.ms&&number(p[1])&&p[1]<=3000) &&
+        Array.isArray(b.events) && b.events.length<=EVENTS &&
+        b.events.every(x=>Array.isArray(x)&&x.length===4&&number(x[0])&&x[0]<=b.ms&&
+            number(x[1])&&channels[x[1]]&&(x[2]===null||number(x[2]))&&number(x[3])) &&
+        Array.isArray(b.counts) && b.counts.length===channels.length &&
+        b.counts.every(c=>Array.isArray(c)&&c.length===3&&c.every(number));
+}
+// One directional hypothesis per lever source. Never combine duplicates from the two variants.
+function pairings(events) {
+    const pending={}, stats={};
+    for(const e of events){
+        const k=channels[e[1]].key,v=e[3];
+        if(k==='stalk'||k==='stalk2'){
+            if(e[2]===null){delete pending[k];continue;}
+            if(e[2]===v||!v)continue;
+            const row=stats[k]||(stats[k]=[0,0,0]);
+            row[0]++;pending[k]=e;
+        }
+        if(k!=='lamps')continue;
+        for(const key of Object.keys(pending)){
+            const action=pending[key],wait=e[0]-action[0];
+            if(e[2]===null||wait>1500)delete pending[key];
+            else if(v&&v!==e[2]){
+                if(v===action[3]){stats[key][1]++;stats[key][2]+=wait;}
+                delete pending[key];
+            }
+        }
+    }
+    return stats;
+}
+function compact(b){
+    return {id:b.id,at:b.at,ms:b.ms,summary:b.summary,counts:b.counts,
+        pairs:pairings(b.events),recent:b.events.filter(e=>e[2]!==null&&e[2]!==e[3]).slice(-20),length:b.events.length};
+}
+function create(bg,clock=now,wall=Date.now,source=passive){
+    const filename=i=>path.join(bg.dataDir,'lab-drive-'+i+'.json');
+    const config=path.join(bg.dataDir,'lab-mode.json');
+    let mode=0, since=0, started=0, running=false, blocked=false, locked=false;
+    let active=null,metric=null,base=0,last=0,point=-Infinity,dirty=false,seq=0;
+    let lastFlush=0,timer=null,error='',loaded=false,skipped=0,closing=Promise.resolve(),speedAt=null;
+    const cache=[], states=Object.create(null), prev=Object.create(null);
+    const clear=()=>channels.forEach(c=>{prev[c.key]=null;states[c.key]='waiting';});
+    clear();
+    function pref(next,t){
+        try{
+            write(config,{mode:next,since:t},512);
+            mode=next;since=t;
+            return true;
+        }catch(e){error='Режим не сохранён. Проверьте память MGU.';return false;}
+    }
+    function flush(){
+        if(!active||!dirty)return true;
+        active.summary=metric.summary();
+        const slot=active.id%SLOTS;
+        try{
+            write(filename(slot),active,MAX);
+            cache[slot]=compact(active);
+            lastFlush=clock();dirty=false;
+            return true;
+        }catch(e){
+            error='Сбой записи. Проверьте свободное место.';
+            return false;
+        }
+    }
+    function stop(keep){
+        running=false;
+        if(timer){clearInterval(timer);timer=null;}
+        closing=Promise.resolve(rx.stop()).catch(()=>{});
+        const ok=flush();
+        if(ok)active=null;
+        if(!keep||!ok){
+            if(!pref(0,0))error='Остановлено. После перезапуска проверьте режим.';
+            mode=0;
+        }
+        clear();
+        return closing;
+    }
+    function check(t){
+        if(!running)return false;
+        if(mode>0&&(wall()<since||wall()-since>=mode*HOUR||t-started>=mode*HOUR)){
+            stop(false);return false;
+        }
+        return true;
+    }
+    function begin(t){
+        base=t;point=-Infinity;lastFlush=t;
+        active={version:2,order,id:++seq,at:wall(),ms:0,counts:channels.map(()=>[0,0,0]),events:[],points:[]};
+        speedAt=null;
+        metric=driving.create();
+    }
+    function receive(key,value){
+        const i=index[key],t=clock(),speed=key==='speed';
+        if(i===undefined||!check(t))return;
+        if(!Number.isFinite(value)||value<0||(speed?value>300:!number(value)||value>3)){
+            status(key,'invalid');return;
+        }
+        if(active&&(t<last||t-last>300000||t-base>=HOUR||active.events.length>=EVENTS)){
+            if(!flush()){stop(false);return;}
+            if(t<last||t-last>300000)clear();
+            active=null;
+        }
+        if(!active)begin(t);
+        active.ms=t-base;last=t;dirty=true;
+        const row=active.counts[i];
+        row[0]++;
+        states[key]='seen';
+        if(speed){
+            if(speedAt!==null&&t-speedAt>3000)row[2]++;
+            speedAt=t;
+            metric.sample(t,value);
+            if(t-point>=2000){
+                active.points.push([active.ms,Math.round(value*10)]);
+                point=t;
+            }
+        }else if(prev[key]!==value||row[0]===1){
+            const old=prev[key];
+            if(old!==null&&old!==value)row[1]++;
+            active.events.push([active.ms,i,old,value]);
+        }
+        prev[key]=value;
+    }
+    function status(key,state){
+        if(!running||index[key]===undefined)return;
+        if(['offline','missing','error','invalid'].includes(state)){
+            if(prev[key]!==null&&active){active.counts[index[key]][2]++;dirty=true;}
+            prev[key]=null;
+            if(key==='speed'&&metric){metric.gap();speedAt=null;}
+        }
+        if(state!=='listening'||prev[key]===null)states[key]=state;
+    }
+    const rx=source.create(bg.signals,receive,status);
+    function tick(){
+        const t=clock();
+        if(check(t)&&dirty&&(t-lastFlush>=60000||t-last>=10000)&&!flush())stop(false);
+    }
+    function run(){
+        if(!mode||!loaded||blocked||running||locked)return;
+        started=clock();running=true;clear();
+        if(!check(started))return;
+        rx.start();
+        timer=setInterval(tick,10000);
+        if(timer.unref)timer.unref();
+    }
+    function enable(hours){
+        if(!loaded||blocked||locked||running||![-1,24,48].includes(hours))return false;
+        if(active&&!flush())return false;
+        active=null;
+        if(!pref(hours,wall()))return false;
+        error='';run();return running;
+    }
+    function off(){return stop(false);}
+    function panic(on){
+        blocked=!!on;
+        if(on&&mode)off();
+    }
+    try{
+        const p=read(config,512);
+        if(p){
+            if(![0,24,48,-1].includes(p.mode)||!number(p.since))throw Error('mode');
+            mode=p.mode;since=p.since;
+        }
+    }catch(e){locked=true;error='Файл режима повреждён. Сбор заблокирован.';}
+    if(bg.onPanic)bg.onPanic(panic);
+    // Yield to the head unit after each bounded read. Do not retain raw traces in memory.
+    const ready=new Promise(resolve=>{
+        function next(i){
+            if(i===SLOTS){loaded=true;run();resolve();return;}
+            try{
+                const b=read(filename(i),MAX);
+                if(b!==null){
+                    if(!valid(b,i))throw Error('slot');
+                    seq=Math.max(seq,b.id);
+                    cache[i]=compact(b);
+                }
+            }catch(e){skipped++;}
+            setImmediate(()=>next(i+1));
+        }
+        next(0);
+    });
+    function snapshot(){
+        const rows=cache.slice();
+        if(active){
+            active.summary=metric.summary();
+            rows[active.id%SLOTS]=compact(active);
+        }
+        const all=rows.filter(Boolean).sort((a,b)=>b.id-a.id);
+        const counts=channels.map((c,i)=>all.reduce((a,b)=>a.map((n,k)=>n+b.counts[i][k]),[0,0,0]));
+        return {running,loaded,locked,mode,error,skipped,states,counts,all,
+            freshSpeed:running&&speedAt!==null&&clock()-speedAt<=3000,
+            remaining:mode>0?Math.max(0,mode*HOUR-wall()+since):null,
+            summary:driving.merge(all.map(b=>b.summary))};
+    }
+    return {ready,enable,off,tick,snapshot,busy:()=>running||!loaded,settled:()=>closing};
+}
+module.exports={create,channels,SLOTS,pairings,valid,MAX};

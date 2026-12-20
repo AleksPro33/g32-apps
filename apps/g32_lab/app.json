@@ -1,0 +1,84 @@
+{
+  "id": "g32_lab",
+  "title": "G32 Lab",
+  "description": "Запись поездок по выбору владельца, карта сигналов BMW и проверка кнопок. Только чтение.",
+  "version": "0.2.0",
+  "autostart": true,
+  "vendor": "custom",
+  "loggingId": "G3LB",
+  "mguHmi": [
+    "ID7"
+  ],
+  "requires": {
+    "idrive7-renderd": "2.1.18",
+    "mgu-inputgate": "1.1.0"
+  },
+  "signals": {
+    "de.bmw.infotainment.climate.Climate": {
+      "_optional": "Подогрев четырёх мест и вентиляция передних кресел",
+      "statusSeatHeatingDR": "rs",
+      "statusSeatHeatingPS": "rs",
+      "statusSeatHeatingDRR": "rs",
+      "statusSeatHeatingPSR": "rs",
+      "statusSeatClimateDR": "s",
+      "statusSeatClimatePS": "s"
+    },
+    "de.bmw.infotainment.vehicle.Vehicle2": {
+      "_optional": "Скорость автомобиля",
+      "statusCarSpeed2": "s"
+    },
+    "de.bmw.body.Light": {
+      "_optional": "Направление поворота и положение рычага",
+      "StatusFunctionsIndicators": "s",
+      "StatusFunctionsIndicators2": "s",
+      "IndicatorSteeringColumn": "s",
+      "IndicatorSteeringColumnComplete": "s"
+    },
+    "de.bmw.infotainment.vehicle.CDS2": {
+      "_optional": "Состояние ламп поворота и функции старт-стоп",
+      "statusIndicate": "s",
+      "statusPushButtonMSA2": "s"
+    },
+    "de.bmw.infotainment.vehicle.CDS": {
+      "_optional": "Стояночный тормоз",
+      "statusHandBrake": "s"
+    },
+    "de.bmw.infotainment.controlelements.FrontCCU": {
+      "statusRotaryEncoderState": "rs"
+    }
+  },
+  "screens": [
+    {
+      "name": "MAIN",
+      "kind": "canvas",
+      "title": "G32 Lab",
+      "buttons": [
+        [
+          "BTN_FIND",
+          "Поиск"
+        ],
+        [
+          "BTN_CATALOG",
+          "Каталог"
+        ],
+        [
+          "BTN_RECORDS",
+          "Журнал"
+        ],
+        [
+          "BTN_TRIPS",
+          "Поездки"
+        ],
+        [
+          "BTN_CYCLE",
+          "Выбор"
+        ],
+        [
+          "BTN_APPLY",
+          "ОК"
+        ]
+      ]
+    }
+  ],
+  "settings": []
+}
