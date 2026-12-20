@@ -546,6 +546,8 @@ mgu.run({
             state.frame=state.frozen || sync.monitor.snapshot(sync);
             require('./turn-diagnostics').draw(cv,{
                 catalog:update(()=>openCatalog(state)),
+                subscriptions:state.subscriptions,
+                showSubscriptions:update(()=>{state.subscriptions=true;}),
                 row:state.row,snapshot:state.frame,frozen:!!state.frozen,history:state.history,
                 explore:state.explore,page:state.page||0,path:state.path,
                 openFields:mode=>update(()=>{state.explore=mode;state.page=0;state.path=null;})(),
@@ -561,6 +563,7 @@ mgu.run({
                 back:update(()=>{
                     if(state.path)state.path=null;
                     else if(state.explore)state.explore=null;
+                    else if(state.subscriptions)state.subscriptions=false;
                     else if(state.row>=0)state.row=-1;
                     else leaveDiagnostic();
                 }),

@@ -65,17 +65,35 @@ const watched = new Map();      // interface -> this app's watches on it
 /** How many watches this app has on an interface now. */
 const watching = (iface) => watched.get(iface) || 0;
 
+// Diagnostics must not interrupt a native callback or affect the watch.
+function report(fn, ...args) {
+    try { if (fn) fn(...args); } catch (e) { /* optional observer */ }
+}
+
 /**
  * Build a proxy and subscribe to fields. handlers = { fieldName: fn(value) }.
  * Also does an initial getValue() for fields that have a getter, so values
  * show up without waiting for the next change.
  * opts.manualRead: caller uses res.proxy for reads and needs notification-only callbacks.
+ * opts.onService(state, error?): unknown until the binding reports online/offline, or error.
+ * opts.onSubscription(field, state, error?): skipped, pending, ok or failed. Returning
+ * from subscribe is separate from delivery, which still goes only to handlers[field].
  * opts.pollMs: also re-read those fields that often while the provider is available - for
  * fields a car may not notify (BMW's x_call only ever reads TPMS, it never subscribes).
  */
 async function watch(iface, instance, handlers, log, opts) {
     const res = { iface, available: false, proxy: null, error: null, shutdown: () => Promise.resolve() };
-    if (!someip) { res.error = 'someip native module not available'; return res; }
+    const service = opts && opts.onService, subscription = opts && opts.onSubscription;
+    let started = false;
+    const setupError = (e) => {
+        res.error = String(e);
+        report(service, 'error', e);
+        if (!started && subscription) {
+            for (const f of Object.keys(handlers || {})) report(subscription, f, 'skipped');
+        }
+    };
+    report(service, 'unknown');
+    if (!someip) { setupError('someip native module not available'); return res; }
     // counted from the call on (a watch still being set up counts), until it is shut down or fails
     let counted = true;
     const uncount = () => { if (counted) { counted = false; watched.set(iface, watched.get(iface) - 1); } };
@@ -95,23 +113,44 @@ async function watch(iface, instance, handlers, log, opts) {
             }
         });
         await nativeTick(() => {
-            try { return p.subscribeToAvailability((a) => { res.available = !!a; if (a) setImmediate(fetchAll); }); } catch (e) { return null; /* older binding */ }
+            if (!p.subscribeToAvailability) return null; // older binding
+            try {
+                return p.subscribeToAvailability((a) => {
+                    res.available = !!a;
+                    report(service, a == null ? 'unknown' : a ? 'online' : 'offline');
+                    if (a) setImmediate(fetchAll);
+                });
+            } catch (e) { report(service, 'error', e); return null; }
         });
+        started = true;
         for (const f of fields) {
             const def = cfg.fields && cfg.fields[f];
-            if (manual && cfg.fields && !Array.isArray(cfg.fields) && (!def || (def.getter && !def.notifier))) continue;
+            if (manual && cfg.fields && !Array.isArray(cfg.fields) && (!def || (def.getter && !def.notifier))) {
+                report(subscription, f, 'skipped');
+                continue;
+            }
             try {
-                await nativeTick(() => p.subscribe({ name: f, onReceive: (v) => { try { handlers[f](v); } catch (e) { if (log) log.warn(iface + '.' + f + ': ' + e); } } }));
+                const result = await nativeTick(() => {
+                    report(subscription, f, 'pending');
+                    return p.subscribe({ name: f, onReceive: (v) => { try { handlers[f](v); } catch (e) { if (log) log.warn(iface + '.' + f + ': ' + e); } } });
+                });
+                if (result === false) report(subscription, f, 'failed', 'subscribe returned false');
+                else report(subscription, f, 'ok');
             } catch (e) {
+                report(subscription, f, 'failed', e);
                 if (manual && opts.onSubscribeError) opts.onSubscribeError(f, e);
                 if (log) log.warn('subscribe ' + iface + '.' + f + ': ' + e);
             }
         }
-        if (p.isAvailable && p.isAvailable()) { res.available = true; fetchAll(); }
+        if (p.isAvailable) {
+            const available = p.isAvailable();
+            if (available != null) report(service, available ? 'online' : 'offline');
+            if (available) { res.available = true; fetchAll(); }
+        }
         if (opts && opts.pollMs && !down) poll = setInterval(() => { if (res.available) setImmediate(fetchAll); }, opts.pollMs);
     } catch (e) {
         uncount();
-        res.error = String(e);
+        setupError(e);
         if (log) log.warn('signals ' + iface + ': ' + e);
     }
     return res;

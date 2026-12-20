@@ -24,6 +24,13 @@ function details(v,key) {
     return names.slice(0,7).filter((k,i)=>i===names.indexOf(k)).slice(0,6)
         .map(k=>k.slice(0,50)+' = '+display(v[k])).join('   /   ').slice(0,384) || '{}';
 }
+function serviceState(g){
+    if(g.service)return g.service;
+    // Older versions of Kit only exposed the result of watch().
+    if(g.error)return 'error';
+    const available=g.result && g.result.available;
+    return available===true?'online':available===false?'offline':'unknown';
+}
 class TurnMonitor {
     constructor(){
         this.rows=fields.map((field,i)=>({field,i}));
@@ -36,6 +43,7 @@ class TurnMonitor {
         this.generation=(this.generation||0)+1;
         for(const row of this.rows.concat(this.vehicle)){
             row.count=0; row.last=row.left=row.right=row.both=row.other=null;
+            row.firstEvent=null;
             row.events=row.reads=0;
             row.retry=0;
             row.readError=row.sample=null;
@@ -45,23 +53,34 @@ class TurnMonitor {
     watch(signals,log,iface,handlers) {
         const rows=this.rows.filter(r=>own(handlers,r.field));
         const group={iface,signals,waiting:true};
-        rows.forEach(r=>{r.group=group;});
+        rows.forEach(r=>{r.group=group;r.subscription='unknown';r.failed=null;});
+        const onSubscription=(field,state,e)=>{
+            const r=rows.find(row=>row.field===field);
+            if(!r || r.group!==group)return;
+            r.subscription=state;
+            r.failed=state==='failed'?errorText(e==null?'Ошибка подписки':e):null;
+        };
         const logger={warn:message=>{
             for(const r of rows){
                 const prefix='subscribe '+iface+'.'+r.field+':';
-                if(!r.failed && String(message).indexOf(prefix)===0)r.failed=errorText(message.slice(prefix.length).trim());
+                if(!r.failed && String(message).indexOf(prefix)===0)onSubscription(r.field,'failed',message.slice(prefix.length).trim());
             }
             log.warn(message);
         }};
         const failed=e=>{
             group.waiting=false;group.error=errorText(e);
+            group.service='error';
+            rows.forEach(r=>{if(r.subscription==='unknown')onSubscription(r.field,'skipped');});
             log.warn('turn '+iface+': '+e);
         };
         try {
-            const options={manualRead:true,onSubscribeError(field,e){
-                const row=rows.find(r=>r.field===field);
-                if(row)row.failed=errorText(e);
-            }};
+            const options={manualRead:true,onSubscription,
+                onService(state,e){
+                    group.service=state;
+                    group.serviceError=state==='error' && e!=null?errorText(e):null;
+                },
+                onSubscribeError(field,e){onSubscription(field,'failed',e);}
+            };
             return Promise.resolve(signals.watch(iface,'1',handlers,logger,options)).then(result=>{
                 group.waiting=false;
                 group.result=result;
@@ -90,7 +109,10 @@ class TurnMonitor {
     }
     vehicleValue(value,now,read){
         const r=this.vehicle;
-        if(!read){r.serial=(r.serial||0)+1;r.events++;}
+        if(!read){
+            r.serial=(r.serial||0)+1;r.events++;
+            if(!r.firstEvent)r.firstEvent={time:now,code:display(value),key:r.field,side:null,reason:'unknown'};
+        }
         r.sample=this.scan.observe(4,value,now)||'Нет полей поворотника в ответе';
     }
     record(i,v,key,value,side,reason,time,read){
@@ -99,7 +121,10 @@ class TurnMonitor {
         if(!read)row.serial=(row.serial||0)+1;
         const event={time,side,reason,key,read:!!read,code:display(value),raw:details(v,key)};
         row.count++;
-        if(!read)row.events++;
+        if(!read){
+            row.events++;
+            if(!row.firstEvent)row.firstEvent={time,code:event.code,key,side,reason};
+        }
         if(!row.last || row.last.raw!==event.raw || row.last.reason!==reason){
             row.history.unshift(event);
             row.history.length=Math.min(4,row.history.length);
@@ -112,14 +137,17 @@ class TurnMonitor {
         const g=row.group;
         if(!g)return 'pending';
         this.config(g);
-        if(g.error && !row.count && !g.noConfig)return 'error';
-        if(g.result && g.result.available===false && !g.noConfig)return row.failed?'failed':'offline';
+        const service=serviceState(g);
+        if(service==='error' && !row.count && !g.noConfig)return 'error';
+        if(service==='offline' && !g.noConfig)return row.failed?'failed':'offline';
         if(row.events)return 'data';
         if(row.readError)return 'readError';
         if(row.reads)return 'read';
         if(row.failed)return 'failed';
         if(!row.count && g.noConfig)return 'config';
         if(!row.count && g.fields && !own(g.fields,row.field))return 'missing';
+        if(row.subscription==='pending')return 'pending';
+        if(row.subscription==='ok')return 'waiting';
         if(!row.count && g.fields && g.fields[row.field] && !own(g.fields[row.field],'notifier') && !g.fields[row.field].getter)return 'notifier';
         if(g.error)return 'error';
         if(row.count)return 'data';
@@ -127,8 +155,12 @@ class TurnMonitor {
     }
     access(r){
         const f=this.definition(r), g=r.group||{};
-        return {getter:!!(f&&f.getter),notifier:!!(f&&f.notifier),available:g.result && g.result.available,
-            error:r.failed||g.error||g.noConfig||null,failed:!!r.failed,readError:r.readError,
+        const service=serviceState(g);
+        return {getter:!!(f&&f.getter),notifier:!!(f&&f.notifier),service,
+            available:service==='online'?true:service==='offline'?false:undefined,
+            subscription:r.failed?'failed':r.subscription||'unknown',
+            firstEvent:r.firstEvent && Object.assign({},r.firstEvent),
+            error:r.failed||g.serviceError||g.error||g.noConfig||null,failed:!!r.failed,readError:r.readError,
             sample:r.sample,reads:r.reads,events:r.events};
     }
     snapshot(sync){

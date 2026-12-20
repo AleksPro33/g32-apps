@@ -34,7 +34,14 @@ function profile(signals){
 }
 // Only names of schema members are inspected. Keep status of a direction
 // separate from lamp timing, generic turn hints and hazard-only hints.
+// Skip irrelevant branches before walking their referenced types. A matching
+// child can otherwise outrank the unrelated parent (e.g. statusTrailer).
+function unrelated(name){
+    const s=String(name).replace(/[^a-z]/gi,'');
+    return /trailer|defect|gearbox|checkcontrolmessage|CCMessage|lampquantity|navgraph|hazardevent|hazardswitchbutton|mdrive.*hazardwarning/i.test(s);
+}
 function classify(name){
+    if(unrelated(name))return 0;
     const s=String(name).replace(/[^a-z]/gi,'');
     if(/hazard|warnblink/i.test(s))return 4;
     if(/activeFunctionIndicateDirection|controlIndicateDirection|turnSignalDirection|directionIndicator|fahrtrichtungsanzeig/i.test(s))return 1;
@@ -75,7 +82,7 @@ function inspect(db){
         let hit=null;
         for(const key of ['dataRef','elementDataRef','baseType','extends']){
             const ref=def[key];
-            if(typeof ref!=='string'||stack.has(ref))continue;
+            if(typeof ref!=='string'||stack.has(ref)||unrelated(ref))continue;
             let match=hint(ref);
             if(own(lookup,ref)){
                 if(cache.has(ref))match=best(match,cache.get(ref));
@@ -91,6 +98,7 @@ function inspect(db){
         }
         each(def.members || (Array.isArray(def.e)?def.e:null),(name,m)=>{
             const n=m.n||name;
+            if(unrelated(n))return;
             hit=best(hit,hint(n));
             hit=best(hit,nested(m.schema||m,depth+1,stack));
         });
@@ -100,6 +108,7 @@ function inspect(db){
         for(const group of ['fields','events','broadcasts']){
             each(service[group],(name,def)=>{
                 const index=group==='fields'?known.findIndex(k=>k[0]===iface && k[1]===name):-1;
+                if(index<0 && (unrelated(iface)||unrelated(name)))return;
                 let hit=best(hint(name),nested(def.schema||def,0,new Set()));
                 if(!hit)hit=hint(iface.split('.').pop());
                 if(!hit)return;

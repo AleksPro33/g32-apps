@@ -25,6 +25,30 @@ eq(d.limited,false);eq(d.candidates.length,4);
 eq(d.candidates.find(c=>c.name==='extra').member,'controlIndicateDirection');
 eq(d.candidates.some(c=>c.name==='setTurnSignal'),false);
 eq(d.candidates.filter(c=>c.event).length,2);
+// All twelve false matches photographed on the G32. Include a relevant
+// sibling to ensure filtering one nested branch doesn't hide the whole field.
+const falseHits=[
+    ['statusTrailer','statusDirectionIndicatorDefectTrailer'],
+    ['extendedCCMessage','statusIndicateDirectionFrequencyCheckControlMessageExtended'],
+    ['standardCCMessage','statusIndicateDirectionFrequencyCheckControlMessageStandard'],
+    ['statusConfigLM','statusLampQuantityIndicateDirectionFlickCKM'],
+    ['configLM','setupLampQuantityIndicateDirectionFlickCKM'],
+    ['dataDisplayGearboxSecure','DisplayIndicateDirectionGearbox'],
+    ['navGraphExtendedSpeed2','iDHazardEvent1'],
+    ['navGraphSpeedHazardEvent','navGraphSpeedHazardEvent'],
+    ['statusMDriveThree','statusMDrive3HazardWarning'],
+    ['operationModeButtons','operationHazardSwitchButton'],
+    ['operationModeButtons','operationHazardSwitchButton'],
+    ['navGraphMapData','iDHazardEvent23']
+];
+for(const [field,member] of falseHits){
+    const fields={[field]:{members:[{name:member}]}};
+    eq(cat.inspect({interfaces:{Example:{fields}}}).candidates,[]);
+}
+const mixed={members:[{name:'statusDirectionIndicatorDefectTrailer'},{name:'statusIndicateDirection'}]};
+eq(cat.inspect({interfaces:{Example:{fields:{mixed}}}}).candidates[0].kind,2);
+eq(cat.inspect({interfaces:{Example:{fields:{statusTrailer:{dataRef:'turnSignalDirection'}}}}}).candidates,[]);
+eq(cat.inspect({interfaces:{Example:{fields:{actual:{dataRef:'DisplayIndicateDirectionGearbox'}}}}}).candidates,[]);
 eq(cat.inspect({interfaces:[{name:L,fields:[{name:F,getter:true}]}]}).codes,[3,0,0,0,0]);
 eq(cat.inspect({interfaces:{X:{fields:{status:{schema:{e:[{n:'turnSignalDirection'}]}}}}}}).candidates.length,1);
 let loads=0;
@@ -61,7 +85,8 @@ stop();late(Error());fire();eq(hits,0);
 cat.start(signals,v=>{hits++;eq(v.status,'timeout');},mock,clock);
 fire();late(Error());eq(hits,1);
 const access={events:0,reads:0};
-const s={rows:[{access:{events:3,reads:1},left:{raw:secret},right:{}},{access:{failed:secret}},
+const s={rows:[{access:{events:3,reads:1,service:'online',subscription:'ok',firstEvent:{side:'left',raw:secret}},left:{raw:secret},right:{}},
+    {access:{failed:secret,service:'offline',subscription:'failed'}},
     {access},{access:{readError:'timed out '+secret}}],vehicle:{events:1,reads:10,sample:secret},
     fields:{all:[secret,secret],seen:1,changed:[secret]}};
 const data=run(io(JSON.stringify(db)));
@@ -75,7 +100,25 @@ eq(parsed.alternatives.direction,3);eq(parsed.sources[4].event,true);
 eq(parsed.sources[0].catalog.notifier,true);eq(parsed.sources[0].installed.notifier,false);
 eq(report.decode(report.encode(run(io('',{code:'EPERM'})),s)).catalog,'denied');
 eq(qr.encode(Buffer.from(text),{ecl:'M'}).size<=37,true);
-for(const invalid of [text+'A',text.replace('295','294'),text.replace('/57133/','/99999/'),secret]){
+eq(text.startsWith('G32L/296/'),true);
+eq(parsed.sources[0].delivery,{service:'online',subscription:'ok',firstEvent:'left',events:3,eventLimit:false});
+eq(parsed.sources[1].delivery,{service:'offline',subscription:'failed',firstEvent:'none',events:0,eventLimit:false});
+eq(parsed.sources[2].delivery,null);
+const old=text.slice(0,-13).replace('296','295');
+eq(report.decode(old).sources[0].delivery,null);
+eq(report.decode(old).sources[0].event,true);
+for(const invalid of [text+'A',text.replace('296','294'),text.replace('/57133/','/99999/'),secret,
+    text.replace('296','295'),text.slice(0,-13),text.replace('131003','131000'),text.replace('131003','171003')]){
     assert.throws(()=>report.decode(invalid));count++;
 }
+for(const state of ['unknown','online','offline','error']){
+    for(const subscription of ['unknown','skipped','pending','ok','failed']){
+        s.rows[0].access={service:state,subscription,events:0,reads:10};
+        const info=report.decode(report.encode(data,s)).sources[0];
+        eq([info.delivery.service,info.delivery.subscription,info.delivery.firstEvent,info.event],[state,subscription,'none',false]);
+    }
+}
+s.rows[0].access={events:5000,firstEvent:{reason:'off'}};
+eq(report.decode(report.encode(data,s)).sources[0].delivery,
+    {service:'unknown',subscription:'unknown',events:4095,eventLimit:true,firstEvent:'off'});
 console.log('PASS turn catalog and QR: '+count+' checks');

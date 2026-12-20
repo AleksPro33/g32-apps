@@ -1,0 +1,101 @@
+'use strict';
+// Exercise the real Kit and TurnSync handlers with an in-memory SOME/IP binding.
+const assert=require('assert'), fs=require('fs'), Module=require('module');
+const {TurnSync}=require('../../apps/ambient_config/turn-sync');
+const light='de.bmw.body.Light', first='StatusFunctionsIndicators', second=first+'2';
+const log={info(){},warn(){}};
+let proxy,fields,checks=0,reads=0;
+const eq=(a,b)=>{assert.deepStrictEqual(a,b);checks++;};
+const load=Module._load, readFile=fs.readFileSync;
+Module._load=function(name){
+    if(name==='someip')return {buildProxy:async()=>proxy};
+    return load.apply(this,arguments);
+};
+const signals=require('../runtime/signals');
+Module._load=load;
+fs.readFileSync=function(file){
+    if(/de_bmw_body_Light\.json$/.test(String(file)))return JSON.stringify({fields});
+    return readFile.apply(this,arguments);
+};
+async function run(){
+    let ms=0,change;
+    const callbacks={},attempts=[];
+    const control={settings:{get:()=>false},log,turn(){}};
+    const sync=new TurnSync(control,{now:()=>ms,set(){},clear(){}});
+    const monitor=sync.monitor;
+    const rows=()=>monitor.snapshot(sync).rows;
+    const states=()=>rows().slice(0,3).map(r=>[r.access.service,r.access.subscription,r.status]);
+    const handlers={
+        [first]:v=>sync.direction(v,1),[second]:v=>sync.direction(v,2),Indicators:v=>sync.lamp(v,'Indicators')
+    };
+    const watch=()=>monitor.watch(signals,log,light,handlers);
+    const close=()=>monitor.rows[0].group.result.shutdown();
+    fields={[first]:{},[second]:{},Indicators:{getter:true}};
+    proxy={
+        init:async()=>{}, subscribeToAvailability(fn){change=fn;},
+        getValue:async()=>{reads++;},
+        subscribe({name,onReceive}){
+            callbacks[name]=onReceive;
+            attempts.push([name,states()[attempts.length][1]]);
+        }
+    };
+    await watch();
+    eq(attempts,[[first,'pending'],[second,'pending']]);
+    eq(states(),[['unknown','ok','waiting'],['unknown','ok','waiting'],['unknown','skipped','waiting']]);
+    eq(rows().slice(0,2).map(r=>[r.access.events,r.access.firstEvent]),[[0,null],[0,null]]);
+    change(false);eq(states()[0],['offline','ok','offline']);
+    change(true);eq(states()[0],['online','ok','waiting']);
+    monitor.rows[0].reads++;
+    sync.observe(8,0,true);
+    eq(rows()[0].access.firstEvent,null);
+    ms=50;callbacks[first](0);
+    ms=60;callbacks[second]({activeFunctionIndicateDirection:7});
+    ms=70;callbacks[first](8);
+    const frozen=rows();
+    eq(frozen[0].access.firstEvent,{time:50,code:'0',key:'activeFunctionIndicateDirection',side:null,reason:'off'});
+    eq(frozen[1].access.firstEvent,{time:60,code:'7',key:'activeFunctionIndicateDirection',side:'left',reason:'ok'});
+    eq([frozen[0].access.events,frozen[0].access.reads],[2,1]);
+    change(false);
+    monitor.clear();
+    eq(states()[0],['offline','ok','offline']);
+    eq(rows().map(r=>[r.access.events,r.access.reads,r.access.firstEvent]),Array(4).fill([0,0,null]));
+    callbacks[first](7);eq(rows()[0].access.firstEvent.code,'7');
+    eq([frozen[0].access.service,frozen[0].access.events,frozen[0].access.firstEvent.code],['online',2,'0']);
+    await close();
+
+    // A notification can arrive before subscribe settles. Errors and missing
+    // fields are independent; one must not erase the other field's delivery.
+    monitor.clear();
+    delete fields.Indicators;
+    delete proxy.subscribeToAvailability;
+    proxy.isAvailable=()=>true;
+    proxy.subscribe=({name,onReceive})=>{
+        if(name===second)return Promise.reject({code:'E_DENIED',message:'no\naccess'});
+        onReceive(8);
+    };
+    await watch();
+    eq(states(),[['online','ok','data'],['online','failed','failed'],['online','skipped','missing']]);
+    eq(rows()[0].access.firstEvent.side,'right');
+    eq(rows()[1].access.error,'E_DENIED · no access');
+    monitor.clear();
+    eq(states()[1],['online','failed','failed']);
+    await close();
+
+    proxy.isAvailable=()=>false;
+    proxy.subscribe=()=>false;
+    await watch();
+    eq(states()[0],['offline','failed','failed']);
+    await close();
+    delete proxy.isAvailable;
+    proxy.subscribe=()=>{};
+    await watch();
+    eq(states()[0],['unknown','ok','waiting']);
+    await close();
+    proxy.init=async()=>{throw Error('init failed');};
+    await watch();
+    eq(states()[0],['error','skipped','error']);
+    eq(signals.watching(light),0);
+    eq(reads,0);
+    console.log('PASS turn subscriptions: '+checks+' checks');
+}
+run().catch(e=>{console.error(e);process.exitCode=1;}).then(()=>{fs.readFileSync=readFile;});

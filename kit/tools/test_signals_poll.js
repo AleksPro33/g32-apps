@@ -55,11 +55,17 @@ const ok = (c, m) => { if (!c) { fails++; console.log('FAIL ' + m); } };
     const start=gets;
     subscriptions.length=0;
     let problem;
+    const observed=[],states=[];
     const manual=await signals.watch('de.test.Poll','1',{value(){},live(){},denied(){},missing(){}},null,
-        {manualRead:true,onSubscribeError:(f,e)=>{problem=f+' '+e.code;}});
+        {manualRead:true,onSubscribeError:(f,e)=>{problem=f+' '+e.code;},
+            onService(state){states.push(state);throw Error('observer failed');},
+            onSubscription(f,state){observed.push(f+' '+state);throw Error('observer failed');}});
     await sleep(20);
     ok(gets===start && subscriptions.join(',')==='live,denied','manual mode has no implicit read or getter-only subscriptions');
     ok(problem==='denied E_TEST','error retains field name and native error code');
+    ok(states.join(',')==='unknown,online,online' && manual.available,'callback and initial service check survive a broken observer');
+    ok(observed.join(',')==='value skipped,live pending,live ok,denied pending,denied failed,missing skipped',
+        'subscription observers cannot block a field or replace its result');
     await manual.shutdown();
     console.log('signals poll: ' + (fails ? fails + ' FAILED' : 'ok'));
     process.exit(fails ? 1 : 0);

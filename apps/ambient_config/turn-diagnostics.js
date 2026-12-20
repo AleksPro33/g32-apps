@@ -3,6 +3,9 @@ const Studio=require('./studio');
 const ice='#61daff', white='#f6f9ff', green='#59e4b7', dim='#afc1d5', gold='#ffc468', red='#ff817d';
 const label={literal:true},mid={literal:true,align:'center'},right={literal:true,align:'right'};
 const sides={left:'Левый',right:'Правый',both:'Обе стороны'};
+const service={online:'Доступна',offline:'Недоступна',error:'Ошибка службы',unknown:'Нет подтверждения'};
+const subscription={ok:'Вызов выполнен',pending:'Вызов начат',failed:'Ошибка вызова',
+    skipped:'Пропущен',unknown:'Нет сведений'};
 const status={
     pending:'Подключение',waiting:'Ждём данные',data:'Есть данные',offline:'Сервис недоступен',
     failed:'Ошибка подписки',error:'Ошибка сервиса',config:'Нет конфигурации',
@@ -44,11 +47,11 @@ function draw(cv,ui){
     };
     cv.roundRect(0,36,1600,484,0,'#060a10');
     const scan=s.fields,all=ui.explore==='all';
-    const heading=ui.path?'Параметр BMW':ui.explore?(all?'Все поля света':'Поиск изменений'):
+    const heading=ui.subscriptions?'Подписки Light':ui.path?'Параметр BMW':ui.explore?(all?'Все поля света':'Поиск изменений'):
         selected?selected.field:'Диагностика поворотников';
     const stats='Полей '+scan.all.length+'   ·   Со значением '+scan.seen+'   ·   Изменились '+scan.changed.length;
     cv.text(heading,30,79,31,white,label);
-    fit(ui.explore?stats+(scan.limited?'   ·   Список ограничен':''):selected?(selected.i<2?'Направление поворота':'Ритм ламп')+'   /   '+status[selected.status]:explain(s),
+    fit(ui.subscriptions?'Вызов подписки и получение события проверяются отдельно':ui.explore?stats+(scan.limited?'   ·   Список ограничен':''):selected?(selected.i<2?'Направление поворота':'Ритм ламп')+'   /   '+status[selected.status]:explain(s),
         497,77,820,24,s.side?green:ice);
     cv.circle(1362,68,6,ui.frozen?gold:green);
     cv.text(ui.frozen?'Кадр зафиксирован':'Наблюдение',1381,76,21,ui.frozen?gold:green,label);
@@ -62,6 +65,31 @@ function draw(cv,ui){
         keycap('diag-'+id,x,446,w,60,fn,active);
         cv.text(name,x+w/2,485,24,!fn?'#78889a':active?ice:white,mid);
     };
+    if(ui.subscriptions){
+        title(44,'Источник BMW');title(428,'Служба Light');title(725,'Подписка');
+        title(1040,'События');title(1210,'Первое событие');
+        s.rows.slice(0,2).forEach((r,i)=>{
+            const a=r.access,e=a.firstEvent,y=137+i*146;
+            const online=a.service==='online',ok=a.subscription==='ok';
+            cv.card(22,y,1556,138,4,[[0,'#1a2636'],[1,'#0e151e']]);
+            fit(r.field,44,y+41,365,23,white);
+            fit(service[a.service]||service.unknown,428,y+41,280,23,online?green:a.service==='error'?red:gold);
+            fit(subscription[a.subscription]||subscription.unknown,725,y+41,300,23,ok?ice:a.subscription==='failed'?red:gold);
+            fit(String(a.events),1040,y+41,150,26,a.events?green:gold);
+            fit(e?describe(e):'Нет событий',1210,y+41,340,23,e?green:dim);
+            fit(a.notifier?'Уведомления в профиле':'Нет отметки об уведомлениях',44,y+78,640,20,dim);
+            fit('Прямых чтений  '+a.reads,725,y+78,430,20,dim);
+            fit(e?age(s.now-e.time):'—',1210,y+78,340,20,dim);
+            const hint=a.error || (e?e.key+' = '+e.code:a.subscription==='skipped'?'Вызов подписки пропущен для этого поля':
+                ok?'Вызов завершён. BMW пока не прислала событие.':'Получение событий пока не подтверждено');
+            fit(hint,44,y+115,1490,21,a.error?red:e?ice:dim);
+        });
+        button('back',22,360,'К источникам',ui.back,false);
+        button('freeze',394,384,ui.frozen?'Продолжить':'Зафиксировать',ui.freeze,false);
+        button('clear',790,354,'Сбросить данные',ui.clear,false);
+        button('catalog',1156,422,'Каталог и QR',ui.catalog,true);
+        return;
+    }
     if(ui.explore){
         const rows=all?scan.all:scan.changed;
         const pages=Math.max(1,Math.ceil(rows.length/4)), page=Math.min(ui.page,pages-1);
@@ -144,7 +172,8 @@ function draw(cv,ui){
         };
         title(44,'Доступ к сигналам');title(420,'Состояние и последняя ошибка');
         line(0,'Подписка','Событий '+a.events,a.error ||
-            (a.events?'Получены уведомления BMW':a.notifier?'Уведомления предусмотрены конфигурацией':'В описании поля нет уведомлений'),!!a.error);
+            (selected.i<2?(subscription[a.subscription]||subscription.unknown)+'  ·  Служба Light  /  '+(service[a.service]||service.unknown):
+            a.events?'Получены уведомления BMW':a.notifier?'Уведомления предусмотрены конфигурацией':'В описании поля нет уведомлений'),!!a.error);
         line(1,'Прямое чтение','Чтений '+a.reads+(selected.i>=2?'  ·  до 3000 мс':''),a.readError ||
             (!a.getter?'В описании поля нет чтения':a.available===false?'Сервис недоступен':
             a.reads?'Получен ответ BMW':'Ожидание ответа BMW'),!!a.readError);
@@ -182,12 +211,13 @@ function draw(cv,ui){
         button('history',707,300,ui.history?'По сторонам':'История значений',ui.toggle,false);
         button('access',1018,560,ui.access?'Значения по сторонам':'Доступ и ошибки',ui.showAccess,ui.access);
     }else{
-        button('back',22,227,'К настройкам',ui.back,false);
-        button('freeze',259,254,ui.frozen?'Продолжить':'Зафиксировать',ui.freeze,false);
-        button('clear',523,190,'Сбросить',ui.clear,false);
-        button('all',723,180,'Все поля',()=>ui.openFields('all'),false);
-        button('search',913,280,'Изменения · '+scan.changed.length,()=>ui.openFields('changes'),false);
-        button('catalog',1203,375,'Каталог и QR',ui.catalog,true);
+        button('back',22,199,'К настройкам',ui.back,false);
+        button('freeze',230,222,ui.frozen?'Продолжить':'Зафиксировать',ui.freeze,false);
+        button('clear',461,153,'Сбросить',ui.clear,false);
+        button('all',623,153,'Все поля',()=>ui.openFields('all'),false);
+        button('search',785,243,'Изменения · '+scan.changed.length,()=>ui.openFields('changes'),false);
+        button('subscriptions',1037,273,'Подписки Light',ui.showSubscriptions,true);
+        button('catalog',1319,259,'Каталог и QR',ui.catalog,true);
     }
 }
 module.exports={draw,describe,explain};
