@@ -105,6 +105,16 @@ async function test(){
     await h.reply([0x6e]);h.l.overlay('turn',null);
     eq(h.history[3].bytes[2],0);eq(h.l.scene.kind,'wave');h.l.stop();
     await h.reply([0x6e]);
+    // A delayed BUSY from a superseded whole-bus release must not requeue it.
+    const i=rig();
+    i.l.show(scene([90,40,30]));await i.reply([0x6e]);
+    i.l.carColour();eq(i.history[1].bytes[3],0);
+    i.l.overlay('turn',l=>l.nad===1,()=>({rgb:green,bright:100}),true);
+    await i.reply(refusal);i.advance(100);
+    eq(i.history[2].bytes[2],1);eq(i.history[2].bytes.slice(5,8),green);
+    await i.reply([0x6e]);eq(i.queue.length,0);
+    i.l.overlay('turn',null);eq(i.history[3].bytes[3],0);
+    await i.reply([0x6e]);i.l.stop();
     eq(message('no answer from the body module','write'),'Нет ответа от блока подсветки');
     eq(message(refusal,'read').includes('Канал занят'),true);
     eq(message('internal: secret','write').includes('secret'),false);

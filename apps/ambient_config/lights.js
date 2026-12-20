@@ -485,7 +485,8 @@ class Lights extends EventEmitter {
      */
     _plan(t) {
         const whole = [], singles = [], now = this.now(), key = (w) => w.rgb.join() + '/' + w.bright;
-        const turn = this._overs && this._overs.get('turn');
+        const selected = this._overs && this._overs.get('turn');
+        const turn = selected && this.lights.some(selected.test) ? selected : null;
         const overlays = this._overs ? Array.from(this._overs.values()) : [];
         const flash = this._flash && now < this._flash.until;
         for (let bus = 0; bus < BUSES.length; bus++) {
@@ -620,6 +621,9 @@ class Lights extends EventEmitter {
                     continue;
                 }
                 if (!finishingPair && this._checkAt && this.now() >= this._checkAt && !this._release.length) { this._checkAt = 0; this._again(); continue; }
+                // A new turn or scene replaces the release queue while a
+                // previous request can still be waiting for its reply.
+                const releases = this._release;
                 const w = this._next();
                 if (!w) {
                     // A mate already showing the requested colour can be skipped.
@@ -651,7 +655,7 @@ class Lights extends EventEmitter {
                 if (reply && reply[0] === 0x6e) {
                     this._fails = 0; this.writes++; this._times.push(this.now());
                     // (a bus given back: once more later; one not taken is not)
-                    if (w.off && w.r.bus !== undefined && !w.r.again && this._gave.indexOf(w.r.bus) < 0) this._gave.push(w.r.bus);
+                    if (w.off && releases === this._release && w.r.bus !== undefined && !w.r.again && this._gave.indexOf(w.r.bus) < 0) this._gave.push(w.r.bus);
                     if (w.off) w.lights.forEach((l) => this._last.delete(l));
                     else w.each.forEach((e) => {
                         this._last.set(e.light, { rgb: e.want.rgb, bright: e.want.bright, at: this.now(), hold: w.hold, temporary: e.temporary });
@@ -664,7 +668,8 @@ class Lights extends EventEmitter {
                     if (this._frame && this._frame.mate) this._frame = null;
                     // a give-back not taken: tried RELEASE_TRIES times, then left (the light's colour runs out by itself
                     // within its hold), so a body module that has gone to sleep is not asked again and again
-                    if (w.off && (w.r.tries || 0) + 1 < RELEASE_TRIES) this._release.push(Object.assign({}, w.r, { tries: (w.r.tries || 0) + 1 }));
+                    if (w.off && releases === this._release && (w.r.tries || 0) + 1 < RELEASE_TRIES)
+                        this._release.push(Object.assign({}, w.r, { tries: (w.r.tries || 0) + 1 }));
                     const reason = reply ? 'the body module refused (' + (reply[2] || 0).toString(16) + ')' : failure || 'no answer from the body module';
                     const temporary = busy(reason);
                     if (temporary) {

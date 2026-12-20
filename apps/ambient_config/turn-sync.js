@@ -160,13 +160,11 @@ class TurnSync {
         if(read && (!this.reader.active() || (this.side && this.stalkIndex==null && this.owner!==field) ||
             (this.eventsAt[field]!=null && now-this.eventsAt[field]<600)))return;
         if(this.stalkIndex!=null && !side)return; // idle or unrelated field
-        if(side){
-            if(this.stalkIndex!=null){
-                this.stalkIndex=null;
-                // Preserve both phases when the primary confirms this same turn.
-                // A different side is initialised normally below.
-                this.changed=now;
-            }
+        if(side && this.stalkIndex!=null){
+            this.stalkIndex=null;
+            // Preserve both phases when the primary confirms this same turn.
+            // A different side is initialised normally below.
+            this.changed=now;
         }
         if(read){
             if(!side)return this.stop(true);
