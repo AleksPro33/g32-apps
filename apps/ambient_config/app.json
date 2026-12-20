@@ -12,7 +12,7 @@
       "description": "Цвет и яркость двух зон, поворотники, эффекты и профили езды для G32"
     }
   },
-  "version": "2.9.2",
+  "version": "2.9.3",
   "vendor": "custom",
   "loggingId": "OAA4",
   "iconGlyph": "ambient",
@@ -58,13 +58,13 @@
     },
     "de.bmw.body.Light": {
       "_optional": "the turn signals: that side's lights blink in the selected colour",
-      "StatusFunctionsIndicators": "s",
-      "StatusFunctionsIndicators2": "s",
-      "Indicators": "s"
+      "StatusFunctionsIndicators": "rs",
+      "StatusFunctionsIndicators2": "rs",
+      "Indicators": "rs"
     },
     "de.bmw.infotainment.vehicle.CDS2": {
       "_optional": "turn signal timing on cars without lamp messages",
-      "statusIndicate": "s"
+      "statusIndicate": "rs"
     },
     "de.bmw.body.DoorsWindowsRoofMirrors": {
       "_optional": "an open door: its lights red",

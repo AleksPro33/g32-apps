@@ -6,9 +6,14 @@
 const path = require('path');
 const Module = require('module');
 let gets = 0, shut = 0;
+const subscriptions=[];
 const fake = {
     buildProxy: async () => ({
-        init: async () => {}, subscribeToAvailability: (fn) => fn(true), subscribe: () => {}, isAvailable: () => true,
+        init: async () => {}, subscribeToAvailability: (fn) => fn(true), isAvailable: () => true,
+        subscribe: ({name}) => {
+            subscriptions.push(name);
+            if(name==='denied')throw Object.assign(Error('rejected'),{code:'E_TEST'});
+        },
         getValue: async () => { gets++; return {}; }, shutdown: () => { shut++; },
     }),
 };
@@ -16,7 +21,9 @@ const fake = {
 const fs = require('fs');
 const readFile = fs.readFileSync;
 fs.readFileSync = function (f) {
-    if (/de_test_Poll\.json$/.test(String(f))) return JSON.stringify({ fields: { value: { getter: true } } });
+    if (/de_test_Poll\.json$/.test(String(f))) return JSON.stringify({ fields: {
+        value: { getter: true }, live: { getter:true,notifier:true }, denied:{notifier:true}
+    } });
     return readFile.apply(this, arguments);
 };
 const load = Module._load;
@@ -45,6 +52,15 @@ const ok = (c, m) => { if (!c) { fails++; console.log('FAIL ' + m); } };
     await (await a).shutdown();
     await signals.watch('de.test.None', '1', {});
     ok(n() === 0 && signals.watching('de.test.None') === 0, 'none left, a failed watch not counted');
+    const start=gets;
+    subscriptions.length=0;
+    let problem;
+    const manual=await signals.watch('de.test.Poll','1',{value(){},live(){},denied(){},missing(){}},null,
+        {manualRead:true,onSubscribeError:(f,e)=>{problem=f+' '+e.code;}});
+    await sleep(20);
+    ok(gets===start && subscriptions.join(',')==='live,denied','manual mode has no implicit read or getter-only subscriptions');
+    ok(problem==='denied E_TEST','error retains field name and native error code');
+    await manual.shutdown();
     console.log('signals poll: ' + (fails ? fails + ' FAILED' : 'ok'));
     process.exit(fails ? 1 : 0);
 })().catch((e) => { console.log('FAIL ' + (e && e.stack || e)); process.exit(1); });

@@ -11,14 +11,22 @@ const TURN = { DAUERBLINKEN_LINKS: 'left', TIPPBLINKEN_LINKS: 'left', DAUERBLINK
     FAS_RICHTUNGSBLINKEN_LOWPRIO_RECHTS: 'right', FAS_RICHTUNGSBLINKEN_MIDPRIO_RECHTS: 'right', FAS_RICHTUNGSBLINKEN_HIGHPRIO_RECHTS: 'right' };
 const TURN_NO = { 1: 'both', 6: 'both', 7: 'left', 8: 'right', 9: 'left', 10: 'right', 12: 'both', 13: 'both', 16: 'both', 18: 'left', 19: 'right',
     20: 'left', 21: 'right', 22: 'left', 23: 'right', 24: 'both', 25: 'both' };
+// OEM controlIndicateDirection has its own enum. Do not borrow the numbers
+// from activeFunctionIndicateDirection, even if they look like known codes.
+const CONTROL={DAUER_BLINKEN_LINKS_EIN:'left',TIPP_BLINKEN_LINKS_EIN:'left',
+    DAUER_BLINKEN_RECHTS_EIN:'right',TIPP_BLINKEN_RECHTS_EIN:'right',BEIDSEITIGES_BLINKEN_EIN:'both'};
+const directionKey=v=>v && typeof v==='object' && v.activeFunctionIndicateDirection==null &&
+    v.controlIndicateDirection!=null?'controlIndicateDirection':'activeFunctionIndicateDirection';
 const turnOf = (v) => {
-    const x = v && typeof v === 'object' ? v.activeFunctionIndicateDirection : v;
-    const table = typeof x === 'number' ? TURN_NO : TURN;
+    const key=directionKey(v);
+    const x = v && typeof v === 'object' ? v[key] : v;
+    const table = key==='controlIndicateDirection'?CONTROL:typeof x === 'number' ? TURN_NO : TURN;
     return Object.prototype.hasOwnProperty.call(table, x) ? table[x] : null;
 };
 
 const LIGHT = 'de.bmw.body.Light', CDS = 'de.bmw.infotainment.vehicle.CDS2';
 const {TurnMonitor}=require('./turn-monitor');
+const {TurnReader}=require('./turn-reader');
 const LAMP = { BLINKER_LINKS_EIN: 1, BLINKER_RECHTS_EIN: 2, BEIDE_BLINKER_EIN: 3, BEIDE_BLINKER_AUS: 0 };
 const mono = () => { const t = process.hrtime(); return t[0] * 1000 + t[1] / 1e6; };
 const shiftOf = (n) => Number.isInteger(n) && Math.abs(n) <= 200 ? n : 0;
@@ -31,13 +39,17 @@ class TurnSync {
         this.clock = clock || { now: mono, set: setTimeout, clear: clearTimeout };
         this.normal = DEFAULT_MS;
         this.monitor = new TurnMonitor();
+        this.reader = new TurnReader(this);
+        this.eventSerial=0;
+        this.eventsAt={};
         this.side = null;
         this.timer = null;
         this.source = null;
     }
 
     watch(signals, log) {
-        const subscribe = (iface, fields) => this.monitor.watch(signals,log,iface,fields);
+        const subscribe = (iface, fields) => Promise.resolve(this.monitor.watch(signals,log,iface,fields))
+            .then(()=>this.reader.update());
         subscribe(LIGHT, {
             StatusFunctionsIndicators: (v) => this.direction(v, 1),
             StatusFunctionsIndicators2: (v) => this.direction(v, 2),
@@ -47,6 +59,8 @@ class TurnSync {
     }
 
     stop() {
+        this.readField=null;
+        this.owner=null;
         this.clock.clear(this.timer);
         this.timer = null;
         this.side = this.source = null;
@@ -55,23 +69,39 @@ class TurnSync {
 
     // Observe the input before any early return. A diagnostic failure cannot
     // prevent the original controller from receiving the message.
-    observe(v,i) {
+    observe(v,i,read) {
         try {
             const dir=i<2;
-            const key=dir?'activeFunctionIndicateDirection':'statusIndicateDirection';
+            const key=dir?directionKey(v):'statusIndicateDirection';
             const raw=v && typeof v==='object'?v[key]:v;
             const n=typeof raw==='number'?raw:LAMP[raw];
             const side=dir?turnOf(v):n===1?'left':n===2?'right':n===3?'both':null;
-            const reason=raw==null?'empty':(!dir && n===0 || dir && raw===0)?'off':
+            const reason=raw==null?'empty':(!dir && n===0 || dir && (key==='controlIndicateDirection'?raw==='BLINKEN_AUS':raw===0))?'off':
                 !side?'unknown':this.control._away?'away':!dir && !this.side?'lampOnly':'ok';
-            this.monitor.record(i,v,key,raw,side,reason,this.clock.now());
+            this.monitor.record(i,v,key,raw,side,reason,this.clock.now(),read);
         }catch(e){ /* keep signal handling independent of the display */ }
     }
 
-    direction(v, field) {
-        this.observe(v,field===2?1:0);
-        if (this.control._away || v == null || (typeof v === 'object' && v.activeFunctionIndicateDirection == null)) return;
+    direction(v, field, read) {
+        this.observe(v,field===2?1:0,read);
+        if (this.control._away || this.reader.closed || v == null || (typeof v === 'object' && v[directionKey(v)] == null)) return;
         const side = turnOf(v), now = this.clock.now();
+        if(read){
+            if(!this.reader.active() || (this.side && this.owner!==field) ||
+                (this.eventsAt[field]!=null && now-this.eventsAt[field]<600))return;
+            if(!side)return this.stop();
+            this.owner=this.readField=field;
+            if(side===this.side){
+                this.lastDirection=now;
+                return this.refresh();
+            }
+        }else{
+            this.eventsAt[field]=now;
+            if(!side && field!==this.owner && !(this.side && this.keys[field]!==undefined))return;
+            this.eventSerial++;
+            this.owner=field;
+            this.readField=null;
+        }
         if (!side) return this.stop();
         const key = JSON.stringify([v.controlIndicateDirection, v.activeFunctionIndicateDirection == null ? v : v.activeFunctionIndicateDirection]);
         if (side !== this.side) {
@@ -160,7 +190,8 @@ class TurnSync {
         const enabled = s.get('turnGlow') === true || (this.side === 'both' && s.get('hazardRed') === true);
         const sync = s.get('turnSync') !== false;
         const measured = this.count >= 2 || this.toggles;
-        const expires = sync && measured ? this.rise + p * 1.7 : Math.max(this.lastDirection, this.rise) + DIRECTION_TIMEOUT;
+        let expires = sync && measured ? this.rise + p * 1.7 : Math.max(this.lastDirection, this.rise) + DIRECTION_TIMEOUT;
+        if(this.readField)expires=Math.min(expires,this.lastDirection+1200);
         if (now >= expires || this.control._away) return this.stop();
         let next = expires, phase;
         if (sync && enabled) {

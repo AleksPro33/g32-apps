@@ -99,7 +99,10 @@ class Control {
     stop() {
         clearInterval(this._poll);
         clearTimeout(this._carDoorTimer);
-        if (this.sync) this.sync.stop();
+        if (this.sync) {
+            this.sync.stop();
+            if(this.sync.reader){this.sync.reader.closed=true;this.sync.reader.update();}
+        }
     }
 
     /** The driving mode changed. */
@@ -121,6 +124,7 @@ class Control {
         if (on === this._away) return;
         this._away = on;
         if (on && this.sync) this.sync.stop();
+        if (this.sync && this.sync.reader) this.sync.reader.update();
         this.log.info('ambient: ' + (on ? 'the car is parked: the car\'s own light' : 'someone is in the car: our colour again'));
         this.signals();
         const t = this.target();

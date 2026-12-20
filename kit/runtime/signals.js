@@ -69,6 +69,7 @@ const watching = (iface) => watched.get(iface) || 0;
  * Build a proxy and subscribe to fields. handlers = { fieldName: fn(value) }.
  * Also does an initial getValue() for fields that have a getter, so values
  * show up without waiting for the next change.
+ * opts.manualRead: caller uses res.proxy for reads and needs notification-only callbacks.
  * opts.pollMs: also re-read those fields that often while the provider is available - for
  * fields a car may not notify (BMW's x_call only ever reads TPMS, it never subscribes).
  */
@@ -87,7 +88,8 @@ async function watch(iface, instance, handlers, log, opts) {
         // (the poll stopped too: it went on asking a proxy that was shut down)
         res.shutdown = () => { down = true; uncount(); if (poll) { clearInterval(poll); poll = null; } return Promise.resolve().then(() => p.shutdown && p.shutdown()).catch(() => {}); };
         const fields = Object.keys(handlers || {});
-        const fetchAll = () => fields.forEach((f) => {
+        const manual = opts && opts.manualRead;
+        const fetchAll = () => !manual && fields.forEach((f) => {
             if (cfg.fields && cfg.fields[f] && cfg.fields[f].getter) {
                 p.getValue(f, 3000).then((v) => handlers[f](v)).catch(() => {});
             }
@@ -96,9 +98,12 @@ async function watch(iface, instance, handlers, log, opts) {
             try { return p.subscribeToAvailability((a) => { res.available = !!a; if (a) setImmediate(fetchAll); }); } catch (e) { return null; /* older binding */ }
         });
         for (const f of fields) {
+            const def = cfg.fields && cfg.fields[f];
+            if (manual && cfg.fields && !Array.isArray(cfg.fields) && (!def || (def.getter && !def.notifier))) continue;
             try {
                 await nativeTick(() => p.subscribe({ name: f, onReceive: (v) => { try { handlers[f](v); } catch (e) { if (log) log.warn(iface + '.' + f + ': ' + e); } } }));
             } catch (e) {
+                if (manual && opts.onSubscribeError) opts.onSubscribeError(f, e);
                 if (log) log.warn('subscribe ' + iface + '.' + f + ': ' + e);
             }
         }

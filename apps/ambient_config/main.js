@@ -179,8 +179,9 @@ async function background(bg) {
         VehicleCondition: onCondition('VehicleCondition'),
         vehicleConditionNoCrc: onCondition('vehicleConditionNoCrc'),
     }, log).catch((e) => log.warn('vehicle state: ' + (e && e.message || e)));
-    // the speed
-    signals.watch('de.bmw.infotainment.vehicle.Vehicle2', '1', {
+    // Reuse the speed service proxy for a read-only check of statusLightStatus.
+    const vehicle='de.bmw.infotainment.vehicle.Vehicle2';
+    const vehicleWatch=signals.watch(vehicle, '1', {
         statusCarSpeed2: (v) => {
             const k = v && v.speedVehicleCentreOfGravity;
             if (typeof k === 'number' && k !== 65535 && k * 0.015625 > 1 && k * 0.015625 < 400) active();
@@ -193,9 +194,14 @@ async function background(bg) {
     }, 30000);
     control.sync = new TurnSync(control);
     control.sync.watch(signals, log);
+    vehicleWatch.then(result=>{
+        control.sync.monitor.vehicle.group={signals,iface:vehicle,result,error:result && result.error};
+        control.sync.reader.update();
+    });
     signals.watch('de.bmw.body.DoorsWindowsRoofMirrors', '1', { CentralLockingSystemAndPanelStatus: (v) => control.doors(doorsOf(v)) }, log)
         .catch((e) => log.warn('doors: ' + (e && e.message || e)));
     settings.onChange((key) => {
+        if(key==='turnGlow' || key==='hazardRed')control.sync.reader.update();
         if (key === 'turnGlow' || key === 'hazardRed' || key === 'turnSync' || key === 'turnShift') control.sync.refresh();
         if (key === 'nightDim' || key === 'dayOff') control.night(null);
         if (key === 'decorWith') { S.setDecor(settings.get('decorWith')); lights.redraw(); }
@@ -498,8 +504,13 @@ mgu.run({
             };
             require('./turn-diagnostics').draw(cv,{
                 row:state.row,snapshot:state.frame,frozen:!!state.frozen,history:state.history,
-                select:i=>update(()=>{state.row=i;state.history=false;})(),
-                toggle:update(()=>{state.history=!state.history;}),
+                access:state.access,
+                showAccess:update(()=>{state.access=!state.access;state.history=false;}),
+                select:i=>update(()=>{
+                    const a=state.frame.rows[i].access;
+                    state.row=i;state.history=false;state.access=!!(a.error || a.readError);
+                })(),
+                toggle:update(()=>{state.access=false;state.history=!state.history;}),
                 back:update(()=>{if(state.row>=0)state.row=-1;else diagnostic=null;}),
                 freeze:update(()=>{state.frozen=state.frozen?null:state.frame;}),
                 clear:update(()=>{sync.monitor.clear();state.frozen=null;})
@@ -958,6 +969,7 @@ mgu.run({
         // changes
         let movedAt = 0;
         const tick = () => {
+            control.sync.reader.diagnostic(!!diagnostic);
             if(diagnostic){
                 const elapsed=control.sync.clock.now()-diagnostic.rendered;
                 return !diagnostic.frozen && (elapsed>=250 || elapsed<0) ? render() : null;

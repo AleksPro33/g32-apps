@@ -1,8 +1,12 @@
 'use strict';
-// A bounded, in-memory observer of the four existing callbacks. No polling,
-// persistent log, vehicle commands or independent interpretation of direction.
+// Bounded diagnostics. Keep transport errors separate from actual BMW values.
 const fields=['StatusFunctionsIndicators','StatusFunctionsIndicators2','Indicators','statusIndicate'];
 const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
+function errorText(e){
+    const text=e && typeof e==='object' ?
+        [e.code,e.errno,e.message||e.reason||e.description||e.name].filter(x=>x!=null).join(' · ') || 'Нет описания ошибки' : String(e);
+    return text.replace(/[\x00-\x1f]/g,' ').slice(0,200);
+}
 function display(v,depth) {
     if(typeof v==='string')return '"'+v.slice(0,100)+'"';
     if(v && typeof v==='object'){
@@ -22,11 +26,15 @@ function details(v,key) {
 class TurnMonitor {
     constructor(){
         this.rows=fields.map((field,i)=>({field,i}));
+        this.vehicle={field:'statusLightStatus',i:4};
         this.clear();
     }
     clear(){
-        for(const row of this.rows){
+        this.generation=(this.generation||0)+1;
+        for(const row of this.rows.concat(this.vehicle)){
             row.count=0; row.last=row.left=row.right=row.both=row.other=null;
+            row.events=row.reads=0;
+            row.readError=row.sample=null;
             row.history=[];
         }
     }
@@ -36,23 +44,28 @@ class TurnMonitor {
         rows.forEach(r=>{r.group=group;});
         const logger={warn:message=>{
             for(const r of rows){
-                if(String(message).indexOf('subscribe '+iface+'.'+r.field+':')===0)r.failed=true;
+                const prefix='subscribe '+iface+'.'+r.field+':';
+                if(!r.failed && String(message).indexOf(prefix)===0)r.failed=errorText(message.slice(prefix.length).trim());
             }
             log.warn(message);
         }};
         const failed=e=>{
-            group.waiting=false;group.error=true;
+            group.waiting=false;group.error=errorText(e);
             log.warn('turn '+iface+': '+e);
         };
         try {
-            return Promise.resolve(signals.watch(iface,'1',handlers,logger)).then(result=>{
+            const options={manualRead:true,onSubscribeError(field,e){
+                const row=rows.find(r=>r.field===field);
+                if(row)row.failed=errorText(e);
+            }};
+            return Promise.resolve(signals.watch(iface,'1',handlers,logger,options)).then(result=>{
                 group.waiting=false;
                 group.result=result;
                 if(result && result.error)failed(result.error);
             },failed);
         }catch(e){failed(e);}
     }
-    // Read the packaged interface definitions only when the page is opened.
+    // The configuration belongs to this application on the installed unit.
     config(g) {
         if(g.checked)return;
         g.checked=true;
@@ -60,12 +73,19 @@ class TurnMonitor {
         try {
             const cfg=g.signals.loadConfig(g.iface);
             if(cfg && cfg.fields && !Array.isArray(cfg.fields))g.fields=cfg.fields;
-        }catch(e){g.noConfig=true;}
+        }catch(e){g.noConfig=errorText(e);}
     }
-    record(i,v,key,value,side,reason,time){
+    definition(row){
+        const g=row.group;
+        if(!g)return null;
+        this.config(g);
+        return g.fields && g.fields[row.field];
+    }
+    record(i,v,key,value,side,reason,time,read){
         const row=this.rows[i];
-        const event={time,side,reason,code:display(value),raw:details(v,key)};
+        const event={time,side,reason,key,read:!!read,code:display(value),raw:details(v,key)};
         row.count++;
+        if(!read)row.events++;
         if(!row.last || row.last.raw!==event.raw || row.last.reason!==reason){
             row.history.unshift(event);
             row.history.length=Math.min(4,row.history.length);
@@ -78,24 +98,34 @@ class TurnMonitor {
         const g=row.group;
         if(!g)return 'pending';
         this.config(g);
+        if(g.error && !row.count && !g.noConfig)return 'error';
+        if(g.result && g.result.available===false && !g.noConfig)return row.failed?'failed':'offline';
+        if(row.events)return 'data';
+        if(row.readError)return 'readError';
+        if(row.reads)return 'read';
         if(row.failed)return 'failed';
         if(!row.count && g.noConfig)return 'config';
         if(!row.count && g.fields && !own(g.fields,row.field))return 'missing';
-        if(!row.count && g.fields && g.fields[row.field] && !own(g.fields[row.field],'notifier'))return 'notifier';
+        if(!row.count && g.fields && g.fields[row.field] && !own(g.fields[row.field],'notifier') && !g.fields[row.field].getter)return 'notifier';
         if(g.error)return 'error';
-        if(g.result && g.result.available===false)return 'offline';
         if(row.count)return 'data';
         return g.waiting?'pending':'waiting';
+    }
+    access(r){
+        const f=this.definition(r), g=r.group||{};
+        return {getter:!!(f&&f.getter),notifier:!!(f&&f.notifier),available:g.result && g.result.available,
+            error:r.failed||g.error||g.noConfig||null,failed:!!r.failed,readError:r.readError,
+            sample:r.sample,reads:r.reads,events:r.events};
     }
     snapshot(sync){
         const now=sync.clock.now();
         const c=sync.control, lights=c.lights;
         const rows=this.rows.map(r=>({
-            field:r.field,i:r.i,status:this.status(r),count:r.count,
+            field:r.field,i:r.i,status:this.status(r),count:r.count,access:this.access(r),
             last:r.last,left:r.left,right:r.right,both:r.both,other:r.other,history:r.history.slice()
         }));
-        return {now,rows,side:sync.side,away:!!c._away,enabled:sync.settings.get('turnGlow')===true,
+        return {now,rows,vehicle:this.access(this.vehicle),side:sync.side,away:!!c._away,enabled:sync.settings.get('turnGlow')===true,
             held:!!(lights && lights.held),blind:!!(lights && lights.blind)};
     }
 }
-module.exports={TurnMonitor};
+module.exports={TurnMonitor,errorText,display};

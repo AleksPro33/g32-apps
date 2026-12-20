@@ -6,7 +6,7 @@ const sides={left:'Левый',right:'Правый',both:'Обе стороны'
 const status={
     pending:'Подключение',waiting:'Ждём данные',data:'Есть данные',offline:'Сервис недоступен',
     failed:'Ошибка подписки',error:'Ошибка сервиса',config:'Нет конфигурации',
-    missing:'Нет поля в MGU',notifier:'Нет уведомлений'
+    missing:'Нет поля в MGU',notifier:'Нет уведомлений',read:'Прямое чтение',readError:'Ошибка чтения'
 };
 function age(ms){
     const sec=Math.max(0,Math.floor(ms/1000));
@@ -58,12 +58,12 @@ function draw(cv,ui){
         title(44,'Источник BMW');title(423,'Приём');title(730,'Последнее значение');
         title(1092,'Левый · код');title(1324,'Правый · код');
         s.rows.forEach(r=>{
-            const y=card(r.i), c=r.status==='data'?green:r.status==='pending'||r.status==='waiting'?dim:r.status==='failed'||r.status==='error'?red:gold;
+            const y=card(r.i), c=r.status==='data'||r.status==='read'?green:r.status==='pending'||r.status==='waiting'?dim:r.status==='failed'||r.status==='error'||r.status==='readError'?red:gold;
             target('diag-row-'+r.i,22,y,1556,69,()=>ui.select(r.i));
             cv.text(r.field,44,y+30,24,white,label);
             cv.text(r.i<2?'Light   /   Направление':(r.i===2?'Light':'CDS2')+'   /   Ритм ламп',44,y+55,18,dim,label);
             cv.circle(429,y+22,5,c);cv.text(status[r.status],446,y+29,22,c,label);
-            fit('Сообщений '+r.count+(r.last?'   /   '+age(s.now-r.last.time):''),423,y+55,294,18,dim);
+            fit('Событий '+r.access.events+'  ·  Чтений '+r.access.reads,423,y+55,294,18,dim);
             fit(describe(r.last),730,y+29,350,22,white);
             fit(r.last?(r.last.code==='undefined'?r.last.raw:r.last.code):'—',730,y+55,345,19,dim);
             for(const pair of [['left',1092],['right',1324]]){
@@ -73,6 +73,29 @@ function draw(cv,ui){
             }
             cv.polyline([[1540,y+26],[1549,y+34],[1540,y+42]],3,dim);
         });
+    }else if(ui.access){
+        const a=selected.access,v=s.vehicle;
+        const line=(i,name,info,value,bad)=>{
+            const y=card(i);
+            fit(name,44,y+30,350,23,white);
+            fit(info,44,y+55,350,18,dim);
+            const text=String(value);
+            let n=0;
+            while(n<text.length && cv.textWidth(text.slice(0,n+1),20,label)<1110)n++;
+            fit(text.slice(0,n),420,y+30,1126,20,bad?red:ice);
+            fit(text.slice(n),420,y+55,1126,20,bad?red:dim);
+        };
+        title(44,'Доступ к сигналам');title(420,'Состояние и последняя ошибка');
+        line(0,'Подписка','Событий '+a.events,a.error ||
+            (a.events?'Получены уведомления BMW':a.notifier?'Уведомления предусмотрены конфигурацией':'В описании поля нет уведомлений'),!!a.error);
+        line(1,'Прямое чтение','Чтений '+a.reads,a.readError ||
+            (!a.getter?'В описании поля нет чтения':a.available===false?'Сервис недоступен':
+            a.reads?'Получен ответ BMW':'Ожидание ответа BMW'),!!a.readError);
+        line(2,selected.i<2?'Направление':'Ритм ламп','Последнее значение',
+            selected.last?selected.last.key+' = '+selected.last.code:
+            selected.i<2?'Проверяем activeFunctionIndicateDirection и controlIndicateDirection':'Без направления лампы не запускают мигание');
+        line(3,'Vehicle2 · проверка','statusLightStatus  ·  Чтений '+v.reads,
+            v.readError||v.error||v.sample||(!v.getter?'Чтение недоступно':v.available===false?'Сервис недоступен':'Ожидание ответа BMW'),!!(v.error||v.readError));
     }else{
         title(44,ui.history?'Последние изменения':'Событие');title(368,'Обработка');title(752,'Исходные данные BMW');
         const r=selected;
@@ -85,7 +108,7 @@ function draw(cv,ui){
             cv.text(pair[0],44,y+30,23,white,label);
             cv.text(e?age(s.now-e.time):'—',44,y+55,19,dim,label);
             fit(describe(e),368,y+30,367,22,e?ice:dim);
-            const hint=!e?'—':e.reason==='lampOnly'?'Только ритм · нет команды':
+            const hint=!e?'—':e.key==='controlIndicateDirection'?'Запасное поле BMW':e.reason==='lampOnly'?'Только ритм · нет команды':
                 e.reason==='away'?'Управление приостановлено':e.reason==='unknown'||e.reason==='empty'?'Проверьте формат поля':
                 e.reason==='off'?'Сигнал отключён':r.i<2?'Код направления':'Код лампы';
             fit(hint,368,y+55,365,19,dim);
@@ -104,6 +127,7 @@ function draw(cv,ui){
     button('freeze',360,336,ui.frozen?'Продолжить':'Зафиксировать',ui.freeze,true);
     if(!selected)button('clear',707,300,'Сбросить данные',ui.clear,false);
     else button('history',707,300,ui.history?'По сторонам':'История значений',ui.toggle,false);
-    cv.text(ui.frozen?'На экране снимок · приём данных продолжается':selected?'С запуска приложения или последнего сброса':'Нажмите на строку, чтобы увидеть исходные данные',1570,483,21,dim,right);
+    if(selected)button('access',1018,560,ui.access?'Значения по сторонам':'Доступ и ошибки',ui.showAccess,ui.access);
+    else cv.text(ui.frozen?'На экране снимок · приём данных продолжается':'Нажмите на строку для проверки доступа и ошибок',1570,483,21,dim,right);
 }
 module.exports={draw,describe,explain};
