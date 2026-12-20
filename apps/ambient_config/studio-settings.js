@@ -72,18 +72,16 @@ function icon(r,k,x,y,c){
     }
 }
 function model(r,t,s,group,open){
-    const look=saved(s);
     const lower=s.get('decorWith')==='lower',rhd=s.get('drive')==='rhd';
-    const door=group===1, foot=s.get('footwellCar')||door&&s.get('footwellDoor');
-    const floor=foot?{rgb:[242,247,255],bright:78}:look.lower;
-    const lamp=id=>id==='dash'?(lower?look.lower:look.upper):
-        id.indexOf('floor-')===0?floor:id==='fl'&&door&&(s.get('doorRed')||s.get('doorCar'))?{rgb:[255,25,24],bright:100}:look.upper;
-    if(!rhd && fonts.has('g32cabin'))Studio.touring(r,{look,decorLower:lower,lamp});
-    else require('./carview').drawCarView(r,t,{x:157,y:74,w:480,h:340},require('./lin').sample(),
-        l=>l.part==='upper'?look.upper:floor,{rhd});
+    const raw=s.get('look');
+    const look=raw&&raw.upper&&raw.lower&&Array.isArray(raw.upper.rgb)&&Array.isArray(raw.lower.rgb)?raw:null;
+    const known=s.get('lightsKnown');
+    if(!rhd && fonts.has('g32cabin'))Studio.touring(r,{look,decorLower:lower});
+    else require('./carview').drawCarView(r,t,{x:157,y:74,w:480,h:340},look&&Array.isArray(known)?known.filter(l=>l&&!l.blind&&typeof l.x==='number'&&typeof l.y==='number'):[],
+        l=>l.part==='upper'?look.upper:look.lower,{rhd});
     r.text('G32',30,83,32,white,label);
     r.text('LIGHT',101,83,32,dim,label);
-    r.text(open?fields[open][1]:door?'Пример   /   дверь открыта':group===2?'Внешний свет':'Мой свет',782,81,26,ice,right);
+    r.text(open?fields[open][1]:group===1?'Двери и ноги':group===2?'Внешний свет':look?'Сохранённый цвет':'Цвет не задан',782,81,26,ice,right);
 }
 function saved(s){
     const raw=s.get('look');

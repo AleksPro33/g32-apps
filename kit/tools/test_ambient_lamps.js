@@ -53,7 +53,9 @@ const log = { info() {}, warn() {}, error() {} };
     ok(writes().length === 0, 'finding writes nothing');
 
     // a sequence: flashes, then every used function back at time 0 and the session left
-    const p = Presets.DEFAULTS[0];
+    const p = Presets.clean(null, Presets.DEFAULTS[0]);
+    ok(Presets.DEFAULTS.every(slot=>slot.beats.every(b=>!b.length)), 'personal slots start empty');
+    Presets.fill(p, 'wigwag');
     sent = [];
     await l.play(p.beats, { beatMs: 200, loops: 1 });
     const flashes = sent.filter((r) => r[1] === 0x2E && r[2] === 0xD5 && r[3] === 0x42 && r[r.length - 1] > 0);

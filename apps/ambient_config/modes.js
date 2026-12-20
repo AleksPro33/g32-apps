@@ -51,31 +51,30 @@ function draw(cv,t,v){
     const id=v.selected, row=v.rows.find(r=>r.id===id);
     const c=accent(id), name=row.name;
     const {target,keycap}=Studio.keys(cv,c);
-    const demo=!!v.draft, scene=demo?v.draft.look:row.look;
-    const shown=scene || {kind:'solid',upper:{rgb:[157,168,181],bright:26},lower:{rgb:[157,168,181],bright:15}};
+    const draft=!!v.draft, scene=draft?v.draft.look:row.look;
     const button=(key,x,w,title,fn,active)=>{
         keycap(key,x,446,w,60,fn,active);
         cv.text(title,x+w/2,485,24,text,mid);
     };
     cv.roundRect(0,36,1600,484,0,'#000000');
     if(Colour.canShowCar(v.rhd)){
-        Studio.touring(cv,{look:shown,decorLower:v.decorLower,
-            lamp:Effects.lamps(shown,v.lights,v.ms,v.decorLower),
-            pick:!demo?part=>v.edit(0,part):null});
-    }else v.drawModel(shown);
+        Studio.touring(cv,{look:scene,decorLower:v.decorLower,
+            lamp:scene&&Effects.lamps(scene,v.lights,v.ms,v.decorLower),
+            pick:!draft?part=>v.edit(0,part):null});
+    }else if(scene)v.drawModel(scene);
     cv.text('G32',30,83,32,text,label);
     cv.text('LIGHT',101,83,32,dim,label);
-    cv.text((demo?'Просмотр   /   ':'')+name.toUpperCase(),782,81,28,c,right);
+    cv.text((draft?'Просмотр   /   ':'')+name.toUpperCase(),782,81,28,c,right);
     const note=v.conflict?'Светом управляет Comfort. Здесь доступен просмотр.':
-        v.cabin && !demo && !v.offline?(v.manual?'Цвет салона':'Штатный свет BMW')+' до начала движения':
-        !scene?'Штатный свет BMW. Цвет на схеме условный.':
+        v.cabin && !draft && !v.offline?(v.manual?'Цвет салона':'Штатный свет BMW')+' до начала движения':
+        !scene?'Штатный свет BMW. Цвет не получен.':
         !v.flags.follow?'Автосмена выключена. Показан выбранный профиль.':
-        v.offline?'Нет данных от подсветки. Показан пример.':null;
+        v.offline?'Нет данных от подсветки. Показаны настройки.':null;
     if(note){
         cv.roundRect(22,391,762,43,4,'#10151c');
         cv.text(note,403,420,21,v.conflict?t.warn:dim,mid);
     }
-    if(demo){
+    if(draft){
         button('mode-cancel',24,190,'Отмена',v.cancel);
         cv.text(v.draft.title,377,484,22,dim,mid);
         button('mode-apply',546,234,'Применить',v.apply,true);
@@ -88,7 +87,7 @@ function draw(cv,t,v){
     cv.card(813,41,777,388,0,[[0,'#141a21'],[1,'#070a0e']]);
     v.rows.forEach((r,i)=>{
         const y=45+i*76, active=id===r.id, ink=accent(r.id);
-        const look=active && demo?scene:r.look;
+        const look=active && draft?scene:r.look;
         if(active){
             cv.card(820,y,762,74,3,[[0,alpha(ink,.23)],[1,alpha(ink,.08)]]);
             cv.roundRect(820,y+2,4,70,2,ink);
@@ -96,7 +95,7 @@ function draw(cv,t,v){
         if(i) cv.line(829,y-1,1575,y-1,1,seam);
         symbol(cv,r.id,867,y+37);
         cv.text(r.name.toUpperCase(),912,y+46,27,active?ink:text,label);
-        const source=active && demo?'Предпросмотр':r.stock?'Штатный цвет BMW':
+        const source=active && draft?'Предпросмотр':r.stock?'Штатный цвет BMW':
             !r.custom?'Как в салоне':effects[r.look.kind]||'Свой свет';
         cv.text(source,1095,y+45,22,active?text:dim,label);
         if(look){

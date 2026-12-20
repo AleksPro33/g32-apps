@@ -24,7 +24,7 @@ const Studio = require('./studio');
 const G = Object.assign({}, require('./kit/gauges'), { panel: Studio.panel });
 const Favourites = require('./favourites');
 const { Diag } = require('./kit/diag');
-const Car = require('./kit/car');
+const {conditionOf} = require('./kit/condition');
 const { watchPower } = require('./kit/condition');
 const { Ambient, SLOTS } = require('./ambient');
 const { Lights } = require('./lights');
@@ -42,7 +42,6 @@ const Parked = require('./lever-speed');
 const Effects = require('./effects');
 const Modes = require('./modes');
 const { drawCarView, MAX_PITCH, MAX_ROLL } = require('./carview');
-const { sample } = require('./lin');
 const S = require('./scenes');
 
 const W = 1600, H = 520;
@@ -148,11 +147,11 @@ async function background(bg) {
     // the state from either of the car's two copies (some cars send only the one without a CRC); without one, the
     // partial networks it keeps awake, numbered the same (KOM_PARKEN... = 1-3, no communication = parked)
     const conditionFrom = (v) => {
-        const n = Car.conditionOf(v && v.statusConditionVehicle);
+        const n = conditionOf(v && v.statusConditionVehicle);
         if (n !== undefined) return n;
         const p = v && v.controlBasePartialNetworks;
         if (p === 0 || p === 'KEINE_KOMMUNIKATION') return 1;
-        return Car.conditionOf(typeof p === 'string' ? p.replace(/^KOM_/, '') : p);
+        return conditionOf(typeof p === 'string' ? p.replace(/^KOM_/, '') : p);
     };
     const sources = new Set();
     const onCondition = (field) => (v) => {
@@ -225,14 +224,13 @@ async function background(bg) {
         if (!control._away) control.parking.speed(v);
     });
     control.parking.watch(signals, log, () => !control._away);
-    const checks = () => gateChecks({ setting: settings.get('strobe') === true, stealth: settings.get('stealth') === true, away: control._away, moving: parked.moving() });
+    const checks = () => gateChecks({ setting: settings.get('strobe') === true, stealth: settings.get('stealth') === true, away: control._away, moving: leverMotion(Date.now()) });
     // Stop all (kit/panic.js) from any app: nothing new starts until it ends
     let panicked = false;
     // Both sequence editors require a fresh standstill at every step, including
     // after waiting for the diagnostic channel. The lever's driving option is unrelated.
     const gate = (what) => {
         if (panicked) return 'Stopped by Stop all';
-        if (what === 'sequence' && parked.freshSpeed(Date.now()) !== 0) return 'Нет подтверждения стоянки';
         return gateWhy(checks(), what);
     };
     // the high beam's channels learned on a headlight unit, kept in the data folder
@@ -264,10 +262,10 @@ async function background(bg) {
     const lever = new Lever({ pulls: settings.get('strobeLeverPulls'), hold: settings.get('strobeLeverHold') });
     let leverWatch = null, leverRun = false;
     let lastBeam=null, lastBeamAt=null;
-    const leverMotion=t=>{
+    function leverMotion(t){
         const speed=parked.freshSpeed(t);
         return speed===null?null:speed!==0;
-    };
+    }
     // The existing Settings toggle and the lever editor use the same live check.
     settings.canEnableRoad=()=>leverMotion(Date.now())===false;
     function leverReady(t) {
@@ -284,7 +282,7 @@ async function background(bg) {
         if (leverWatch || settings.get('strobeLever') !== true) return;
         leverWatch = Promise.resolve(signals.watch('de.bmw.infotainment.vehicle.Vehicle2', '1', {
             statusLightStatus: (v) => {
-                const t = Date.now(), on = beamOf(v && v.statusMainBeam_headlightFlasher);
+                const t = Date.now(), on = beamOf(v ? v.statusMainBeam_headlightFlasher : null);
                 lastBeam=on; lastBeamAt=t;
                 // while the lights flash the signal follows them: the lever held stops it (however it was started;
                 // stopping needs no checks), and their flashes are no pulls, then or just after
@@ -388,7 +386,7 @@ mgu.run({
             effectDraft=null; alerts=false; alertTest=null; effectStart=Date.now();
         }
         const partColour = (l) => (part === 'lower' ? l.lower : l.upper);
-        const shown = () => (lights.lights.length ? lights.lights : sample());
+        const shown = () => lights.state==='none'||lights.state==='finding'||lights.blind?[]:lights.lights;
         const rhd = () => settings.get('drive') === 'rhd';
         // the car's picture on the Colour and Animations tabs, and how a finger has turned it (carview.js): leaned back
         // (pitch) and turned about its length (roll), the nose always up
@@ -625,7 +623,7 @@ mgu.run({
                 : control.target().why === 'mode' ? 'Цвет для стоянки  /  сейчас ' + MODE_NAMES[ambient.mode()]
                 : control.target().why === 'cabin' ? 'Цвет салона до начала движения'
                 : !control.on() ? 'Штатный свет  /  сохранённые цвета'
-                : 'Найдено модулей   ' + lights.lights.length;
+                : 'Модулей в списке   ' + lights.lights.length;
             Colour.draw(cv,t,{
                 look:l, part, model:view, rhd:rhd(), decorLower:settings.get('decorWith')==='lower',
                 on:isOn(), profile:MODE_NAMES[editing], name:nearest, notice,
@@ -663,7 +661,7 @@ mgu.run({
             const offline=lights.state==='none' || !lights.lights.length;
             const warning=others.comfort || offline || lights.blind || !!lights.error;
             const notice=others.comfort?'В Comfort отключите подсветку салона и режимов. Кресла останутся доступны.'
-                :offline?'Нет связи с подсветкой. На экране показан пример.'
+                :offline?'Нет данных от подсветки. Показаны настройки.'
                 :lights.error?lights.notice
                 :lights.blind?'Для всего салона доступен один цвет'
                 :!editing && control.target().why==='mode'?'Сейчас действует отдельный профиль режима езды'
@@ -678,7 +676,7 @@ mgu.run({
                 return render();
             };
             Effects.draw(cv,t,{
-                look:l, on:isOn(),draft:!!effectDraft,ms,model:showModel(),rhd:rhd(),lights:lights.lights,
+                look:l, on:isOn(),draft:!!effectDraft,ms,model:showModel(),rhd:rhd(),lights:shown(),
                 profile:MODE_NAMES[editing],alerts,notice,warn:warning,decorLower:settings.get('decorWith')==='lower',
                 choose:kind=>preview({kind}),speed:speed=>preview({speed}),
                 toggleView(){model=!model;return render();},
@@ -726,7 +724,7 @@ mgu.run({
             Modes.draw(cv,t,{
                 selected:m,rows,current:MODE_NAMES[current],flags,ms,draft:modeDraft,
                 cabin:control.cabinUntilMoving(), manual:control.on(),
-                rhd:rhd(),lights:lights.lights,decorLower:settings.get('decorWith')==='lower',
+                rhd:rhd(),lights:shown(),decorLower:settings.get('decorWith')==='lower',
                 conflict:others.comfort,offline:!lights.lights.length || lights.state==='none',
                 drawModel(scene){
                     drawCarView(cv,t,{x:153,y:71,w:480,h:340},shown(),x=>S.lightAt(scene,x,ms),{rhd:rhd()});
@@ -787,13 +785,13 @@ mgu.run({
             const scene=action==='replace'||!entry?mine:entry;
             const ms=Math.max(0,Date.now()-favStart);
             favMoves=S.moves(scene);
-            const notice=others.comfort?'Светом управляет Comfort. На схеме показан пример.':
+            const notice=others.comfort?'Светом управляет Comfort. Показаны настройки.':
                 control.target().why==='mode'?'У подсветки режима езды сейчас приоритет.':
-                !lights.lights.length || lights.state==='none'?'Нет данных от подсветки. Показан пример.':
-                !control.on()?'Включён штатный свет BMW. На схеме показан пример.':null;
+                !lights.lights.length || lights.state==='none'?'Нет данных от подсветки. Показаны настройки.':
+                !control.on()?'Включён штатный свет BMW. Показаны настройки.':null;
             Favourites.draw(cv,t,{
                 list,mine,index,current,active:current?index:match,action,scene,ms,notice,
-                rhd:rhd(),lights:lights.lights,decorLower:settings.get('decorWith')==='lower',
+                rhd:rhd(),lights:shown(),decorLower:settings.get('decorWith')==='lower',
                 drawModel(){
                     drawCarView(cv,t,{x:153,y:71,w:480,h:340},shown(),x=>S.lightAt(scene,x,ms),{rhd:rhd()});
                 },
@@ -830,7 +828,7 @@ mgu.run({
             const available=strobe&&strobe.kind,check=checks();
             const driving=settings.get('strobeLeverDriving')===true;
             const LeverView=require('./lever-view');
-            // A real run always takes precedence over the editor and its simulated gestures.
+            // A real run always takes precedence over the editor.
             if(running)leverDraft=null;
             if(leverDraft){
                 frontPreview.reset();
@@ -859,8 +857,8 @@ mgu.run({
             const timer=on&&strobe.countdown&&strobe.countdown();
             const rest=!running&&strobe&&strobe.restSeconds?strobe.restSeconds():0;
             const front=require('./front-view');
-            V.header(cv,showing?'Волна огней':on?'Стробоскоп включён':running?'Схема света':rest?'Пауза после работы':'',655,ice);
-            if(running||rest){
+            V.header(cv,showing?'Волна огней':on?'Управление фарами':running?'Схема света':rest?'Пауза после работы':!available?'Нет данных от блока фар':'',655,ice);
+            if(running||rest||!available){
                 frontPreview.reset();
                 front.car(cv,{lamp:''},running?125:105);
             }else{
@@ -873,17 +871,18 @@ mgu.run({
                     return null;
                 });
             }
-            const name=!strobe?'Блок недоступен':!available?'Поиск блока управления фарами…':
+            const name=!strobe?'Блок недоступен':!available?'Запуск недоступен до ответа блока фар.':
                 strobe.head&&!strobe.high?'Дальний свет пока не распознан':
-                running||rest?'Фары подключены':'Предпросмотр не включает фары автомобиля.';
+                running||rest?'Состояние ламп не считывается':'Предпросмотр не включает фары автомобиля.';
             const inspecting=frontPreview.sample;
-            fit(cv,inspecting?'Проба на экране · настройки фар не меняются':name,27,403,605,21,inspecting?ice:available?white:gold);
-            const gates=check.filter(c=>!c[3]||c[3]==='show');
-            gates.forEach((v,i)=>{
-                const x=[28,224,403][i];
-                cv.circle(x+7,430,6,v[1]?'#51e1ab':red);
-                cv.text(['Режим разрешён','В салоне','Волна лишь на стоянке'][i],x+22,437,19,v[1]?dim:red,label);
-            });
+            fit(cv,inspecting?'Предпросмотр секции · фары не включаются':name,27,403,605,21,inspecting?ice:available?white:gold);
+            const signal=leverStatus(), speed=signal.moving;
+            const beam=lever&&signal.seen;
+            const status=[
+                [28,speed===null?'Скорость · нет данных':speed?'В движении':'Скорость · 0 км/ч',speed===null?gold:white],
+                [331,!beam?'Дальний свет · нет данных':signal.on?'Дальний свет включён':'Дальний свет выключен',beam?white:dim]
+            ];
+            status.forEach(([x,title,color])=>cv.text(title,x,437,19,color,label));
             cv.text('Только на закрытой территории. Вспышки могут ослепить.',26,472,20,gold,label);
             const notice=timerView.message(strobe&&strobe.note);
             fit(cv,notice||(paused?'Обновление света салона на паузе до выхода из раздела.':'Мигание фар может ослепить других водителей.'),26,501,615,19,notice&&strobe.noteType==='warn'?red:dim);
@@ -959,7 +958,7 @@ mgu.run({
             }
             choice(cv,'strobe-lever',1325,262,245,50,'Настроить',()=>{
                 if(strobe.running)return redraw();
-                leverDraft={enabled:lever,pulls,hold,driving,trial:null};
+                leverDraft={enabled:lever,pulls,hold,driving};
                 return redraw();
             },false,!strobe||!!running);
             cv.line(679,324,1571,324,1,seam);
@@ -970,11 +969,11 @@ mgu.run({
             action(cv,t,'strobe-go',664,448,447,rest?'Пауза ещё '+rest+' с':'Запустить стробоскоп',()=>{
                 if(on)strobe.stop();else strobe.start(strobeOptions(settings,strobe)).catch(e=>log.warn('strobe: '+e));
                 return redraw();
-            },on,!available||rest>0||running&&!on);
+            },on,!on&&(!available||rest>0||!!running||!!gateWhy(check,'strobe')));
             action(cv,t,'show-go',1125,448,459,'Запустить волну огней · 15 с',()=>{
                 if(showing)strobe.stop();else strobe.show({rate}).catch(e=>log.warn('light show: '+e));
                 return redraw();
-            },showing,!available||rest>0||running&&!showing);
+            },showing,!showing&&(!available||rest>0||!!running||!!gateWhy(check,'show')));
         }
 
         /*
@@ -998,7 +997,8 @@ mgu.run({
             const tour=tourMs && !playing ? Programs.tourAt(programs,tourMs,elapsed) : null;
             if(tourMs && !tour){tourMs=null;seqOrigin=now;elapsed=0;}
             const p = tour?tour.preset:ready?programs[readySlot]:presets[slot];
-            const beat = playing ? strobe.beat : Math.floor(elapsed / p.beatMs) % Presets.BEATS;
+            const empty=!ready&&!p.beats.some(b=>b.length);
+            const beat = empty ? null : playing ? strobe.beat : Math.floor(elapsed / p.beatMs) % Presets.BEATS;
             const locked=()=>!!(strobe&&(strobe.running||strobe._starting));
             const needsStandstill=()=>leverStatus().moving!==false;
             const revision=seqRevision;
@@ -1013,7 +1013,7 @@ mgu.run({
                 },
                 lit:Presets.lit(p,beat), phase:playing?0:elapsed%p.beatMs,
                 switchList:()=>{if(locked())return; tourMs=null;ready=!ready;saveFailed=false;return restart();},
-                blocked: !strobe ? 'not available' : playWhy(strobe) || (strobe.running && !playing ? 'the ' + strobe.running + ' is running' : null) ||
+                blocked: empty ? 'Выберите огни на сетке или добавьте эффект' : !strobe ? 'not available' : playWhy(strobe) || (strobe.running && !playing ? 'the ' + strobe.running + ' is running' : null) ||
                     gateWhy(checks(), 'sequence') || (needsStandstill()?'Нужны свежие данные о скорости 0 км/ч':null),
                 note: strobe && strobe.note, noteType: strobe && strobe.noteType,
                 pick: (i) => {
@@ -1024,7 +1024,7 @@ mgu.run({
                 },
                 toggle: (b, fn) => { if(ready||locked())return; Presets.toggle(p, b, fn); savePresets(); seqRevision++;return redraw(); },
                 play: () => {
-                    if(tourMs||page!==5||revision!==seqRevision||locked()||needsStandstill())return render();
+                    if(empty||tourMs||page!==5||revision!==seqRevision||locked()||needsStandstill())return render();
                     strobe.play(p.beats, { beatMs: p.beatMs, loops: 10 }).catch((e) => log.warn('sequence: ' + e));
                     return redraw();
                 },

@@ -838,14 +838,15 @@ class Strobe extends EventEmitter {
  * (every headlight LED against all dark) also only with the car standing still. The high beam strobe may run while driving.
  *   gateChecks({ setting, away, moving }) -> [[label, ok, why, only], ...]   (only: the check is for that one alone)
  *   gateWhy(checks, what) -> null (what - 'strobe', 'show', 'learn' - may run) | why not
- * moving: kit/parked.js's moving() - a speed over 3 km/h, and quiet after driving counts as moving until a speed is read again.
+ * moving: false only for a fresh zero, true in motion, null when unavailable.
  */
 function gateChecks(o) {
     return [
         ['Switched on in the settings', o.setting === true],
         ['Someone in the car', !o.away],
-        ['The car standing still (light show)', !o.moving, null, 'show'],
-        ['The car standing still (sequence)', !o.moving, null, 'sequence'],
+        ['Fresh vehicle speed', typeof o.moving === 'boolean', null, 'strobe'],
+        ['The car standing still (light show)', o.moving === false, null, 'show'],
+        ['The car standing still (sequence)', o.moving === false, null, 'sequence'],
         // Stealth (lamps.js): its own setting, and the car known to stand still (no speed yet is no)
         ['Stealth switched on in the settings', o.stealth === true, null, 'stealth'],
         ['The car standing still (Stealth)', o.moving === false, null, 'stealth'],

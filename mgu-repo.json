@@ -6,7 +6,7 @@
       "kind": "app",
       "title": "G32 Light",
       "description": "Подсветка салона, поворотники, стробоскоп и шесть сценариев фар с предпросмотром",
-      "version": "2.10.0",
+      "version": "2.10.1",
       "path": "apps/ambient_config",
       "manifest": "app.json",
       "icon": "icon.png",

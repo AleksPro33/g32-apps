@@ -75,7 +75,7 @@ async function film(n) {
 async function test(){
     s.values.strobe=true;
     await d.onTab(6);
-    assert(!target('strobe-go') && target('front-park'));
+    assert(!target('strobe-go') && !target('front-park') && !target('front-toggle'));
     Object.assign(fixture,{kind:'fn',patterns:true,mask:true});
     await hu.loopFn();
     const saved=JSON.stringify(s.values);

@@ -65,7 +65,7 @@ ok(p1.map((l) => l.nad).join() === '1,2,3,4,5,6,7' && p2[12].nad === 13 && p2[12
 ok(L.recordSize(reply([0xda, 0x5f], [0x0f, 0x0e, 0x0c])) === 10 && L.recordSize(reply([0xda, 0x5f], [0x0f, 0x23, 0x5a])) === 10 && L.recordSize(reply([0xda, 0x5f], [])) === 10, 'records of 10 (with unknown codes, or none) stay 10');
 ok(L.writeFrame(0, 3, [255, 0, 300], 120, 400).join() === [0xda, 0x5e, 3, 1, 100, 0xfe, 0, 0xfe, 254].join(), 'write: colours stop at FE, brightness 100, 254 s');
 ok(L.writeFrame(1, 1, [10, 20, 30], 50, 5).slice(0, 2).join() === [0xe3, 0xd1].join() && L.releaseFrame(1, 4).join() === [0xe3, 0xd1, 4, 0, 0, 0, 0, 0, 0].join(), 'bus 2 write; give back');
-ok(L.sample().length === 19, 'the picture\'s G20 before the car answers');
+ok(typeof L.sample === 'undefined', 'no example modules in the application');
 
 // scenes
 const look = (kind, extra) => Object.assign({ kind, upper: { rgb: [255, 0, 0], bright: 80 }, lower: { rgb: [0, 0, 255], bright: 40 }, speed: 2 }, extra);

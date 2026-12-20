@@ -41,6 +41,8 @@ function select(cv,seconds,set){
 }
 function message(note){
     if(!note)return '';
+    if(/fresh vehicle speed/i.test(note))return 'Нет свежих данных о скорости';
+    if(/standing still/i.test(note))return 'Нет подтверждения стоянки';
     const match=/^Strobe done \((\d+) s\)$/.exec(note);
     if(match)return 'Стробоскоп выключен по таймеру · '+match[1]+' с';
     if(note==='Strobe stopped')return 'Стробоскоп остановлен';

@@ -94,9 +94,11 @@ function cabin(cv, v) {
 
 // The displayed strips and hit rectangles use the same local artwork coordinates.
 function touring(cv, v) {
-    const x=5, y=54, {upper,lower}=v.look;
+    const x=5, y=54;
     cv.text('C',x,y,380,'#e1e9fa',art);
     cv.text('R',x,y,380,'#ff0a14',art);
+    if(!v.look)return;
+    const {upper,lower}=v.look;
     const zone=(id,a,b,w,h,part)=>{
         if(cv.own && v.pick && !v.fallback) cv.target(x+a,y+b,w,h,()=>v.pick(part),'map-'+id,4);
     };

@@ -4,8 +4,14 @@ const fs=require('fs'), os=require('os'), path=require('path'), assert=require('
 const stage=path.resolve(__dirname,'../../dist/ambient_config');
 const load=name=>require(path.join(stage,'source/javascript',name));
 const Programs=load('front-programs'), Presets=load('presets');
+for(const file of ['car.js','sim.js'])assert(!fs.existsSync(path.join(stage,'source/javascript/kit',file)),file+' must stay out of Light');
+assert.strictEqual(load('lin').sample,undefined);
+assert.strictEqual(load('lever-view').demo,undefined);
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'g32-programs-'));
 const custom=path.join(dir,'presets.json'), speedFile=path.join(dir,'front-tempos.json');
+const emptySlots=()=>assert(Presets.load(custom).every(p=>p.beats.every(b=>!b.length)));
+emptySlots();
+for(const bad of ["null","{}","["]) {fs.writeFileSync(custom,bad);emptySlots();}
 const defaults=Presets.DEFAULTS.map(d=>Presets.clean(null,d));
 defaults[0].name='Мой сценарий';
 defaults[0].beats[0]=['parkR'];
@@ -74,6 +80,7 @@ async function test(){
     await tap('seq-ready');checkLayout();snap('offline');
     assert(!target('program-play-signature-400'));
     fixture.kind='fn';await hu.loopFn();
+    for(const mode of ['strobe','show','sequence'])assert(fixture.allowed(mode),'unknown speed '+mode);
     assert(!target('program-play-signature-400'));
     speedSample({speedVehicleCentreOfGravity:640});await hu.loopFn();
     assert(!target('program-play-signature-400'));
@@ -83,7 +90,7 @@ async function test(){
     const realNow=Date.now;
     try {
         Date.now=()=>realNow()+5100;
-        assert(fixture.allowed('sequence'),'stale speed must interrupt a sequence');
+        for(const mode of ['strobe','show','sequence'])assert(fixture.allowed(mode),'expired speed '+mode);
     } finally {Date.now=realNow;}
     for(const k of [1,64,192,65535]){
         speedSample({speedVehicleCentreOfGravity:k});
@@ -160,6 +167,10 @@ async function test(){
     assert(!target('program-speed-200')&&!target('seq-custom')&&!target('program-wink'));
     await tap('program-play-boost-300');assert(!fixture.running);
     await tap('seq-custom');assert(target('seq-slot0'));
+    assert(d.pageTargets.some(q=>q.key.startsWith('seq-play-')),'saved personal sequence is usable');
+    await tap('seq-slot1');
+    assert(!d.pageTargets.some(q=>q.key.startsWith('seq-play-')),'empty slot cannot start');
+    await tap('seq-slot0');
     assert.strictEqual(fs.readFileSync(custom,'utf8'),saved);
     const tempos=fs.readFileSync(speedFile,'utf8');
     await tap('seq-beat');assert.strictEqual(Presets.load(custom)[0].beatMs,200);

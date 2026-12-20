@@ -2,8 +2,7 @@
 /**
  * presets.js - the six light sequences (Sequencer tab; from Exterior Lights by Paget96, PR #254): each 16 beats, each beat the light functions lit in it (the
  * functions strobe.js F names: high beam, cornering left / right, front fog, indicators, parking lights, brake,
- * reverse, rear fog), and how long a beat is. Kept in the app's data folder (presets.json); a slot never saved holds
- * its starting sequence.
+ * reverse, rear fog), and how long a beat is. Kept in the app's data folder (presets.json); unsaved slots start empty.
  *
  *   load(file) -> [{ name, beatMs, beats: [[fn, ...] x BEATS] } x SLOTS]    save(file, list)
  *   toggle(p, beat, fn)    lit(p, beat) -> Set of fn
@@ -20,14 +19,9 @@ const LIGHTS = [
 ];
 const KNOWN = LIGHTS.map((l) => l[0]);
 const mk = (f) => Array.from({ length: BEATS }, (_, i) => f(i));
-const DEFAULTS = [
-    { name: 'Welcome', beatMs: 250, beats: mk((i) => [['parkL', 'parkR'], ['cornL', 'cornR'], ['fog'], ['high'], ['brake'], ['reverse']][Math.floor(i / 3) % 6].concat(i >= 12 ? ['high', 'brake'] : [])) },
-    { name: 'Left right', beatMs: 300, beats: mk((i) => (i % 2 ? ['cornR', 'indR'] : ['cornL', 'indL'])) },
-    { name: 'Pulse', beatMs: 250, beats: mk((i) => (i % 4 === 0 ? ['high', 'fog', 'brake'] : i % 4 === 2 ? ['parkL', 'parkR'] : [])) },
-    { name: 'Rear only', beatMs: 300, beats: mk((i) => (i % 2 ? ['reverse'] : ['brake', 'rearFog'])) },
-    { name: 'Wave', beatMs: 200, beats: mk((i) => [['indL'], ['cornL'], ['high'], ['cornR'], ['indR'], ['cornR'], ['high'], ['cornL']][i % 8]) },
-    { name: 'Hazard style', beatMs: 400, beats: mk((i) => (i % 2 ? [] : ['indL', 'indR'])) },
-];
+const DEFAULTS = Array.from({length:SLOTS}, (_,i) => ({
+    name:'Слот '+(i+1), beatMs:250, beats:mk(() => []),
+}));
 
 const LEFT = ['indL', 'cornL', 'parkL'], RIGHT = ['indR', 'cornR', 'parkR'];
 const FRONT = ['high', 'cornL', 'cornR', 'fog'], REAR = ['brake', 'reverse', 'rearFog'];
@@ -64,6 +58,7 @@ function clean(p, d) {
 function load(file) {
     let saved = [];
     try { saved = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { saved = []; }
+    if (!Array.isArray(saved)) saved = [];
     return DEFAULTS.map((d, i) => clean(saved[i], d));
 }
 

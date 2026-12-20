@@ -77,10 +77,13 @@ function sequenceStatus(note){
 }
 const rows=['Дальний свет','Поворотный лев.','Поворотный прав.','Передние ПТФ','Поворотник лев.','Поворотник прав.',
     'Габарит лев.','Габарит прав.','Стоп-сигналы','Задний ход','Задние ПТФ'];
+function progress(s){
+    return s.beat==null?'Ожидание ответа блока':'Шаг '+(s.beat+1)+' из 16 · состояние ламп не считывается';
+}
 function drawPrograms(cv,t,s){
     const p=s.preset, accent=s.playing?gold:ice;
-    V.header(cv,s.playing?'На автомобиле':s.tour?'На экране · повтор '+s.tour.repeat+' из 3':'Предпросмотр',655,accent);
-    require('./front-view').car(cv,Programs.frame(p,s.beat,s.phase),106);
+    V.header(cv,s.playing?'Управление фарами':s.tour?'На экране · повтор '+s.tour.repeat+' из 3':'Предпросмотр',655,accent);
+    require('./front-view').car(cv,s.playing?{lamp:''}:Programs.frame(p,s.beat,s.phase),106);
     cv.text(p.name,330,341,31,white,mid);
     fit(cv,p.hint,30,380,608,22,dim);
     // The thin strip follows all 16 steps, including the silent ones.
@@ -113,7 +116,7 @@ function drawPrograms(cv,t,s){
         return;
     }
     const blocked=!s.playing&&s.blocked;
-    const status=blocked?V.reason(blocked):s.playing?'Сценарий запущен':
+    const status=blocked?V.reason(blocked):s.playing?progress(s):
         sequenceStatus(s.note)||'Предпросмотр не включает фары автомобиля';
     fit(cv,status,28,462,609,21,blocked||s.noteType==='warn'?red:dim);
     cv.text('Только на стоянке на закрытой территории',28,497,21,gold,label);
@@ -125,8 +128,8 @@ function drawPrograms(cv,t,s){
 function drawSequencer(cv,t,s){
     if(s.ready)return drawPrograms(cv,t,s);
     const p=s.preset,b=s.beat,accent=s.playing?gold:ice;
-    V.header(cv,s.playing?'На автомобиле':'Предпросмотр',592,accent);
-    V.car(cv,12,100,.716,s.lit);
+    V.header(cv,s.playing?'Управление фарами':'Предпросмотр',592,accent);
+    V.car(cv,12,100,.716,s.playing?new Set():s.lit);
     const step=b==null?'—':('0'+(b+1)).slice(-2);
     fit(cv,nameOf(p.name),29,405,326,27,white);
     cv.text('Шаг   '+step+' / 16',566,405,23,accent,right);
@@ -149,7 +152,7 @@ function drawSequencer(cv,t,s){
     });
     if(b!=null)cv.strokeRoundRect(gx+b*cw,105,cw,318,4,2,accent);
     const blocked=!s.playing&&s.blocked;
-    const note=s.saveFailed?'Не удалось сохранить изменения':blocked?V.reason(s.blocked):sequenceStatus(s.note)||'Изменения сохраняются сразу · до 30 с на стоянке';
+    const note=s.saveFailed?'Не удалось сохранить изменения':blocked?V.reason(s.blocked):s.playing?progress(s):sequenceStatus(s.note)||'Изменения сохраняются сразу · до 30 с на стоянке';
     fit(cv,note,28,464,561,21,blocked||s.noteType==='warn'?red:dim);
     cv.text('Только на закрытой территории',28,497,21,gold,label);
     const speed=Programs.speeds.findIndex(([ms])=>ms===p.beatMs);
@@ -162,16 +165,16 @@ function drawSequencer(cv,t,s){
 
 function drawStealth(cv,t,s){
     const blocked=s.why||s.blocked;
-    V.header(cv,s.on?'Режим включён':'Стоянка',805,ice);
-    V.car(cv,5,55,1,new Set(s.on?['brake']:['parkL','parkR','brake']));
-    const status=s.on?'Фары отключены':blocked?'Запуск недоступен':'Фары на стоянке';
+    V.header(cv,s.on?'Команды блока фар':'Стоянка',805,ice);
+    V.car(cv,5,55,1,new Set());
+    const status=s.on?'Управление фарами':blocked?'Запуск недоступен':'Фары на стоянке';
     const colour=s.on?gold:blocked?red:ice;
     cv.circle(850,83,8,colour);
     cv.text(status,874,93,29,white,label);
     const message=s.why&&/no headlight/.test(s.why)?'Нет ответа от блоков фар':blocked?V.reason(blocked):'Блоки фар   /   '+s.headName;
     fit(cv,message,844,129,713,22,colour);
     const info=[
-        ['Передние фары',s.on?'Ближний свет, дневные огни и габариты в фарах отключены.':'Ближний свет, дневные огни и габариты в фарах погаснут.'],
+        ['Передние фары',s.on?'Ближний свет, дневные огни и габариты в фарах · запрос на отключение.':'Ближний свет, дневные огни и габариты в фарах погаснут.'],
         ['Задние фонари','Сохранят штатное управление.'],
         ['Завершение режима','По таймеру, кнопке «Стоп», при движении или запирании.']
     ];
