@@ -58,24 +58,63 @@ function carView(cv, t, x, y, w, h, lit, o) {
 
 /*
  * s: { presets, slot, preset, beat (null when not playing), playing, lit (Set), blocked (why Play can't start, or
- * null), note, noteType, effectName (the slot's effect, or none), pick(i), toggle(beat, fn), effect() (the next effect
- * into the slot), play(), stop(), beatLen() }
+ * null), note, noteType, effectName, pick(i), toggle(beat, fn), effect(), play(), stop(), speed(ms), switchList() }
  */
 const V=require('./exterior');
 const {ice,gold,red,white,dim,seam,label,mid,right,choice,action,fit}=V;
 const effects={'Wig-Wag':'Маятник','Dual Flash':'Двойная вспышка','Chase':'Бегущий свет','Knight Rider':'Туда и обратно',
     'Front-Rear Wave':'Перед и зад','All Flash':'Общая вспышка','Alternating':'Чередование','Heartbeat':'Сердцебиение','Sparkle':'Искры'};
 const nameOf=s=>effects[s]||presetName(s);
+const Programs=require('./front-programs');
 const rows=['Дальний свет','Поворотный лев.','Поворотный прав.','Передние ПТФ','Поворотник лев.','Поворотник прав.',
     'Габарит лев.','Габарит прав.','Стоп-сигналы','Задний ход','Задние ПТФ'];
+function drawPrograms(cv,t,s){
+    const p=s.preset, accent=s.playing?gold:ice;
+    V.header(cv,s.playing?'На автомобиле':'Предпросмотр',655,accent);
+    require('./front-view').car(cv,Programs.frame(p,s.beat,s.phase),106);
+    cv.text(p.name,330,341,31,white,mid);
+    fit(cv,p.hint,30,380,608,22,dim);
+    // The thin strip follows all 16 steps, including the silent ones.
+    p.beats.forEach((v,i)=>{
+        const x=30+i*38, marked=i===s.beat;
+        const c=!v.length?'#334150':v[0].startsWith('ind')?gold:ice;
+        cv.roundRect(x,404,30,6,2,c);
+        if(marked)cv.strokeRoundRect(x-3,398,36,18,4,2,white);
+    });
+    cv.text('Готовые сценарии',688,81,25,white,label);
+    cv.text('Один повтор за '+Programs.cycle(p),1567,81,21,accent,right);
+    s.presets.forEach((q,i)=>{
+        const x=685+i%2*449, y=99+Math.floor(i/2)*62;
+        choice(cv,'program-'+q.id,x,y,438,53,q.name,()=>s.pick(i),i===s.slot,s.playing,accent);
+    });
+    cv.line(685,293,1572,293,1,seam);
+    cv.text('Скорость',687,329,24,white,label);
+    cv.text(s.playing?'Для смены скорости остановите сценарий':s.saveFailed?'Не удалось сохранить скорость':'У каждого сценария своя скорость',
+        1569,329,20,s.saveFailed?gold:dim,right);
+    Programs.speeds.forEach(([ms,title],i)=>{
+        const x=685+i*179;
+        const selected=p.beatMs===ms;
+        choice(cv,'program-speed-'+ms,x,345,170,65,title,()=>s.speed(ms),selected,s.playing,accent);
+        for(let j=0;j<5;j++)cv.roundRect(x+51+j*14,397,11,3,1,j>i?'#43505e':selected?accent:'#a7bacd');
+    });
+    const blocked=!s.playing&&s.blocked;
+    const status=blocked?V.reason(blocked):s.playing?'Сценарий запущен':
+        s.note&&/Sequence/.test(s.note)?s.note:'Предпросмотр не включает фары автомобиля';
+    fit(cv,status,28,462,609,21,blocked||s.noteType==='warn'?red:dim);
+    cv.text('Только на стоянке на закрытой территории',28,497,21,gold,label);
+    choice(cv,'seq-custom',668,448,355,56,'Мои сценарии',s.switchList,false,s.playing);
+    action(cv,t,'program-play-'+p.id+'-'+p.beatMs,1035,448,545,'Запустить на автомобиле',
+        s.playing?s.stop:s.play,s.playing,s.blocked);
+}
 function drawSequencer(cv,t,s){
+    if(s.ready)return drawPrograms(cv,t,s);
     const p=s.preset,b=s.beat,accent=s.playing?gold:ice;
     V.header(cv,s.playing?'На автомобиле':'Предпросмотр',592,accent);
     V.car(cv,12,100,.716,s.lit);
     const step=b==null?'—':('0'+(b+1)).slice(-2);
     fit(cv,nameOf(p.name),29,405,326,27,white);
     cv.text('Шаг   '+step+' / 16',566,405,23,accent,right);
-    s.presets.forEach((q,i)=>choice(cv,'seq-slot'+i,608+i*163,51,156,48,nameOf(q.name),()=>s.pick(i),i===s.slot,false,accent));
+    s.presets.forEach((q,i)=>choice(cv,'seq-slot'+i,608+i*163,51,156,48,nameOf(q.name),()=>s.pick(i),i===s.slot,s.playing,accent));
     const gx=790,gy=134,cw=49,rh=26;
     for(let i=0;i<BEATS;i++){
         const x=gx+i*cw;
@@ -89,18 +128,20 @@ function drawSequencer(cv,t,s){
         for(let i=0;i<BEATS;i++){
             const x=gx+i*cw,on=p.beats[i].indexOf(fn)>=0;
             cv.roundRect(x+3,y+3,cw-6,rh-6,3,on?COLOR[fn]:i===b?withAlpha(accent,.25):i%4===0?'#283442':'#202933');
-            if(cv.own&&cv.target)cv.target(x,y,cw,rh,()=>s.toggle(i,fn),'seq-cell'+r+'-'+i,3);
+            if(!s.playing&&cv.own&&cv.target)cv.target(x,y,cw,rh,()=>s.toggle(i,fn),'seq-cell'+r+'-'+i,3);
         }
     });
     if(b!=null)cv.strokeRoundRect(gx+b*cw,105,cw,318,4,2,accent);
     const blocked=!s.playing&&s.blocked;
-    const note=blocked?V.reason(s.blocked):s.note&&/Sequence/.test(s.note)?s.note:'На стоянке, до 30 секунд';
+    const note=s.saveFailed?'Не удалось сохранить изменения':blocked?V.reason(s.blocked):s.note&&/Sequence/.test(s.note)?s.note:'Изменения сохраняются сразу · до 30 с на стоянке';
     fit(cv,note,28,464,561,21,blocked||s.noteType==='warn'?red:dim);
     cv.text('Только на закрытой территории',28,497,21,gold,label);
-    cv.text('Изменения сохраняются сразу',608,483,21,dim,label);
-    choice(cv,'seq-effect',932,448,270,56,s.effectName?'Эффект   /   '+nameOf(s.effectName):'Сменить эффект',s.effect,false,s.playing);
-    choice(cv,'seq-beat',1213,448,156,56,p.beatMs+' мс',s.beatLen);
-    action(cv,t,'seq-play',1380,448,200,'Запустить',s.playing?s.stop:s.play,s.playing,s.blocked);
+    const speed=Programs.speeds.findIndex(([ms])=>ms===p.beatMs);
+    choice(cv,'seq-ready',608,448,238,56,'Готовые сценарии',s.switchList,false,s.playing,ice);
+    choice(cv,'seq-effect',857,448,228,56,s.effectName?nameOf(s.effectName):'Сменить эффект',s.effect,false,s.playing);
+    choice(cv,'seq-beat',1096,448,273,56,'Темп · '+Programs.speeds[speed][1],
+        ()=>s.speed(Programs.speeds[(speed+1)%Programs.speeds.length][0]),false,s.playing);
+    action(cv,t,'seq-play-'+s.slot+'-'+p.beatMs,1380,448,200,'Запустить',s.playing?s.stop:s.play,s.playing,s.blocked);
 }
 
 function drawStealth(cv,t,s){

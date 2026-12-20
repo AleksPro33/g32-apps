@@ -35,6 +35,7 @@ const { gateChecks, gateWhy, secondsOf } = require('./strobe');
 // the strobe with your own light sequence and Stealth (lamps.js, presets.js, seqview.js: from Exterior Lights, PR #254)
 const { Lamps, stealthWhy, playWhy } = require('./lamps');
 const Presets = require('./presets');
+const Programs = require('./front-programs');
 const { drawSequencer, drawStealth } = require('./seqview');
 const { Lever, beamOf, pullsOf, holdOf } = require('./lever');
 const Parked = require('./lever-speed');
@@ -976,22 +977,46 @@ mgu.run({
          */
         const presetsFile = ctx.dataDir ? require('path').join(ctx.dataDir, 'presets.json') : null;
         const presets = presetsFile ? Presets.load(presetsFile) : Presets.DEFAULTS.map((d) => Presets.clean(null, d));
-        let slot=0, seqOrigin=Date.now();
-        const savePresets = () => { if (presetsFile) Presets.save(presetsFile, presets); };
+        const speedFile=ctx.dataDir ? require('path').join(ctx.dataDir,'front-tempos.json') : null;
+        const programs=Programs.load(speedFile);
+        let slot=0, readySlot=0, ready=false, saveFailed=false;
+        const seqNow=()=>control.sync.clock.now();
+        let seqOrigin=seqNow();
+        const restart=()=>{seqOrigin=seqNow();return render();};
+        const savePresets = () => { saveFailed=!presetsFile||!Presets.save(presetsFile,presets); };
         function drawSeq(cv, t) {
-            const p = presets[slot], playing = !!strobe && strobe.running === 'sequence';
-            const beat = playing ? strobe.beat : Math.floor(Math.max(0,Date.now()-seqOrigin) / p.beatMs) % Presets.BEATS;
+            const p = ready?programs[readySlot]:presets[slot], playing = !!strobe && strobe.running === 'sequence';
+            const elapsed=Math.max(0,seqNow()-seqOrigin);
+            const beat = playing ? strobe.beat : Math.floor(elapsed / p.beatMs) % Presets.BEATS;
+            const locked=()=>!!(strobe&&(strobe.running||strobe._starting));
+            const needsStandstill=()=>ready&&leverStatus().moving!==false;
             drawSequencer(cv, t, {
-                presets, slot, preset: p, beat, playing, lit: Presets.lit(p, beat),
-                blocked: !strobe ? 'not available' : playWhy(strobe) || (strobe.running && !playing ? 'the ' + strobe.running + ' is running' : null) || gateWhy(checks(), 'sequence'),
+                presets:ready?programs:presets, slot:ready?readySlot:slot, preset:p, beat, playing, ready, saveFailed,
+                lit:Presets.lit(p,beat), phase:playing?0:elapsed%p.beatMs,
+                switchList:()=>{if(locked())return; ready=!ready;saveFailed=false;return restart();},
+                blocked: !strobe ? 'not available' : playWhy(strobe) || (strobe.running && !playing ? 'the ' + strobe.running + ' is running' : null) ||
+                    gateWhy(checks(), 'sequence') || (needsStandstill()?'Нужны свежие данные о скорости 0 км/ч':null),
                 note: strobe && strobe.note, noteType: strobe && strobe.noteType,
-                pick: (i) => { slot=i; seqOrigin=Date.now(); return redraw(); },
-                toggle: (b, fn) => { Presets.toggle(p, b, fn); savePresets(); return redraw(); },
-                play: () => { strobe.play(p.beats, { beatMs: p.beatMs, loops: 10 }).catch((e) => log.warn('sequence: ' + e)); return redraw(); },
+                pick: (i) => {
+                    if(locked())return;
+                    if(ready)readySlot=i;else slot=i;
+                    return restart();
+                },
+                toggle: (b, fn) => { if(ready||locked())return; Presets.toggle(p, b, fn); savePresets(); return redraw(); },
+                play: () => {
+                    if(locked()||needsStandstill())return render();
+                    strobe.play(p.beats, { beatMs: p.beatMs, loops: 10 }).catch((e) => log.warn('sequence: ' + e));
+                    return redraw();
+                },
                 stop: () => { strobe.stop(); return redraw(); },
                 effectName: (Presets.EFFECTS.find((e) => e[1] === p.name) || [])[1],
-                effect: () => { const E = Presets.EFFECTS, k = E.findIndex((e) => e[1] === p.name); Presets.fill(p, E[(k + 1) % E.length][0]); savePresets(); return redraw(); },
-                beatLen: () => { const v = [200, 250, 300, 400, 500]; p.beatMs = v[(v.indexOf(p.beatMs) + 1) % v.length]; savePresets(); return redraw(); },
+                effect: () => { if(ready||locked())return; const E = Presets.EFFECTS, k = E.findIndex((e) => e[1] === p.name); Presets.fill(p, E[(k + 1) % E.length][0]); savePresets(); return restart(); },
+                speed: ms=>{
+                    if(locked()||!Programs.valid(ms))return;
+                    p.beatMs=ms;
+                    if(ready)saveFailed=!Programs.save(speedFile,programs);else savePresets();
+                    return restart();
+                },
             });
         }
         // Stealth (its own setting, private property only): the headlight units dark while parked, for the minutes set
@@ -1208,7 +1233,7 @@ mgu.run({
             if (ORDER[i] === TURNS) return openTurns();
             if (page!==1 && ORDER[i]===1) clearEffects();
             turnDraft = null;
-            if(ORDER[i]===5 && page!==5)seqOrigin=Date.now();
+            if(ORDER[i]===5 && page!==5)seqOrigin=seqNow();
             page = ORDER[i];
             if (page !== 0) model = false;
             if (page < 0 || page >= 2) editing = null;

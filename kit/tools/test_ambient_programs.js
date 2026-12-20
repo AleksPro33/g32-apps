@@ -1,0 +1,116 @@
+'use strict';
+// Run on an offline preview-only build. No SDK, connection or diagnostic outputs.
+const fs=require('fs'), os=require('os'), path=require('path'), assert=require('assert');
+const stage=path.resolve(__dirname,'../../dist/ambient_config');
+const load=name=>require(path.join(stage,'source/javascript',name));
+const Programs=load('front-programs'), Presets=load('presets');
+const dir=fs.mkdtempSync(path.join(os.tmpdir(),'g32-programs-'));
+const custom=path.join(dir,'presets.json'), speedFile=path.join(dir,'front-tempos.json');
+const defaults=Presets.DEFAULTS.map(d=>Presets.clean(null,d));
+defaults[0].name='Мой сценарий';
+defaults[0].beats[0]=['parkR'];
+const saved=JSON.stringify(defaults);
+fs.writeFileSync(custom,saved);
+fs.writeFileSync(speedFile,'{"wink":88,"boost":250}');
+const list=Programs.load(speedFile);
+assert.strictEqual(list[1].beatMs,400);
+assert.strictEqual(list[5].beatMs,250);
+assert.strictEqual(list.length,6);
+assert.deepStrictEqual(Programs.speeds.map(v=>v[0]),[500,400,300,250,200]);
+for(const p of list){
+    assert.strictEqual(p.beats.length,16);
+    assert.deepStrictEqual(Presets.clean(p,defaults[0]).beats,p.beats);
+    p.beats.forEach((v,i)=>{
+        assert.strictEqual(!!Programs.frame(p,i,0).lamp,!!v.length);
+        assert.strictEqual(Programs.frame(p,i,150).lamp,'');
+    });
+}
+assert.strictEqual(Programs.save(dir,list),false);
+const {headUnit}=require('./hu-stub');
+const folder=process.env.G32_PROGRAM_FRAMES;
+let now=10000, frame, fixture, speedSample, index=0;
+const calls=[];
+const hu=headUnit(stage,{fresh:true,dataDir:dir,image:async(n,cv)=>{frame=cv;}});
+const d=hu.display, canvas=hu.ctx.canvas;
+hu.ctx.canvas=(w,h)=>{const cv=canvas(w,h);cv.own=true;return cv;};
+const sync=load('turn-sync').TurnSync.prototype,watch=sync.watch;
+sync.watch=function(){this.clock.now=()=>now;return watch.apply(this,arguments);};
+const parking=load('lever-speed'), original=parking.watch;
+parking.watch=(ctx,log,cb)=>original({signals:{watch:async(i,id,handlers)=>{
+    speedSample=handlers.statusCarSpeed2;return {};
+}}},log,cb);
+load('lights').Lights.prototype._kick=function(){};
+load('lights').Lights.prototype.find=async function(){return this.lights;};
+load('others').Others.prototype.start=function(){return this;};
+load('lamps').Lamps=class extends require('events').EventEmitter{
+    constructor(){super();fixture=this;}
+    async play(beats,opts){calls.push({beats,opts});this.running='sequence';this.beat=0;}
+    stop(){this.running=null;}
+};
+const target=key=>d.pageTargets.find(t=>t.key===key);
+const tap=async key=>{assert(target(key),key);await target(key).run();};
+const snap=name=>{if(folder)fs.writeFileSync(path.join(folder,name+'.png'),frame.png());};
+function checkLayout(){
+    d.pageTargets.forEach((a,i)=>{
+        assert(a.x>=0&&a.y>=0&&a.x+a.w<=1600&&a.y+a.h<=520,a.key);
+        for(const b of d.pageTargets.slice(i+1))assert(!(a.x<b.x+b.w&&a.x+a.w>b.x&&a.y<b.y+b.h&&a.y+a.h>b.y),a.key+' overlaps '+b.key);
+    });
+}
+async function test(){
+    hu.settings.values.strobe=true;
+    await d.onTab(7);checkLayout();snap('editor');
+    await tap('seq-ready');checkLayout();snap('offline');
+    assert(!target('program-play-signature-400'));
+    fixture.kind='fn';await hu.loopFn();
+    assert(!target('program-play-signature-400'));
+    speedSample({speedVehicleCentreOfGravity:640});await hu.loopFn();
+    assert(!target('program-play-signature-400'));
+    speedSample({speedVehicleCentreOfGravity:0});await hu.loopFn();
+    assert(target('program-play-signature-400'));checkLayout();
+    for(const p of list){
+        speedSample({speedVehicleCentreOfGravity:0});
+        await tap('program-'+p.id);
+        for(const [ms] of Programs.speeds){
+            await tap('program-speed-'+ms);
+            assert.strictEqual(Programs.load(speedFile).find(q=>q.id===p.id).beatMs,ms);
+            assert(target('program-play-'+p.id+'-'+ms));
+            const first=frame.png();
+            now+=150;await hu.loopFn();assert(!first.equals(frame.png()));
+            now+=16*ms-150;await hu.loopFn();assert(first.equals(frame.png()));
+        }
+        await tap('program-speed-400');snap(p.id);
+    }
+    assert.strictEqual(fs.readFileSync(custom,'utf8'),saved);
+    assert.strictEqual(calls.length,0);
+    if(folder){
+        // Compare the same program in five tempos. Render one complete cycle at each speed.
+        await tap('program-signature');
+        for(const [ms] of Programs.speeds){
+            await tap('program-speed-'+ms);snap('speed-'+ms);
+            for(let t=0;t<ms*16;t+=50){
+                if(t%2000===0)speedSample({speedVehicleCentreOfGravity:0});
+                await hu.loopFn();snap('tick-'+('000'+index++).slice(-3));now+=50;
+            }
+        }
+    }
+    speedSample({speedVehicleCentreOfGravity:0});
+    await tap('program-boost');await tap('program-speed-250');
+    await tap('program-play-boost-250');assert.strictEqual(calls.length,0);
+    await tap('program-speed-300');await tap('program-play-boost-300');
+    assert.strictEqual(calls.length,0);
+    await tap('program-play-boost-300');
+    assert.strictEqual(calls.length,1);assert.strictEqual(calls[0].opts.beatMs,300);
+    assert.deepStrictEqual(calls[0].beats,list[5].beats);
+    assert(!target('program-speed-200')&&!target('seq-custom')&&!target('program-wink'));
+    await tap('program-play-boost-300');assert(!fixture.running);
+    await tap('seq-custom');assert(target('seq-slot0'));
+    assert.strictEqual(fs.readFileSync(custom,'utf8'),saved);
+    const tempos=fs.readFileSync(speedFile,'utf8');
+    await tap('seq-beat');assert.strictEqual(Presets.load(custom)[0].beatMs,200);
+    assert.strictEqual(fs.readFileSync(speedFile,'utf8'),tempos);
+    assert.strictEqual(Programs.load(speedFile)[5].beatMs,300);
+    assert.strictEqual(Programs.load(speedFile)[2].beatMs,400);
+    console.log('PASS 6 programs × 5 speeds, 16 steps, restart, persistence, editor isolation, standstill, confirmation, mock play/stop');
+}
+hu.start();
+setTimeout(()=>test().then(()=>process.exit(0),e=>{console.error(e);process.exit(1);}),550);
