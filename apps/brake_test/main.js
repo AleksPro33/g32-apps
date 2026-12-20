@@ -27,7 +27,22 @@ const G = require('./kit/gauges');
 const { qrLogSheet } = require('./kit/qrlog');
 const Car = require('./kit/car');
 
-const SPEED_MS = 100;   // speed readout: 10 times a second
+// A stream that stops during braking cannot be integrated across the gap.
+// Track accepted arrivals (not just value changes) before Car combines the signals.
+const GAP_MS = 500;
+class BrakeCar extends Car {
+    _wantDemo() { return this.ctx.settings.get('simulation') === 'on'; }
+    _count(key, changed) {
+        super._count(key, changed);
+        if (!this.demoActive && (key === 'speed' || key === 'gLong')) {
+            if (!this.arrivals) this.arrivals = {};
+            const now = Date.now(), prior = this.arrivals[key];
+            this.missed = prior !== undefined && (now < prior || now - prior > GAP_MS);
+            this.arrivals[key] = now;
+            this.source = key;
+        }
+    }
+}
 const SETTLE_MS = 700, STAND_MS = 1000, G0 = 9.80665;
 
 /** A stop of m metres in s seconds from v km/h on a road of pct % (+ uphill) as on a flat road: gravity's share along
@@ -50,7 +65,7 @@ const TESTS = {
 mgu.run({
     async start(ctx) {
         const { ui, settings, log } = ctx;
-        const car = new Car(ctx, ['speed', 'accel']);
+        const car = new BrakeCar(ctx, ['speed', 'accel']);
 
         const FILE = path.join(ctx.dataDir, 'brake_runs.json');
         let saved = { best: {}, bestFlat: {}, runs: [] };
@@ -72,7 +87,7 @@ mgu.run({
         };
         const isNewBest = (r, k) => !!(flatOn() ? r.newBestFlat && r.newBestFlat[k] : r.newBest[k]);
         // the slope read after a stop: { r, from, sum, n }
-        let settle = null;
+        let settle = null, clearArmed = null;
         function slopeRead(pct) {
             const r = settle.r;
             settle = null;
@@ -95,7 +110,30 @@ mgu.run({
         // the speed lost since the last speed sample (or since the braking began; till then the held speed was
         // still true), by the measured deceleration: [t, km/h]. Speed comes at ~10 Hz, accel at ~50 Hz: this
         // places the 100 km/h crossing between speed samples, also while the brake pressure still builds.
-        let curve = [];
+        let curve = [], unit = settings.get('speedUnit'), previousAt = null, receivedAt = null;
+        function discard(why) {
+            run = prev = settle = last = null;
+            previousAt = receivedAt = null;
+            state = 'arm'; curve = [];
+            msg = why || ''; msgUntil = Date.now() + 3500;
+            if (clearArmed) clearTimeout(clearArmed);
+            clearArmed = null;
+        }
+        function syncSource(d) {
+            const next = d.demo ? demoStore : saved;
+            if (next !== store || unit !== settings.get('speedUnit')) {
+                discard();
+                store = next; unit = settings.get('speedUnit');
+            }
+        }
+        function expired(now, stamp) {
+            return !Number.isFinite(stamp) || now < stamp || now - stamp > GAP_MS;
+        }
+        function interrupted(now) {
+            return expired(now, receivedAt) || (store === saved && car.arrivals &&
+                (expired(now, car.arrivals.speed) || expired(now, car.arrivals.gLong)));
+        }
+        const gap = () => discard('Пропуск данных · замер отменён');
         const KMH_PER_G = 9.80665 * 3.6;      // km/h per second at 1 g
         /** When the speed had dropped by need: on the curve scaled to the drop measured by t (lost); without
          * a deceleration on it, straight from its start. */
@@ -133,12 +171,21 @@ mgu.run({
 
         car.onSample((d, t) => {
             const v = d.speed, g = d.gLong;
-            if (!G.isNum(v)) return;
-            store = d.demo ? demoStore : saved;
+            syncSource(d);
+            const now = Date.now();
+            if (!G.isNum(v) || !G.isNum(g) || v < 0 || !Number.isFinite(t)) {
+                if (run) gap();
+                return;
+            }
+            if (previousAt !== null && (expired(t, previousAt) || (run && (car.missed || interrupted(now))))) {
+                if (run) { gap(); return; }
+                prev = settle = null; state = 'arm'; curve = [];
+            }
+            previousAt = t; receivedAt = now;
             const top = tests()[0], low = mainTest();
             if (settle) {
                 if (v >= 0.5 || state !== 'done') settle = null;          // moving again: no slope for that stop
-                else if (t >= settle.from && G.isNum(g)) {
+                else if (t >= settle.from && G.isNum(g) && (d.demo || !car.arrivals || car.source === 'gLong')) {
                     settle.sum += g; settle.n++;
                     if (t - settle.from >= STAND_MS && settle.n >= 5) slopeRead(settle.sum / settle.n * 100);
                 }
@@ -151,6 +198,7 @@ mgu.run({
             if (state === 'braking') {
                 const dt = (t - prev.t) / 1000;
                 if (dt <= 0) return;
+                if (dt * 1000 > GAP_MS) return gap();
                 if (G.isNum(g)) run.peakG = Math.max(run.peakG, -g);
                 if (fresh) {
                     run.dist += (prev.v + v) / 2 / 3.6 * dt;
@@ -172,6 +220,7 @@ mgu.run({
                 if (state === 'ready' && prev && G.isNum(g) && -g >= settings.get('trigger')) {
                     const hit = [top, low].find((x) => prev.v >= x.v && v < x.v);
                     if (hit) {
+                        if (interrupted(now) || (curve.length && t - curve[0][0] > GAP_MS)) return gap();
                         // on the deceleration since the speed was last known (a steady cruise sends none: prev.t is old)
                         const t0 = crossAt(prev.v - hit.v, prev.v - v, t), d0 = (hit.v + v) / 2 / 3.6 * (t - t0) / 1000;
                         run = { t0, dist: d0, cross: { [hit.key]: { t: t0, d: 0 } }, trace: [[0, hit.v, -g], [d0, v, -g]], peakG: -g, vStart: hit.v };
@@ -182,7 +231,7 @@ mgu.run({
             }
             if (fresh || !braking) curve = [[t, 0]];
             if (fresh) prev = { t, v };
-        }, () => { state = 'arm'; run = null; prev = null; });
+        }, () => { car.arrivals = null; car.missed = false; discard(); syncSource(car.data()); });
 
         /* ---------- format ---------- */
         const ftU = () => settings.get('distUnit') === 'ft';
@@ -198,8 +247,10 @@ mgu.run({
 
         function drawLive(cv, t, now) {
             const d = car.data(), low = mainTest();
+            const stale = interrupted(now);
+            if (stale) d.speed = d.gLong = undefined;
             // ---- result / live panel
-            const pr = G.panel(cv, t, 24, 44, 470, 468, run ? 'Stopping' : last ? 'Last stop' : 'Ready');
+            const pr = G.panel(cv, t, 24, 44, 470, 468, run ? 'Stopping' : last ? 'Last stop' : stale ? 'Ожидание данных' : 'Ready');
             // room below the page (where the kit gives it; all three panels reach it): the status lines move
             // down with the panels' bottom, the charts get taller
             // (each panel's last line then ends G.MARGIN over its bottom: dl status, dc chart, df fade)
@@ -227,13 +278,13 @@ mgu.run({
                 const o = other && shown(last, other.key);
                 if (o) cv.text(other.label + ':  ' + D(o.m).toFixed(1) + ' ' + dU() + '  ·  ' + o.s.toFixed(2) + ' s', 48, 380, 22, t.text);
             } else if (run) {
-                cv.text(G.fmt(V(G.hold('speed', d.speed, SPEED_MS)), 0) + (mph() ? ' mph' : ' km/h') + '  ·  ' + G.fmt(-d.gLong, 2) + ' g', 48, 295, 30, t.text, { font: 'bold' });
+                cv.text(G.fmt(V(d.speed), 0) + (mph() ? ' mph' : ' km/h') + '  ·  ' + G.fmt(-d.gLong, 2) + ' g', 48, 295, 30, t.text, { font: 'bold' });
             }
-            const st = state === 'arm' ? STATE.arm + Math.ceil(V(low.v + 3)) + (mph() ? ' mph' : ' km/h') : STATE[state];
-            const col = state === 'ready' ? GO : state === 'braking' ? t.crit : t.dim;
+            const st = stale ? 'Нет свежих сигналов' : state === 'arm' ? STATE.arm + Math.ceil(V(low.v + 3)) + (mph() ? ' mph' : ' km/h') : STATE[state];
+            const col = stale ? t.warn : state === 'ready' ? GO : state === 'braking' ? t.crit : t.dim;
             cv.roundRect(48, 412 + dl, 422, 44, 8, withAlpha(col, state === 'ready' ? 0.25 + 0.2 * Math.sin(now / 160) : 0.18));
             cv.text(msg && now < msgUntil ? msg : st, 259, 445 + dl, msg && now < msgUntil ? 18 : 24, col, { align: 'center', font: 'bold', spacing: 0.3 });
-            cv.text('Speed ' + G.fmt(V(G.hold('speed', d.speed, SPEED_MS)), 0) + '   ·   ' + G.fmt(d.gLong, 2) + ' g', 48, 495 + dl, 22, t.dim, { font: 'bold', spacing: 0.3 });
+            cv.text('Speed ' + G.fmt(V(d.speed), 0) + '   ·   ' + G.fmt(d.gLong, 2) + ' g', 48, 495 + dl, 22, t.dim, { font: 'bold', spacing: 0.3 });
 
             // ---- decel trace (g over distance)
             G.panel(cv, t, 518, 44, 620, 468, 'Deceleration');
@@ -253,16 +304,16 @@ mgu.run({
             if (gp.length > 1) { cv.fillUnder(gp, py + ph, withAlpha(t.accent, 0.16)); cv.polyline(gp, 3, t.accent); }
             const vp = tr.map((p) => [X(p[0]), py + ph - (p[1] / Math.max(1, tr[0] ? tr[0][1] : 1)) * ph]);
             if (vp.length > 1) cv.polyline(vp, 2, withAlpha(t.text, 0.5));
-            if (!tr.length) cv.text('Brake hard from above ' + Math.round(V(low.v)) + (mph() ? ' mph' : ' km/h'), px + pw / 2, py + ph / 2, 26, t.dim, { align: 'center' });
+            if (!tr.length) cv.text('Диски по профилю G32', px + pw / 2, py + ph / 2, 26, t.dim, { align: 'center' });
             else {
-                cv.fillRect(px + pw - 262, 76, 22, 3, t.accent); cv.text('Decel g', px + pw - 234, 85, 20, t.dim, { font: 'bold', spacing: 0.3 });
+                cv.fillRect(px + pw - 312, 76, 22, 3, t.accent); cv.text('Замедление, g', px + pw - 284, 85, 20, t.dim, { font: 'bold', spacing: 0.3 });
                 cv.fillRect(px + pw - 110, 76, 22, 2, withAlpha(t.text, 0.5)); cv.text('Speed', px + pw - 82, 85, 20, t.dim, { font: 'bold', spacing: 0.3 });
             }
 
             // ---- fade chart + bests
-            G.panel(cv, t, 1162, 44, 414, 468, 'Brake fade');
+            G.panel(cv, t, 1162, 44, 414, 468, 'Сравнение замеров');
             const runs = store.runs.filter((x) => x.unit === settings.get('speedUnit') && x.result[low.key]).slice(0, 8).reverse();
-            cv.text(low.label + ', last ' + runs.length, 1186, 114, 22, t.dim, { font: 'bold', spacing: 0.3 });
+            cv.text(low.label + '   ·   Замеров ' + runs.length, 1186, 114, 22, t.dim, { font: 'bold', spacing: 0.3 });
             if (runs.length) {
                 const ms = runs.map((x) => x.result[low.key].m), lo = Math.min.apply(null, ms), hi = Math.max.apply(null, ms);
                 const bw = 40, gap = 8, base = 327 + df;
@@ -274,8 +325,8 @@ mgu.run({
                 });
                 const n = ms.length, fade = n >= 3 ? (ms[n - 1] - Math.min.apply(null, ms.slice(0, n - 1))) / Math.min.apply(null, ms.slice(0, n - 1)) : 0;
                 const fc = fade > 0.08 ? t.crit : fade > 0.04 ? t.warn : GO;
-                cv.text(n < 3 ? 'need 3 stops' : fade > 0.08 ? 'Fading  +' + (fade * 100).toFixed(0) + '%' : fade > 0.04 ? 'Warm  +' + (fade * 100).toFixed(0) + '%' : 'Consistent', 1186, 393 + df, 26, n < 3 ? t.dim : fc, { font: 'bold', spacing: 0.3 });
-            } else cv.text('no stops yet', 1186, 242, 24, t.dim);
+                cv.text(n < 3 ? 'Нужно три замера' : fade > 0.04 ? 'Длиннее  +' + (fade * 100).toFixed(0) + '%' : 'Consistent', 1186, 393 + df, 26, n < 3 ? t.dim : fc, { font: 'bold', spacing: 0.3 });
+            } else cv.text('Замеров пока нет', 1186, 242, 24, t.dim);
             tests().forEach((x, i) => {
                 const b = bests()[x.key];
                 cv.text('Best ' + x.label, 1186, 444 + df + i * 34, 22, t.dim, { font: 'bold' });
@@ -307,10 +358,12 @@ mgu.run({
 
         /** G20-style frame: tab bar with the page names along the top. */
         function header(cv, t) {
-            G.frame(cv, t, ['Brake test', 'History'], page, [car.data().demo && { text: 'DEMO' }]);
+            G.frame(cv, t, ['Торможение', 'История'], page, [{ text: 'G32  ·  395×36 / 370×24 мм' }, car.data().demo && { text: 'ДЕМО', color:t.warn }]);
         }
 
         async function render() {
+            syncSource(car.data());
+            if (run && interrupted(Date.now())) gap();
             const t = ctx.theme(), cv = ctx.canvas(W, H).clear(t.bg);
             if (page === 0) drawLive(cv, t, Date.now()); else drawHistory(cv, t);
             header(cv, t);
@@ -318,18 +371,19 @@ mgu.run({
         }
 
         /* ---------- buttons ---------- */
-        let clearArmed = null;
+        if (ui.onVisible) ui.onVisible((screen,on) => { if (screen === 'MAIN' && !on && clearArmed) { clearTimeout(clearArmed); clearArmed = null; actionLabel(); } });
         const actionLabel = () => ui.text('BTN_ACTION', page === 0 ? 'Cancel run' : clearArmed ? 'Yes, clear' : 'Clear log');
-        const flip = () => { page = 1 - page; actionLabel(); return render(); };
+        const flip = () => { if (clearArmed) clearTimeout(clearArmed); clearArmed = null; page = 1 - page; actionLabel(); return render(); };
         ui.onClick('BTN_PAGE', flip);
         ui.onClick('BTN_PREV', flip);
         ctx.onTab((i) => i !== page && flip());
         // Cancel run (Brake test) / Clear log, pressed twice (History): on the page, or the bar's button
         function act() {
-            if (page === 0) { run = null; last = null; state = 'arm'; return render(); }
+            syncSource(car.data());
+            if (page === 0) { discard(); return render(); }
             if (!clearArmed) { clearArmed = setTimeout(() => { clearArmed = null; actionLabel(); }, 5000); return actionLabel(); }
             clearTimeout(clearArmed); clearArmed = null;
-            store.best = {}; store.bestFlat = {}; store.runs = []; save(); actionLabel();
+            discard(); store.best = {}; store.bestFlat = {}; store.runs = []; save(); actionLabel();
             return render();
         }
         ui.onClick('BTN_ACTION', act);

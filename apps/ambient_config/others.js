@@ -20,42 +20,65 @@ const fs = require('fs');
 
 const COMFORT_SOCK = process.env.MGU_AMBIENT_COMFORT || '/run/iteriodev-comfort/ctl.sock';
 const COMFORT_DATA = process.env.MGU_AMBIENT_COMFORT_DATA || '/var/opt/iteriodev-comfort/data.json';
-const EVERY_MS = 10000;
+// Passive only. Never open ctl.sock: connects probe missing seat axes and
+// disconnecting the last client can stop a seat move on Comfort 0.6.13.
+// Comfort commits data.json after two quiet seconds, so this is not live BDC data.
+const EVERY_MS = 1000;
 
 class Others extends EventEmitter {
     constructor(o) {
         super();
         this.log = o && o.log; this.comfort = false; this._timer = null;
+        this.status = 'absent';
+        this.checkedAt = null;
     }
 
-    start() { this.check(); this._timer = setInterval(() => this.check(), EVERY_MS); return this; }
+    start() {
+        this.check();
+        if (!this._timer) this._timer = setInterval(() => this.check(), EVERY_MS);
+        return this;
+    }
 
-    stop() { clearInterval(this._timer); }
+    stop() { clearInterval(this._timer); this._timer=null; }
 
     /** Comfort's ambient: true (on: its colour or its drive-mode colours), false (off), null (cannot be read) */
-    static lightsOn() {
+    static lightsOn(previouslyBlocked) {
         try {
-            const a = JSON.parse(fs.readFileSync(COMFORT_DATA, 'utf8')).ambient;
-            if (!a || typeof a !== 'object') return false;          // never set: its default is off
+            const data = JSON.parse(fs.readFileSync(COMFORT_DATA, 'utf8'));
+            if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+            const a = data.ambient;
+            if (a === undefined) return previouslyBlocked ? null : false;
+            if (!a || typeof a !== 'object' || Array.isArray(a) ||
+                typeof a.on !== 'boolean' || (a.modes !== undefined &&
+                (!a.modes || typeof a.modes.on !== 'boolean'))) return null;
             return a.on === true || !!(a.modes && a.modes.on === true);
-        } catch (e) { return e.code === 'ENOENT' ? false : null; }  // no file yet: nothing set, off
+        } catch (e) { return e.code === 'ENOENT' && !previouslyBlocked ? false : null; }
     }
 
     check() {
-        let running = false;
-        try { running = fs.statSync(COMFORT_SOCK).isSocket(); } catch (e) { /* not running */ }
-        const lights = running ? Others.lightsOn() : false;
-        const on = running && lights !== false;
-        if (running !== this.running && this.log) {
+        let running = false, failed = false;
+        try { running = fs.statSync(COMFORT_SOCK).isSocket(); } catch (e) { failed = e.code !== 'ENOENT'; }
+        const lights = failed ? null : running ? Others.lightsOn(this.comfort) : false;
+        const on = lights !== false;
+        const status = failed ? 'socket' : !running ? 'absent' : lights === null ? 'unreadable' :
+            lights ? 'colours' : 'seats';
+        const changed = status !== this.status;
+        this.status = status;
+        this.checkedAt = Date.now();
+        if (failed && changed && this.log) this.log.warn('Comfort service status unavailable');
+        if (!failed && running !== this.running && this.log) {
             if (running) this.log.info('IterioDev\'s Comfort tool is running');
             else if (this.running !== undefined) this.log.info('IterioDev\'s Comfort tool is no longer running');
         }
         this.running = running;
-        if (on === this.comfort) return;
+        if (on === this.comfort) {
+            if (changed) this.emit('status');
+            return;
+        }
         this.comfort = on;
         if (this.log) {
             if (on) this.log.warn(lights === null
-                ? 'IterioDev\'s Comfort tool is running and its settings cannot be read: it may write the ambient lights too, so this app stands aside'
+                ? 'Comfort ambient status cannot be read, suspending colour control'
                 : 'IterioDev\'s Comfort tool writes the ambient lights (its own colour or its drive-mode colours are on), so the colours jump between the two apps');
             else this.log.info('IterioDev\'s Comfort tool no longer writes the ambient lights');
         }
@@ -63,4 +86,13 @@ class Others extends EventEmitter {
     }
 }
 
-module.exports = { Others, COMFORT_SOCK, COMFORT_DATA };
+function description(status) {
+    switch(status){
+    case 'socket': return 'Статус Comfort недоступен';
+    case 'unreadable': return 'Не прочитаны цвета Comfort';
+    case 'colours': return 'В Comfort включены цвета';
+    case 'seats': return 'Comfort · цвета выключены';
+    default: return 'Сокет Comfort не найден';
+    }
+}
+module.exports = { Others, COMFORT_SOCK, COMFORT_DATA, description };

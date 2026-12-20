@@ -1,6 +1,6 @@
 {
   "id": "iteriodev_tailscale",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "title": "Tailscale",
   "description": "Подключение головного устройства к вашей приватной сети Tailscale (вход по QR-коду с телефона)",
   "mguHmi": [

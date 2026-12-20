@@ -12,7 +12,7 @@
       "description": "Замер тормозного пути и замедления с поправкой на уклон дороги"
     }
   },
-  "version": "1.5.35",
+  "version": "1.5.36",
   "vendor": "custom",
   "loggingId": "OA99",
   "iconGlyph": "brake",
@@ -36,7 +36,7 @@
     {
       "name": "MAIN",
       "kind": "canvas",
-      "title": "Brake Test",
+      "title": "Тормоза",
       "buttons": [
         [
           "BTN_ACTION",
@@ -167,22 +167,18 @@
       ]
     },
     {
-      "key": "demo",
-      "label": "Demo data",
+      "key": "simulation",
+      "label": "Данные",
       "type": "choice",
-      "default": "auto",
+      "default": "off",
       "options": [
         [
-          "auto",
-          "Auto"
+          "off",
+          "Только BMW"
         ],
         [
           "on",
-          "Always"
-        ],
-        [
-          "off",
-          "Never"
+          "Демонстрация"
         ]
       ]
     }

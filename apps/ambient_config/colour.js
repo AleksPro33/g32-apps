@@ -156,12 +156,15 @@ function draw(cv,t,v){
         button('light-diag',594,446,186,'Диагностика',v.diagnostics,!!v.error);
     }
 }
-function diagnostics(cv,t,lights,comfort,back) {
+function diagnostics(cv,t,lights,others,back) {
+    others=others||{};
+    const comfort=typeof others==='boolean'?others:others.comfort;
+    const reason=others.status?require('./others').description(others.status):'Светом управляет Comfort';
     const report=lights.status, last=report.last, accent='#48dedf';
     const {keycap}=keys(cv,accent);
     cv.roundRect(0,36,1600,484,0,'#070d15');
     cv.text('Диагностика подсветки',32,94,34,text,label);
-    const status=comfort?'Светом управляет Comfort':lights.notice ||
+    const status=comfort?reason:lights.notice ||
         (lights.state==='none'?'Нет связи с подсветкой':lights.state==='finding'?'Поиск модулей':'Нет текущих ошибок');
     cv.text(status,1566,92,24,lights.error || lights.state==='none' || comfort?t.warn:accent,right);
     const row=(x,y,w,name,value,colour)=>{
@@ -175,14 +178,15 @@ function diagnostics(cv,t,lights,comfort,back) {
     };
     const op={read:'Чтение модулей',write:'Изменение света',release:'Возврат штатного света'};
     row(32,124,498,'Модулей в списке',lights.lights.length);
-    row(32,214,498,'Команд подтверждено',lights.writes);
+    row(32,214,498,'Команд подтверждено BDC',lights.writes);
     row(32,304,498,'Ошибок за сеанс',report.count+'     /     Канал занят    '+report.busyCount);
     row(546,124,1022,'Последняя ошибка',last?when(last.at)+'     /     '+op[last.op]+'     /     Шина '+(last.bus+1):'Нет записей');
     row(546,214,1022,'Код ответа',last?last.code:'—',last?t.warn:dim);
-    row(546,304,1022,'Управление',comfort?'Comfort':lights.held?'Приостановлено':lights.state==='finding'?'Поиск модулей':
+    row(546,304,1022,'Управление',comfort?'Пауза':lights.held?'Приостановлено':lights.state==='finding'?'Поиск модулей':
         lights.state==='none'?'Нет модулей':lights.scene?'G32 Light':'Штатный свет BMW');
     keycap('light-diag-back',32,432,340,66,back);
     cv.text('Вернуться к цвету',202,475,25,text,mid);
-    cv.text('Последняя ошибка сохраняется до перезапуска приложения',1566,474,22,dim,right);
+    cv.text(others.status?'Проверка настроек    '+(others.checkedAt?when(others.checkedAt):'—')+'    /    '+reason:
+        'Последняя ошибка сохраняется до перезапуска приложения',1566,474,22,dim,right);
 }
 module.exports={draw,diagnostics,ring,sliderAt,sliderValue,canShowCar,drawWheel};

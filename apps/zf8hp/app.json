@@ -12,7 +12,7 @@
       "description": "Монитор ZF 8HP: температуры, адаптации сцеплений и карты переключений"
     }
   },
-  "version": "1.5.22",
+  "version": "1.5.23",
   "vendor": "custom",
   "loggingId": "OAA2",
   "iconGlyph": "8HP",
@@ -44,7 +44,7 @@
     {
       "name": "MAIN",
       "kind": "canvas",
-      "title": "Transmission Config",
+      "title": "АКПП",
       "buttons": [
         [
           "BTN_PAGE",
@@ -66,22 +66,6 @@
     }
   ],
   "settings": [
-    {
-      "key": "variants",
-      "label": "EGS variant",
-      "type": "choice",
-      "default": "verified",
-      "options": [
-        [
-          "verified",
-          "Verified only (0F25D0)"
-        ],
-        [
-          "any",
-          "Try any (unverified)"
-        ]
-      ]
-    },
     {
       "key": "autoRefresh",
       "label": "Refresh while visible",
@@ -223,30 +207,25 @@
       ]
     },
     {
-      "key": "demo",
-      "label": "Demo data",
+      "key": "simulation",
+      "label": "Данные",
       "type": "choice",
-      "default": "auto",
+      "default": "off",
       "reset": 2,
       "options": [
         [
-          "auto",
-          "Auto"
+          "off",
+          "Только BMW"
         ],
         [
           "on",
-          "Always"
-        ],
-        [
-          "off",
-          "Never"
+          "Демонстрация"
         ]
       ]
     }
   ],
   "config": {
     "egsAddress": 24,
-    "expectedSgbdIndex": "0F25D0",
     "readOnly": true
   }
 }
