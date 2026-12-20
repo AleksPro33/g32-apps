@@ -1,25 +1,31 @@
 diff --git a/native/waze-on-cluster/CHANGELOG.md b/native/waze-on-cluster/CHANGELOG.md
-index 201d4ae..ae89e9a 100644
+index 201d4ae..8786659 100644
 --- a/native/waze-on-cluster/CHANGELOG.md
 +++ b/native/waze-on-cluster/CHANGELOG.md
-@@ -2,6 +2,10 @@
+@@ -1,6 +1,15 @@
+ # Changelog
 
- ## Unreleased
-
+-## Unreleased
++## 0.18.502
++
++2026-12-20 G32 Maps Engine. Require narrow contrast for colour enhancement,
++suppress broad night fill and remove the marker area's saturation boost.
++
++## 0.18.501
++
 +2026-12-20 G32 Maps Engine. Add even-pixel horizontal crop adjustment. Add a session-only, opt-in 85% reference crop and
 +day/night tone controls for the direct iDrive 7 800x480 HUD. Disable on
 +incompatible layouts. Off by default.
-+
+
  ## 0.18.5
 
- Maps on cluster checks CarPlay and Android Auto compatibility faster.
-@@ -453,4 +457,3 @@ restart; where CarPlay already runs the earlier patch, none.
+@@ -453,4 +462,3 @@ restart; where CarPlay already runs the earlier patch, none.
  The diagnostic journal is kept in memory and written to storage only around
  failures and at shutdown, which greatly reduces writes to the head unit's
  storage.
 -
 diff --git a/native/waze-on-cluster/component.json b/native/waze-on-cluster/component.json
-index ea4f286..fb4b943 100644
+index ea4f286..8924b2e 100644
 --- a/native/waze-on-cluster/component.json
 +++ b/native/waze-on-cluster/component.json
 @@ -1,18 +1,17 @@
@@ -27,7 +33,7 @@ index ea4f286..fb4b943 100644
    "id": "waze-on-cluster",
    "kind": "tool",
 -  "version": "0.18.5",
-+  "version": "0.18.501",
++  "version": "0.18.502",
    "license": "GPL-3.0-or-later",
 -  "title": "Maps on cluster",
 -  "description": "Runs the cluster map in the background. It is installed with the Maps on cluster app, which you use to control it.",
@@ -114,10 +120,10 @@ index 3df2684..d68fcfb 100644
  };
 diff --git a/native/waze-on-cluster/src/g32_hud.h b/native/waze-on-cluster/src/g32_hud.h
 new file mode 100644
-index 0000000..e05334d
+index 0000000..f478b74
 --- /dev/null
 +++ b/native/waze-on-cluster/src/g32_hud.h
-@@ -0,0 +1,143 @@
+@@ -0,0 +1,170 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +// G32 HUD experiment, 2026-12-20. Session only. One decoded YUV atlas.
 +#pragma once
@@ -218,12 +224,32 @@ index 0000000..e05334d
 +                const unsigned uv = W * H + sy / 2 * W + sx / 2;
 +                const unsigned out = w * h + y / 2 * w + x / 2;
 +                const int u = s[uv] - 128, v = s[uv + W / 2] - 128;
-+                // Colour is a proxy for guidance. Blend gradually at the threshold.
++                // A saturated patch alone may be a park. Look for a colour or
++                // brightness peak with support on BOTH sides of a narrow line.
++                // Use full-scene neighbours even where the viewport is cropped.
 +                const int colour = std::min(100, std::max(0, (std::abs(u) + std::abs(v) - 14) * 4));
 +                // Centre the marker estimate on the selected region, not on the full frame.
 +                const bool low = sy >= 222 && int(sx) >= 304 + crop_x && int(sx) < 376 + crop_x &&
 +                                 sx >= 30 && sx + 31 < W;
-+                const int accent = std::max(colour * boost / 100, low ? marker * colour / 100 : 0);
++                const bool across = sx >= 10 && sx + 11 < W;
++                const bool along = sy >= 10 && sy + 11 < H;
++                int accent = 0;
++                if (colour && boost) {
++                    const unsigned k = sy * W + sx;
++                    auto contrast = [&](int step, int chroma_step) {
++                        auto side = [&](int index, int uv_index) {
++                            const int dc = std::abs(int(s[uv]) - s[uv_index]) +
++                                           std::abs(int(s[uv + W/2]) - s[uv_index + W/2]);
++                            return std::max(dc, (int(s[k]) - s[index]) / 2);
++                        };
++                        return std::min(side(int(k) - step, int(uv) - chroma_step),
++                                        side(int(k) + step, int(uv) + chroma_step));
++                    };
++                    const int peak = std::max(across ? contrast(10, 5) : 0,
++                                              along ? contrast(10*W, 5*W) : 0);
++                    const int line = std::min(colour, std::max(0, (peak - 6)*6));
++                    accent = line * boost / 100;
++                }
 +                const int gain = base + (100 - base) * accent / 100 + accent / 2;
 +                auto chroma = [gain](int c) {
 +                    return uint8_t(std::max(16, std::min(240, 128 + c * gain / 100)));
@@ -234,13 +260,20 @@ index 0000000..e05334d
 +                    for (unsigned i = 0; i < 2; ++i) {
 +                        const int l = std::max(0, int(s[(sy + j) * W + sx + i]) - 16);
 +                        int light = l * base / 100;
-+                        // Enhance midtones at night. Suppress pale daylight fill.
-+                        const int detail = mode == Night ? std::max(0, l - 14) : std::min(l, std::max(0, 180 - l));
++                        // At night, light narrow streets without lifting flat midtones.
++                        const unsigned k = (sy + j) * W + sx + i;
++                        int detail = std::min(l, std::max(0, 180 - l));
++                        if (mode == Night) {
++                            auto ridge = [&](unsigned step) {
++                                return int(s[k]) - std::max(s[k - step], s[k + step]);
++                            };
++                            const int peak = std::max(across ? ridge(10) : 0, along ? ridge(10*W) : 0);
++                            detail = std::min(std::max(0, l - 14), std::max(0, peak - 4) * 2);
++                        }
 +                        light += std::min(96, detail) * road * (mode == Night ? 2 : 1) / 100;
 +                        int emphasis = accent;
 +                        bool light_surround = false;
-+                        if (low) {
-+                            const unsigned k = (sy + j) * W + sx + i;
++                        if (low && marker) {
 +                            // Require contrast on both sides to avoid bright echoes on flat fill.
 +                            const int left = int(s[k]) - s[k - 30], right = int(s[k]) - s[k + 30];
 +                            light_surround = s[k - 30] > 85 && s[k + 30] > 85;
@@ -403,10 +436,10 @@ index 2683aef..388d5ba 100644
      /* The HUD map kept shown over the stock HMI's pop-ups or not, kept for a
       * HUD feed made later. */
 diff --git a/native/waze-on-cluster/test/atlas_scale_test.cpp b/native/waze-on-cluster/test/atlas_scale_test.cpp
-index 5ee054e..ddef8f7 100644
+index 5ee054e..9720ec2 100644
 --- a/native/waze-on-cluster/test/atlas_scale_test.cpp
 +++ b/native/waze-on-cluster/test/atlas_scale_test.cpp
-@@ -36,8 +36,178 @@ static std::vector<uint8_t> atlas(uint32_t w, uint32_t h, uint8_t y, uint8_t u,
+@@ -36,8 +36,308 @@ static std::vector<uint8_t> atlas(uint32_t w, uint32_t h, uint8_t y, uint8_t u,
      return a;
  }
 
@@ -469,6 +502,136 @@ index 5ee054e..ddef8f7 100644
 +    ok("G32 dark marker on a dark field is lifted at the shifted location",
 +       p.render(dark, 240, 104, &a) && a[64*240+120] > a[0]+30);
 +    p.crop_x = 0;
++
++    // G32 0.18.502: a park is not a route. Exercise the reported 55% profiles.
++    auto park = atlas(680, 300, 75, 96, 95);
++    G32Hud opt;
++    G32Hud::parse("night:55:85:65:95:30", &opt);
++    G32Hud quiet = opt;
++    quiet.car = quiet.route = quiet.streets = 0;
++    quiet.render(park, 440, 192, &b);
++    opt.render(park, 440, 192, &a);
++    const int mid = 150*440+220;
++    std::printf("G32 green Y: field %d / marker region %d / fade only %d\n", a[0], a[mid], b[0]);
++    ok("G32 night: uniform saturated fill stays at the requested fade across the frame", a == b);
++    G32Hud zero = opt;
++    zero.route = 0;
++    zero.render(park, 440, 192, &a);
++    ok("G32 route zero: no coloured rectangle around an absent marker", a == b);
++    bool background = true;
++    for (auto mode : {G32Hud::Day, G32Hud::Night}) {
++        for (int dx : {-120, 0, 120}) {
++            G32Hud high = opt;
++            high.mode = mode;
++            high.crop_x = dx;
++            high.route = high.car = 100;
++            G32Hud low = high;
++            low.route = low.car = 0;
++            high.render(park, 440, 192, &a);
++            low.render(park, 440, 192, &b);
++            background = background && a == b;
++        }
++    }
++    ok("G32 no flat-field tint at either crop limit in both modes", background);
++    auto marker_image = park;
++    for (int y = 250; y < 282; ++y)
++        std::fill_n(marker_image.begin()+y*680+328, 24, 215);
++    zero.render(marker_image, 440, 192, &a);
++    quiet.render(marker_image, 440, 192, &b);
++    ok("G32 bright car on green remains visible without a coloured halo",
++       a[mid] > 170 && a[mid - 20] == b[mid - 20] && a[mid + 20] == b[mid + 20]);
++
++    // Equal luma keeps colour contrast independent from street brightness.
++    bool ridges = true;
++    for (int axis : {0, 1, 2}) {
++        auto stripe = atlas(680, 300, 75, 128, 128);
++        for (int y = 0; y < 300; y += 2)
++            for (int x = 0; x < 680; x += 2) {
++                const int t = axis == 0 ? x-300 : axis == 1 ? y-180 : x-300-(y-180);
++                if (std::abs(t) < 4) {
++                    const int uv = (300+y/2)*680+x/2;
++                    stripe[uv] = 96;
++                    stripe[uv+340] = 95;
++                }
++            }
++        opt.render(stripe, 440, 192, &a);
++        zero.render(stripe, 440, 192, &b);
++        const int road_pixel = 72*440+180;
++        ridges = ridges && a[road_pixel] > b[road_pixel]+40 && a[0] == b[0];
++    }
++    ok("G32 isolated colour lines: horizontal, vertical and diagonal", ridges);
++    auto split = park;
++    for (int y = 0; y < 300; y += 2) {
++        const int uv = (300+y/2)*680;
++        std::fill_n(split.begin()+uv, 170, 128);
++        std::fill_n(split.begin()+uv+340, 170, 128);
++    }
++    opt.render(split, 440, 192, &a);
++    zero.render(split, 440, 192, &b);
++    ok("G32 a broad single colour boundary is not a route", a == b);
++    bool widths = true;
++    for (int axis : {0, 1, 2, 3}) {
++        for (int thickness : {2, 4, 8}) {
++            for (int offset : {0, 1}) {
++                auto image = atlas(680, 300, 75, 128, 128);
++                for (int y = 0; y < 300; ++y)
++                    for (int x = 0; x < 680; ++x) {
++                        const int d = (axis == 1 ? 0 : x-300) +
++                                      (axis == 0 ? 0 : (axis == 2 ? 180-y : y-180)) - offset;
++                        if (d >= -thickness/2 && d < thickness/2) {
++                            const int uv = (300+y/2)*680+x/2;
++                            image[uv] = 96;
++                            image[uv+340] = 95;
++                        }
++                    }
++                opt.render(image, 440, 192, &a);
++                zero.render(image, 440, 192, &b);
++                const int idx = (72 + (axis==1 ? offset : 0))*440 + 180 + (axis==1 ? 0 : offset);
++                widths = widths && a[idx] > b[idx]+40;
++            }
++        }
++    }
++    ok("G32 narrow lines 2/4/8 px, four axes and odd origins", widths);
++    bool same = true;
++    G32Hud plain = opt;
++    plain.car = 0;
++    for (int y = 0; y < 300; y += 2)
++        for (int x = 0; x < 680; x += 2) {
++            const int uv = (300+y/2)*680+x/2;
++            if ((x+y)%48 < 6) {
++                split[uv] = 50;
++                split[uv+340] = 120;
++            }
++            if (x%32 < 4)
++                split[y*680+x] = 155;
++        }
++    plain.render(split, 680, 300, &b);
++    for (int w = 240; w <= 680; w += 40) {
++        const int room = (680-w)/2, h = ((w*480+544)/1088)&~3;
++        for (int dx : {-room, 0, room}) {
++            plain.crop_x = dx;
++            same = same && plain.render(split, w, h, &a);
++            for (int c = 0; c < 3; ++c) {
++                const int stride = c ? 2 : 1;
++                const int in_start = c ? 680*300+(c-1)*340 : 0;
++                const int out_start = c ? w*h+(c-1)*w/2 : 0;
++                for (int y = 0; y < h/stride; ++y) {
++                    auto row = b.begin()+in_start+((300-h)/stride+y)*680+(room+dx)/stride;
++                    same = same && std::equal(row, row+w/stride, a.begin()+out_start+y*w);
++                }
++            }
++        }
++    }
++    ok("G32 enhanced lines stay pixel-exact through 36 crops with marker boost off", same);
++    for (int w : {440, 680}) {
++        const int h = w == 440 ? 192 : 300;
++        const auto start_time = std::chrono::steady_clock::now();
++        for (int n = 0; n < 40; ++n)
++            opt.render(park, w, h, &a);
++        const auto elapsed = std::chrono::steady_clock::now() - start_time;
++        std::printf("G32 render %d x %d %.3f ms/frame\n", w, h,
++                    std::chrono::duration<double, std::milli>(elapsed).count()/40);
++    }
 +
 +    // Shift both the viewport and the marker estimate. Each marker occupies
 +    // exactly 24x32 pixels. Background, marker and neighbours are distinct.

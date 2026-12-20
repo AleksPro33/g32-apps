@@ -47,7 +47,7 @@ def build(tree, original, out):
     check(digest(original.read_bytes()) == ORIGINAL, 'original package hash')
     src = tree / 'native/waze-on-cluster'
     config = json.loads((src / 'component.json').read_text())
-    check(config['version'] == '0.18.501' and config['mguHmi'] == ['ID7'], 'target')
+    check(config['version'] == '0.18.502' and config['mguHmi'] == ['ID7'], 'target')
     manifest, files, modes = unpack(original)
     check(manifest['id'] == config['id'] == 'waze-on-cluster' and manifest['version'] == '0.18.5', 'base')
     renderer = (src / 'build/target/waze-on-cluster').read_bytes()
@@ -85,7 +85,7 @@ def build(tree, original, out):
     check(path.stat().st_size == artifact['size'] and digest(path.read_bytes()) == artifact['sha256'], 'artifact')
     entry['optional'] = True
     entry['texts'] = {'ru': {'title': config['title'], 'description':
-        'Тест ID7 для G32 Maps 0.2.0. Заменяет утилиту «Карты на приборах». До проверки восстановления оставьте прежнюю службу. На автомобиле не проверено.'}}
+        'ID7, G32 Maps 0.2.0. Уменьшена подсветка фона вокруг машинки и на зелёных участках. Экспериментальная замена «Карт на приборах». Проверена на стенде.'}}
     artifact['url'] = path.name
     write_json(index, catalog)
     print('Verified 70 members and modes, 68 unchanged payloads, renderer SHA256', digest(renderer))
