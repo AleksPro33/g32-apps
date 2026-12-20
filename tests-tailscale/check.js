@@ -4,11 +4,11 @@ const assert=require('assert'), fs=require('fs'), path=require('path'),vm=requir
 const Emitter=require('events'),root=path.resolve(process.argv[2]),out=process.env.G32_PREVIEW;
 const disk=n=>path.join(root,n);
 const tree=JSON.parse(fs.readFileSync(disk('mgu-app.json'))).tree;
-assert.strictEqual(tree,'iteriodev_tailscale@1.2.3');
+assert.strictEqual(tree,'iteriodev_tailscale@1.2.4');
 const asset=n=>disk(tree+'/'+n);
 const kit=n=>require(asset('renderer/'+n));
 const design=JSON.parse(fs.readFileSync(asset('renderer/screens.json')));
-for(const n of ['npm-shrinkwrap.json','package.json'])assert.strictEqual(require(asset(n)).version,'1.2.3');
+for(const n of ['npm-shrinkwrap.json','package.json'])assert.strictEqual(require(asset(n)).version,'1.2.4');
 const hosts={home:new Emitter(),rename:new Emitter()};
 let wall=1000000,tick=5000,host,ui,poll,gpu,loggedOut=0,disconnected=0,login=0;
 let file={state:'online'},mtime=wall;
@@ -58,9 +58,14 @@ const capture=name=>{
     assert.strictEqual(waiting.length,1);
     await answer(running);title('В СЕТИ');capture('online');
     mtime=wall-60000;await advance(2100);await answer(running);
-    assert(at('homeFrame').chips[2][0].includes('Старая запись'));capture('stale');
-    mtime=wall;file={state:'offline'};await advance(2100);await answer(running);
-    title('В СЕТИ');assert(at('homeFrame').chips[2][0].includes('Вне сети'));
+    assert(at('homeFrame').chips[2][0].includes('Адрес получен'));
+    assert(at('reach2').text.includes('изменено 1 мин'));capture('unchanged');
+    for (const [state,label] of [['searching','Поиск'],['connecting','Подключение'],['trust-needed','Доверие iPhone'],
+            ['busy','Занято'],['error','Ошибка'],['unknown','Неизвестно']]) {
+        mtime=wall;file={state};await advance(2100);await answer(running);
+        title('В СЕТИ');assert(at('homeFrame').chips[2][0].includes(label));
+        if(state==='trust-needed')capture('trust');
+    }
     file={state:'online'};
     await tap('logout');assert.strictEqual(at('logoutBtn').kind,'danger');
     hosts.home.emit('focus',{focus:false});hosts.home.emit('focus',{focus:true});await flush();
@@ -77,7 +82,7 @@ const capture=name=>{
     await advance(2100);waiting.shift().reject({code:'ETIMEDOUT'});await flush();
     assert(at('stateSub').text.includes('истекло'));capture('timeout');
     file=null;await advance(2100);await answer({BackendState:'NeedsLogin',AuthURL:'fixture'});
-    assert(ui.qr);assert(at('homeFrame').chips[2][0].includes('Нет файла'));
+    assert(ui.qr);assert(at('homeFrame').chips[2][0].includes('Нет данных'));
     await advance(2100);await answer(running);assert(!ui.qr);assert.strictEqual(at('linkText').text,'');
     await tap('action');assert.strictEqual(disconnected,1);assert.strictEqual(loggedOut,0);
     await answer({BackendState:'Stopped'});title('ОТКЛЮЧЕНО');
@@ -87,5 +92,5 @@ const capture=name=>{
     await answer({BackendState:'NeedsLogin'});assert.strictEqual(login,0);
     await advance(2100);await advance(6100);await answer(running);title('НЕТ ОТВЕТА');
     host.onHidden();await advance(8000);assert.strictEqual(waiting.length,0);
-    console.log('Tailscale 1.2.3: serial polling, old sessions, stale, time jump, QR, sign-out confirmation, GPU and 4 screens OK');
+    console.log('Tailscale 1.2.4: 6 Uplink states, unchanged lease, old sessions, time jump, QR, sign-out confirmation, GPU and 5 screens OK');
 })().catch(e=>{console.error(e);process.exitCode=1;});

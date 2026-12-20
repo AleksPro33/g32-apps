@@ -11,7 +11,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 APP = ROOT / 'apps/iteriodev_tailscale'
 OLD = 'iteriodev_tailscale@1.2.2'
-NEW = 'iteriodev_tailscale@1.2.3'
+NEW = 'iteriodev_tailscale@1.2.4'
 PIN = 'beb8b7ab0b23e2108e5e9b97a7be4957c7d035b43f0ee7818356f7ffd41ca681'
 
 
@@ -23,12 +23,17 @@ def swap(text, before, after):
 
 def client(text):
     text = text.replace('\r\n', '\n')
+    shared = (ROOT / 'apps/g32_lab/link-state.js').read_text()
+    decoder = shared.split('// BEGIN UPLINK DECODER\n')[1].split('// END UPLINK DECODER')[0]
     for start, end, source in (
             ('function readAll()', '// ---- screens', 'session.js'),
             ('const STATE =', '// ---- RHMI', 'view.js'),
             ("    screens.on('show'", '// ---- lifecycle', 'hooks.js')):
         section = text[text.index(start):text.index(end, text.index(start))]
-        text = swap(text, section, (HERE / source).read_text().rstrip() + '\n\n')
+        replacement = (HERE / source).read_text().rstrip() + '\n\n'
+        if source == 'view.js':
+            replacement = decoder + replacement
+        text = swap(text, section, replacement)
     text = swap(text, 'let armedAt = 0;\n', '')
     text = swap(text, "const online = () => !!(uplink && uplink.state === 'online');", '')
     text = swap(text, '    states: STATES,', "    states: STATES,\n    onHidden: hide,\n    onShutdown: hide,")
@@ -48,7 +53,7 @@ def layout(doc):
             if key in labels:
                 opts['text'] = labels.pop(key)
             if key == 'homeFrame':
-                opts.update(title='Личная сеть', sub='BMW G32 · Tailscale 1.2.3', chips=[])
+                opts.update(title='Личная сеть', sub='BMW G32 · Tailscale 1.2.4', chips=[])
             if key == 'renameFrame':
                 opts.update(title='Имя устройства', sub='', chips=[])
             if key == 'infoTable':

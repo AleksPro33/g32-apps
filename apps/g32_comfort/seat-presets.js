@@ -1,5 +1,5 @@
 'use strict';
-// Control socket of iteriodev-comfort 0.6.13 and 0.6.14. No local copy of saved positions
+// Older services can show slots and disable automation. No local copy of saved positions
 // is persisted. Reads never start a job. Only this client's recall can request STOP.
 const net=require('net');
 const {SOCKET,side,AXES}=require('./comfort-probe');
@@ -29,8 +29,9 @@ function read(state,seat){
         s.moving===undefined||s.job===undefined||s.jobSeat===undefined)throw Error('state');
     const ready=available(s,seat),both=owners.every(k=>available(s,k));
     // Original service has neither field. Never downgrade a partial reply.
-    const legacy=s.seatMemory===undefined&&s.stationary===undefined;
-    if(typeof state.parked!=='boolean'||(!legacy&&(s.seatMemory!==true||typeof s.stationary!=='boolean')))
+    const legacy=s.g32Guard!==1;
+    if(typeof state.parked!=='boolean'||(!legacy&&(s.seatMemory!==true||typeof s.stationary!=='boolean'||
+            typeof s.stopUnconfirmed!=='boolean')))
         throw Error('capabilities');
     return {s,auto,slots,ready,both,legacy,parked:state.parked&&(legacy||s.stationary)};
 }
@@ -65,13 +66,16 @@ function create(index,guard,changed,lock,parked){
     function parkingLost(){
         if((arm&&arm.full)||(held&&held.full))cancel();
     }
-    function reason(){
+    function reason(kind){
+        kind=kind||(held||arm||{}).kind;
         if(closed)return note;
         if(!sample||time()-last>550)return 'Ждём ответ Comfort';
         const {s,ready}=sample;
         const why=guard();
         if(why)return why;
+        if(kind==='auto'&&sample.auto&&s.job===null&&s.moving===null&&s.jobSeat===null)return '';
         if((held&&held.full||arm&&arm.full)&&!standing())return 'Нужны P и 0 км/ч';
+        if(s.stopUnconfirmed)return 'Остановка не подтверждена';
         if(s.failed!==null)return 'Проверьте привод';
         if(s.roomOut||s.pre.driver||s.pre.passenger)return 'Ожидается возврат кресла';
         if(!ready)return 'Нет данных положения';
@@ -89,21 +93,18 @@ function create(index,guard,changed,lock,parked){
     }
     function memoryOp(full){
         if(!sample)return null;
-        if(full)return standing()?'memory':null;
-        if(!sample.legacy)return 'seatMemory';
-        // The original passenger job has no steering-column step.
-        // Never call ordinary driver memory as a substitute for seatMemory.
-        return index===1?'memory':null;
+        return full&&standing()&&!sample.legacy?'memory':null;
     }
     function allowed(kind){
-        if(reason()||pending)return false;
+        if(reason(kind)||pending)return false;
         const {auto,slots,s,both}=sample;
         const full=held?held.full:arm?arm.full:standing();
         if((kind==='save'||kind==='recall')&&!memoryOp(full))return false;
         if(kind==='save')return slot>=0;
         if(kind==='recall')return slot>=0&&target(slots[slot],!index,s.wheel);
+        if(kind==='auto'&&auto)return true;
         if(!standing())return false;
-        // 0.6.13 has no reliable P check for unattended door moves.
+        // Old services do not protect all automatic moves.
         // Leave existing settings alone unless the user explicitly turns auto off.
         if(sample.legacy)return kind==='auto'&&auto;
         if(kind==='exit')return !auto;
@@ -118,7 +119,8 @@ function create(index,guard,changed,lock,parked){
             wheel:!!(s&&full&&!index&&s.wheel),auto:sample?sample.auto:null,
             exits:owners.map(k=>s?s.exit[k]:null),arm:arm&&arm.kind,
             save:allowed('save'),recall:allowed('recall'),exit:allowed('exit'),toggle:allowed('auto'),
-            message:why||message||note||'Проверьте свободное место перед движением'};
+            message:why||message||note||(sample&&sample.legacy?'Для автоматики нужен Comfort 0.6.15':
+                !full?'Нужны P и 0 км/ч':'Проверьте свободное место перед движением')};
     }
     function select(id){
         if(closed||pending||held)return;

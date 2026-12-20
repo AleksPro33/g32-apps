@@ -14,7 +14,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 APP = ROOT / 'apps/bimmervision'
 DIST = ROOT / 'dist'
-VERSION = '0.2.152'
+VERSION = '0.2.153'
 ORIGINAL = APP / 'bimmervision@0.2.151.tgz'
 TARGET = APP / ('bimmervision@' + VERSION + '.tgz')
 SOURCE_HASH = '5273650b614a13bb15e14bce285293a6588b1bdd84edd23c170bf787f57546e1'
@@ -50,6 +50,9 @@ def package_files(stage):
             modes[member.name] = member.mode
     subprocess.run(['patch', '-s', '-p1', '-F', '0', '-i', str(HERE / 'client.patch')],
                    cwd=stage, stdin=subprocess.DEVNULL, check=True)
+    subprocess.run(['patch', '-s', '-p1', '-F', '0', '-i', str(HERE / 'diagnostics.patch')],
+                   cwd=stage, stdin=subprocess.DEVNULL, check=True)
+    (stage / 'package/src/setup-state.js').write_bytes((HERE / 'setup-state.js').read_bytes())
     state = 'package/src/recorder-state.js'
     (stage / state).write_bytes((HERE / 'recorder-state.js').read_bytes())
     modes[state] = 0o644

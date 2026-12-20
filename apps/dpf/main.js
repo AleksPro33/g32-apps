@@ -34,6 +34,11 @@ mgu.run({
         ctx.hideButton('BTN_SETTINGS');
         const settingsCanvas = createSettingsCanvas(ctx.settings, ctx.spec.version, () => openPage('overview'));
         const distanceHistory = distanceRecord.create(ctx.dataDir, log);
+        const language = Language.start(ctx);
+        const local = (ru, en) => language() === 'ru' ? ru : en;
+        const serviceStatus = require('./service-status');
+        let lastVO = null;
+        let equipmentUsable = false;
         // Enable cluster messages only when VO confirms 6WB or Live Cockpit Professional (6U3).
         // An unresolved VO is a temporary state, not a reason to overwrite user preferences.
         ctx.settings.values.cluster6wbAvailable = false;
@@ -50,6 +55,7 @@ mgu.run({
         async function refreshClusterEquipment(force = false) {
             if (equipmentChecking || (!force && Date.now() - equipmentCheckedAt < 10000)) return false;
             equipmentChecking = true;
+            equipmentUsable = false;
             equipmentCheckedAt = Date.now();
             try {
                 let reloadOk = !force;
@@ -60,13 +66,17 @@ mgu.run({
                         log.warn('DPF Car Equipment reload: ' + (reloaded && reloaded.error || 'VO not yet available'));
                 }
                 const checked = await CarEquipment.check(['6WB', '6U3'], { timeout: 12000 });
+                if (!checked || checked.ok===false || !checked.results) throw Error('No VO response');
                 const sixWb = checked.results['6WB'];
                 const sixU3 = checked.results['6U3'];
                 const supported = sixWb === true || sixU3 === true;
                 const confirmed = [sixWb, sixU3].every(value => value === true || value === false);
-                ctx.settings.set('cluster6wbAvailable', supported);
-                // Keep automatic equipment detection silent in Settings.
-                if (force) ctx.settings.actionStatus.reloadEquipment = reloadOk ? '' : 'Equipment reload failed';
+                if(confirmed) lastVO = checked;
+                equipmentUsable = confirmed && supported && reloadOk && !checked.readFailed &&
+                    !checked.error && serviceStatus.validTime(checked.updatedAt);
+                ctx.settings.set('cluster6wbAvailable', equipmentUsable);
+                ctx.settings.actionStatus.reloadEquipment = serviceStatus.vo(local,
+                    confirmed ? checked : lastVO, !reloadOk || !confirmed && !!lastVO);
                 log.info('DPF Car Equipment VO: 6WB=' + sixWb + ', 6U3=' + sixU3);
                 if (!confirmed) scheduleEquipmentCheck();
                 else if (equipmentRetry) { clearTimeout(equipmentRetry); equipmentRetry = null; }
@@ -74,7 +84,7 @@ mgu.run({
             } catch (error) {
                 ctx.settings.set('cluster6wbAvailable', false);
                 log.warn('DPF Car Equipment 6WB: ' + String(error && error.message || error));
-                if (force) ctx.settings.actionStatus.reloadEquipment = 'Equipment read error';
+                ctx.settings.actionStatus.reloadEquipment = serviceStatus.vo(local,lastVO,true);
                 scheduleEquipmentCheck();
                 return false;
             } finally { equipmentChecking = false; }
@@ -97,9 +107,6 @@ mgu.run({
             });
         });
         refreshClusterEquipment().catch(error => log.warn('DPF Car Equipment: ' + error));
-
-        const language = Language.start(ctx);
-        const local = (ru, en) => language() === 'ru' ? ru : en;
 
         const link = new ReadOnlyDiag(ctx.signals, log, {
             gapMs: 50, busyMs: 500,
@@ -269,25 +276,33 @@ mgu.run({
             return request.raw >= 4 && request.raw <= 6 ? 'requested' : 'idle';
         }
 
+        const panelAllowed = () => equipmentUsable && !equipmentChecking && lastVO &&
+            serviceStatus.validTime(lastVO.updatedAt) && ctx.settings.values.cluster6wbAvailable === true;
         const clusterEnabled = () => !!(profile && profile.regeneration) &&
-            ctx.settings.values.cluster6wbAvailable === true && ctx.settings.get('regenCluster') === true;
+            panelAllowed() && ctx.settings.get('regenClusterPanel') === true;
         const indicator = regenMessage.createIndicator();
         let clusterTestStartedAt = null;
         ctx.settings.onAction('regenClusterTest', () => {
             // A visual preview must not depend on the DDE profile or regeneration state.
+            if (!panelAllowed()) return;
+            ctx.settings.actionStatus.regenClusterTest = local('Ожидание панели','Waiting for panel');
             clusterTestStartedAt = Date.now();
             log.info('DPF notification preview requested (DDE-independent)');
         });
         regenMessage.start(log, () => {
             const now = Date.now();
             const liveMessage = indicator(clusterEnabled() ? regenState(15000) : null, now);
+            if (!panelAllowed()) clusterTestStartedAt = null;
             if (clusterTestStartedAt !== null) {
                 const message = regenMessage.testMessage(now - clusterTestStartedAt);
                 if (message) return message;
                 clusterTestStartedAt = null;
             }
             return liveMessage;
-        });
+        }, result => {
+            ctx.settings.actionStatus.regenClusterTest = serviceStatus.panel(local,result);
+            if(result!=='ready') clusterTestStartedAt = null;
+        }, () => panelAllowed() && (clusterTestStartedAt!==null || clusterEnabled()));
 
         const rasterRuns = src => {
             const d = src.d, w = src.w, h = src.h;

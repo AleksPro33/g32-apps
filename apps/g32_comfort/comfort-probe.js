@@ -37,7 +37,15 @@ function side(seats, key) {
         }
     }
     if (Object.keys(pos).some(a => !own(drives,a))) return {state:'invalid'};
-    return {state:'ok',drives};
+    const samples={};
+    if(seats.g32Guard===1){
+        const times=(seats.sampleAt||{})[key]||{},errors=(seats.sampleError||{})[key]||{};
+        for(const code of axes){
+            const at=times[code];
+            samples[code]={at:Number.isSafeInteger(at)&&at>0&&at<=Date.now()?at:null,error:!!errors[code]};
+        }
+    }
+    return {state:'ok',drives,samples};
 }
 function decode(line) {
     const msg = JSON.parse(line);
@@ -49,7 +57,7 @@ function decode(line) {
         return {state:'invalid'};
     const sides = ['driver','passenger'].map(key => side(s,key));
     if (sides.every(d => d.state === 'invalid')) return {state:'invalid'};
-    const inhibit=s.failed?'fault':s.roomOut||(s.pre&&(s.pre.driver||s.pre.passenger))?'returning':null;
+    const inhibit=s.failed||s.stopUnconfirmed?'fault':s.roomOut||(s.pre&&(s.pre.driver||s.pre.passenger))?'returning':null;
     return {state:'snapshot',sides,inhibit,wheel:s.wheel === true,
         exitInfo:!!s.exit && (typeof s.exit.driver === 'boolean' || typeof s.exit.passenger === 'boolean')};
 }

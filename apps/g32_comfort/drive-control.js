@@ -13,7 +13,7 @@ const note={
     invalid:'Нет данных привода', fault:'Ошибка привода', changed:'Другая регулировка',
     timeout:'Нет ответа Comfort', stop:'Запрошена остановка', uncertain:'Остановка не подтверждена',
     released:'Касание отменено', limit:'Лимит удержания', idle:'', wait:'Удерживайте кнопку',
-    sent:'Команда отправлена', active:'Comfort сообщает о движении'
+    sent:'Команда отправлена', active:'Команда принята блоком', waiting:'Ждём ответ блока кресла', legacy:'Команда в Comfort'
 };
 function create(options){
     const {guard,changed}=options;
@@ -106,19 +106,26 @@ function create(options){
             if(!s.moving||s.moving.seat!==j.seat||s.moving.axis!==j.axis)return finish('changed',true);
         }
         if(typeof parked!=='boolean')return finish('invalid');
-        if(s.failed!==null)return finish('fault');
+        if(s.failed!==null||s.stopUnconfirmed)return finish('fault');
         let values;
         try{values=side(s,j.seat);}catch(_){return finish('invalid');}
         if(values.state!=='ok'||!Number.isInteger(values.drives[j.axis]))return finish('invalid');
         if(!check(j))return;
-        if(!j.sent)j.baseline=values.drives[j.axis];
+        const reading=values.samples[j.axis];
+        const good=s.g32Guard!==1||(reading&&reading.at&&!reading.error);
+        if(!j.sent){
+            j.baseline=good?values.drives[j.axis]:null;
+            j.at=reading&&reading.at;
+        }
         j.valid=true;
         if(j.sent){
-            if(values.drives[j.axis]!==j.baseline)j.shifted=true;
+            if(good&&j.baseline!==null&&(!reading||reading.at>j.at)&&values.drives[j.axis]!==j.baseline)j.shifted=true;
             if(!s.moving)return finish('released');
-            j.reported=true;
+            const phase=s.moving.phase;
+            if(phase==='accepted')j.reported=true;
             j.last=clock();
-            if(message!=='active'){message='active';changed();}
+            const status=phase==='pending'?'waiting':phase==='accepted'?'active':phase==='stopping'?'stop':'legacy';
+            if(message!==status){message=status;changed();}
         }
     }
     function press(index,axis,direction){

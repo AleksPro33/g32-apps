@@ -46,8 +46,12 @@ hu.ctx.canvas=(w,h)=>{
     last=[];
     return r;
 };
-load('kit/car-equipment').check=async()=>({results:{'6WB':false,'6U3':true}});
-load('regen-message').start=()=>{};
+const actions={}; hu.settings.onAction=(key,fn)=>{actions[key]=fn;};
+let equipment={ok:true,origin:'disk',cached:true,updatedAt:'2026-03-01T10:15:00Z',results:{'6WB':false,'6U3':true}};
+load('kit/car-equipment').check=async()=>equipment;
+load('kit/car-equipment').request=async()=>Object.assign({available:true,fresh:!equipment.readFailed},equipment);
+let report,allowed;
+load('regen-message').start=(log,read,notify,guard)=>{report=notify;allowed=guard;};
 load('distance-record').create=()=>({observe(){},scale(){return 700;}});
 load('kit/readonly-diag').ReadOnlyDiag=class {
     async init(){this.ready=this.available=true;}
@@ -86,6 +90,31 @@ async function run(){
         hu.start();
         await frame(unsupported?'unsupported':'overview');
         assert.deepStrictEqual(traces,[]);
+        assert(hu.settings.actionStatus.reloadEquipment.includes('Кэш'));
+        assert(hu.settings.actionStatus.reloadEquipment.includes('2026'));
+        assert.strictEqual(hu.settings.values.cluster6wbAvailable,true);
+        assert.strictEqual(allowed(),false,'previous enabled defaults are not consent');
+        actions.regenClusterTest();
+        assert.strictEqual(allowed(),true);
+        report('ready');assert(hu.settings.actionStatus.regenClusterTest.includes('не подтверждён'));
+        report('panel_busy');assert.strictEqual(allowed(),false);
+        equipment=Object.assign({},equipment,{readFailed:true,error:'timeout'});
+        actions.reloadEquipment();await tick();
+        assert.strictEqual(hu.settings.values.cluster6wbAvailable,false);
+        assert(hu.settings.actionStatus.reloadEquipment.includes('сбой'));
+        actions.regenClusterTest();assert.strictEqual(allowed(),false);
+        equipment=Object.assign({},equipment,{cached:false,origin:'session',readFailed:false,error:null});
+        actions.reloadEquipment();await tick();
+        assert.strictEqual(hu.settings.values.cluster6wbAvailable,true);
+        assert(hu.settings.actionStatus.reloadEquipment.includes('Прочитано'));
+        const status=load('service-status'),ru=(r,e)=>r;
+        assert(!status.validTime('invalid'));
+        assert(!status.validTime(new Date(Date.now()+60000).toISOString()));
+        assert(status.vo(ru,Object.assign({},equipment,{readFailed:true}),false).includes('Сбой'));
+        assert(status.vo(ru,Object.assign({},equipment,{error:'write'}),false).includes('Сбой записи'));
+        const panelPref=load('kit/app-spec.json').settings.find(s=>s.key==='regenClusterPanel');
+        assert.strictEqual(panelPref.default,false);
+        console.log('6U3 cache, manual failure, recovery, explicit panel preview and layer status OK');
         if(unsupported){
             assert(seen('F150  0F1FF0') && seen('Нет профиля'),last.join(' '));
             assert.strictEqual(ids.length,1);

@@ -46,9 +46,8 @@ function render() {
     const user=ts && ts.User && ts.User[self.UserID] || {};
     const fileAge=Number.isFinite(fileStamp)?Date.now()-fileStamp:Infinity;
     const route=uplink&&uplink.state;
-    const routeKnown=route==='online'||route==='offline';
-    const recent=fileAge>=0&&fileAge<30000;
-    const upText=!route?'Нет файла':!routeKnown?'Нет данных':!recent?'Старая запись':route==='online'?'В сети':'Вне сети';
+    const upText=uplinkLabel(route);
+    const changed=fileAge>=0&&Number.isFinite(fileAge)?' · изменено '+ago(fileAge)+' назад':'';
     const wait=busy || k==='starting'||pending;
     const currentMsg=msg && Date.now()>=msgAt && Date.now()-msgAt<=MSG_MS ? msg : '';
     const subtitle=armed()?'Повторное нажатие завершит сеанс Tailscale':
@@ -56,7 +55,7 @@ function render() {
     const answer=Number.isFinite(age(lastOK))?'Ответ '+ago(age(lastOK))+' назад':'Нет замера';
     const version=ts && typeof ts.Version==='string'?ts.Version.split('-')[0]:'';
     screens.set('homeFrame',{chips:[[version?'Служба '+version:'Служба · нет данных', 'dim'],
-            [answer,fresh()?'ok':'warn'],['Uplink · '+upText+(route?' · '+ago(fileAge):''),route==='online'&&recent?'ok':'warn']]})
+            [answer,fresh()?'ok':'warn'],['Uplink · '+upText,route==='online'?'dim':'warn']]})
         .set('stateText',{text:title.toUpperCase(),color})
         .set('stateSub',{text:subtitle})
         .set('infoTable',{rows:[['Устройство',tailnetName()||'--'],['Адрес',linked?addr:'--'],['Аккаунт',user.LoginName||'--']]})
@@ -78,7 +77,8 @@ function render() {
     } else if (qrFor) clearCode();
     if (linked) {
         screens.set('reach1',{text:'Служба Tailscale работает'})
-            .set('reach2',{text:'Последний ответ · '+ago(age(lastOK))})
-            .set('reach3',{text:'Uplink показывает последнее состояние интернета и возраст файла. Доступ с Mac и просмотр видео проверяются отдельно.'});
+            .set('reach2',{text:'Uplink · '+upText+changed})
+            .set('reach3',{text:route==='trust-needed'?'Разблокируйте iPhone и проверьте запрос доверия.':
+                'Получение адреса не подтверждает доступ в интернет. Связь с Mac и просмотр записей проверяются отдельно.'});
     }
 }

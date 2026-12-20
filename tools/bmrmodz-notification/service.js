@@ -33,38 +33,47 @@ function serve(options){
     const current=active;active=null;if(!current)return;
     current.timers.forEach(clearTimeout);
     if(!current.socket.destroyed){
-      try{current.socket.write(command({op:'drop',ref:1}));current.socket.end();}
+      try{if(current.layer)current.socket.write(command({op:'drop',ref:1}));current.socket.end();}
       catch(err){current.socket.destroy();}
       const forced=setTimeout(()=>current.socket.destroy(),1000);forced.unref();
       current.socket.once('close',()=>clearTimeout(forced));
     }
   }
-  function show(req,reply){
+  function show(req,reply,client){
     if(active)return reply({ok:false,error:'busy'});
     const error=valid(req);if(error)return reply({ok:false,error});
+    if(req.panelConsent!==true)return reply({ok:false,error:'panel_consent_required'});
     const pixels=Buffer.from(req.rgba,'base64');
     if(pixels.length!==WIDTH*HEIGHT*4)return reply({ok:false,error:'Invalid decoded frame'});
     const socket=net.createConnection(renderer),session={socket,timers:[],replied:false,frame:0};
     active=session;
     function respond(value){if(!session.replied){session.replied=true;reply(value);}}
     function after(ms,fn){const timer=setTimeout(fn,ms);timer.unref();session.timers.push(timer);}
-    function draw(data){
-      if(active!==session||socket.destroyed)return;
-      session.frame=(session.frame+1)>>>0;socket.write(frame(data,session.frame));
+    // ID7 proto 1. No ownership claim until hello and an idle panel are both confirmed.
+    let hello=false,targetOK=false,layerOK=false,flushed=false,buf=Buffer.alloc(0);
+    function fail(error){
+      if(active!==session)return;
+      respond({ok:false,error});release();
     }
-    const deadline=setTimeout(()=>{
-      respond({ok:false,error:'Renderer timeout'});if(active===session)release();
-    },3000);
+    const deadline=setTimeout(()=>fail('renderer_timeout'),options.timeoutMs||3000);
     deadline.unref();session.timers.push(deadline);
-    socket.once('connect',()=>{
-      clearTimeout(deadline);if(active!==session)return socket.destroy();
-      socket.write(command({op:'hello',app:'bmrmodz-notification',proto:1}));
-      socket.write(command({op:'layer',ref:1,kind:'image',target:'panel',class:'overlay',
-        x:745,y:539,w:WIDTH,h:HEIGHT,iw:WIDTH,ih:HEIGHT,exclusive:0,contend:0}));
+    function draw(data,cb){
+      if(active!==session||socket.destroyed)return;
+      if(socket.writableLength>MAX_REQUEST||socket.bufferSize>MAX_REQUEST)return fail('renderer_blocked');
+      socket.write(frame(data,++session.frame),err=>{
+        if(err)return fail('renderer_write');
+        if(active===session&&cb)cb();
+      });
+    }
+    function confirm(){
+      if(active!==session||session.replied||!targetOK||!layerOK||!flushed)return;
+      clearTimeout(deadline);
+      // A renderer event is not a physical display acknowledgement.
+      respond({ok:true,status:'renderer_layer_ready',target:'kombi',displayConfirmed:false});
       const transparent=Buffer.alloc(pixels.length);
       for(let i=0;i<req.repeat;i++){
         const start=i*(req.durationMs+req.repeatIntervalMs);
-        after(start,()=>draw(pixels));
+        if(i)after(start,()=>draw(pixels));
         if(req.blinkMs){
           for(let offset=req.blinkMs;offset<req.durationMs;offset+=req.blinkMs)
             after(start+offset,((on)=>()=>draw(on?pixels:transparent))(Math.floor(offset/req.blinkMs)%2===0));
@@ -73,16 +82,56 @@ function serve(options){
       }
       const total=req.repeat*req.durationMs+(req.repeat-1)*req.repeatIntervalMs;
       after(total,()=>{if(active===session)release();});
-      respond({ok:true,status:'sent_to_renderer',target:'kombi'});
+    }
+    function event(e){
+      if(!e||typeof e.ev!=='string')return fail('renderer_protocol');
+      if(e.ev==='quarantine'||e.ev==='error')return fail('renderer_refused');
+      if(e.ev==='hello'){
+        if(hello||e.proto!==1||e.backend!=='id7'||typeof e.targets!=='string'||
+           e.targets.split(',').indexOf('panel:1920x720')<0)return fail('unsupported_panel');
+        hello=true;return;
+      }
+      if(e.ev==='target'&&e.target==='panel'){
+        if(!hello||!['none','us'].includes(e.holder))return fail('panel_busy');
+        if(!session.layer){
+          if(!((e.state==='idle'&&e.holder==='none')||(e.state==='lingering'&&e.holder==='us')))
+            return fail('panel_busy');
+          session.layer=true;
+          socket.write(command({op:'layer',ref:1,kind:'image',target:'panel',class:'overlay',
+            x:745,y:539,w:WIDTH,h:HEIGHT,iw:WIDTH,ih:HEIGHT,exclusive:0,contend:0}));
+          draw(pixels,()=>{flushed=true;confirm();});
+          return;
+        }
+        targetOK=e.state==='shown'&&e.holder==='us'&&e.rendering==='verified';
+        if(!targetOK&&(session.replied||!(e.state==='acquiring'||
+           (e.state==='shown'&&e.rendering==='checking'))))return fail('panel_unavailable');
+      }else if(e.ev==='layer'&&e.ref===1){
+        if(!session.layer)return fail('renderer_protocol');
+        layerOK=e.state==='shown';
+        if(!layerOK&&(session.replied||!['stalled','waiting'].includes(e.state)))return fail('layer_refused');
+      }
+    }
+    socket.once('connect',()=>{
+      if(active!==session)return socket.destroy();
+      socket.write(command({op:'hello',app:'bmrmodz-notification',proto:1}));
     });
-    socket.on('data',()=>{});
-    socket.once('error',err=>{
-      respond({ok:false,error:'Renderer unavailable: '+(err.code||err.message)});
-      if(active===session)release();
+    socket.on('data',chunk=>{
+      buf=Buffer.concat([buf,chunk]);
+      while(active===session&&buf.length>=4){
+        const n=buf.readUInt32LE(0);
+        if(n<3||n>MAX_REQUEST)return fail('renderer_protocol');
+        if(buf.length<4+n)break;
+        if(buf[4]!==0x4a)return fail('renderer_protocol');
+        let data;
+        try{data=JSON.parse(buf.toString('utf8',5,4+n));}catch(_){return fail('renderer_protocol');}
+        buf=buf.slice(4+n);
+        event(data);
+      }
+      confirm();
     });
-    socket.once('close',()=>{
-      if(active===session){respond({ok:false,error:'Renderer disconnected'});release();}
-    });
+    client.once('close',()=>{if(!session.replied)fail('cancelled');});
+    socket.on('error',()=>fail('renderer_unavailable'));
+    socket.once('close',()=>fail('renderer_disconnected'));
   }
   try{fs.mkdirSync(path.dirname(target));}catch(err){if(err.code!=='EEXIST')throw err;}
   try{fs.unlinkSync(target);}catch(err){if(err.code!=='ENOENT')throw err;}
@@ -96,7 +145,7 @@ function serve(options){
       catch(err){client.end(JSON.stringify({ok:false,error:'Invalid JSON'})+'\n');return;}
       const reply=value=>{if(!client.destroyed)client.end(JSON.stringify(value)+'\n');};
       if(req&&req.op==='status')return reply({ok:true,active:!!active,target:'kombi',hudSupported:false});
-      show(req,reply);
+      show(req,reply,client);
     });
     client.on('error',()=>{});
   });

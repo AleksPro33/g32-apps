@@ -16,12 +16,25 @@ function disarm() {
     saveMode.driver = saveMode.passenger = false;
 }
 function resetInput(stop) {
+    if (stop && ownJob) send({op:'stop'});
+    ownJob = null;
     disarm();
     recall = pending = pendingJob = null;
     note = '';
     jogEnd(stop);
 }
-const fresh = () => !!tool && age(seen) < 2000;
+const fresh = () => !!tool && age(seen) < 900;
+let ownJob = null;
+function guarded(t) {
+    return !!t && t.parked === true && t.seats.g32Guard === 1 &&
+        t.seats.stationary === true && t.seats.stopUnconfirmed === false;
+}
+function requestJob(q) {
+    if (!fresh() || !guarded(tool) || ownJob || !send(q)) return false;
+    pendingJob = stamp();
+    ownJob = {kind:q.op==='returnExit'?'back':q.op, seat:q.seat || 'passenger', seen:false};
+    return true;
+}
 const active = () => !asleep && !unfocused && !disconnected && screens && screens.st && !screens.paused;
 const object = v => !!v && typeof v === 'object' && !Array.isArray(v);
 const flag = v => typeof v === 'boolean';
@@ -64,13 +77,20 @@ function signature(s, seat) {
     return JSON.stringify([s.memories[seat], s.axes[seat], s.exit[seat], s.wheel]);
 }
 function available(s) {
-    return !s.failed && !s.roomOut && !s.pre.driver && !s.pre.passenger;
+    return !s.failed && !s.stopUnconfirmed && !s.roomOut && !s.pre.driver && !s.pre.passenger;
 }
 function accept(t) {
     if (!valid(t)) { invalidate('Неверные данные Comfort', true); return; }
     if (tool && !fresh()) invalidate('Ответ Comfort устарел', true);
     const s = t.seats;
     tool = t; seen = stamp();
+    if (ownJob) {
+        if (s.job && (s.job !== ownJob.kind || s.jobSeat !== ownJob.seat)) ownJob = null;
+        else if (!s.job && ownJob.seen) ownJob = null;
+        else if (!guarded(t)) {
+            resetInput(true); feedback('Потеря P или скорости · запрошен стоп');
+        } else if (s.job) ownJob.seen = true;
+    }
     // STOP is global. Never send it on release of a control replaced by another job.
     if (conflict(s)) jogEnd(false);
     if (held && (!available(s) || !s.axes[held.seat].includes(held.axis))) jogEnd(true);
@@ -90,7 +110,7 @@ function maintain() {
     if (tool && !fresh()) invalidate('Ответ Comfort устарел', true);
     else if (armed && age(armed.at) >= 10000) { disarm(); feedback('Время записи истекло'); render(); }
     else if (pending && age(pending.at) >= 3000) { pending = null; feedback('Запись не подтверждена'); render(); }
-    else if (pendingJob && age(pendingJob) >= RECALL_MS) { pendingJob = null; recall = null; feedback('Нет подтверждения операции'); render(); }
+    else if (pendingJob && age(pendingJob) >= RECALL_MS) { resetInput(true); feedback('Нет подтверждения · запрошен стоп'); render(); }
     else if (note && age(noteAt) >= 3500) { note = ''; render(); }
 }
 function connect() {
@@ -121,7 +141,7 @@ function connect() {
 function jogStart(seat, axis, dir) {
     if (held || armed || pending || pendingJob || !fresh() || !active()) return;
     const s = tool.seats;
-    if (!available(s) || conflict(s) || !s.axes[seat].includes(axis)) return;
+    if (ownJob || !available(s) || conflict(s) || !s.axes[seat].includes(axis)) return;
     const q = {op:'jog', seat, axis, dir};
     function repeat() {
         if (!held || !active() || !fresh() || age(held.at) >= HOLD_MAX_MS) return jogEnd(true);

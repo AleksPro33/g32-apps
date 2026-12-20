@@ -1,6 +1,6 @@
 # Car Equipment — BMRMODZ HU Tool
 
-**Version:** 0.1.4 · **iDrive 7 MGU** · **Persistent VO cache**
+**Version** 0.1.6 · **iDrive 7 MGU** · **Persistent VO cache**
 
 Car Equipment is a background HU Tool that provides a shared read-only BMW Vehicle Order (FA/VO) equipment-check API to **OSA, DPF Monitor**, and other BMRMODZ applications. A client may ask once for a single option or an entire list, and receive yes / no / waiting. Car Equipment does not render on the instrument cluster or HUD.
 
@@ -46,7 +46,7 @@ Example reply from a *successfully read and validated* VO (illustrative, not a m
 
 If VO cannot be read or validated, requested items return `"waiting"` (never `false`). Every key is echoed as requested; case-insensitive 3-character BMW SA codes are supported. Aliases: `hud` -> `610`, `digital_cluster` -> `6WB`, `live_cockpit_professional` -> `6U3`.
 
-Other operations: `{"op":"status"}`, `{"op":"reload"}` and the backward-compatible alias `{"op":"refresh"}`. At service startup, the tool reads VO **once only if no valid saved cache exists**. Every ordinary `check` is cache-only; after an initial read failure it returns `waiting` immediately; the Tool retries once after 10 seconds, again after 10 seconds, then every 60 seconds until the full VO is successfully read. A new scan occurs only on the explicit `reload`/`refresh` operation, which replaces the cache atomically on success and preserves the last known codes if it fails. Replies include `cached: true` if loaded from disk. The cache belongs to this head unit. UI reload buttons in other applications will be incorporated during their future updates; the existing Climate Comfort manual action continues to use the `refresh` alias.
+Other operations: `{"op":"status"}`, `{"op":"reload"}` and the backward-compatible alias `{"op":"refresh"}`. At service startup, the tool reads VO **once only if no valid saved cache exists**. Every ordinary `check` is cache-only; after an initial read failure it returns `waiting` immediately; the Tool retries once after 10 seconds, again after 10 seconds, then every 60 seconds until the full VO is successfully read. A new scan occurs only on the explicit `reload`/`refresh` operation, which replaces the cache atomically on success and preserves the last known codes if it fails. Replies include `cached: true` for data restored from disk and for a previous result retained after a failed read in the current session. `origin` describes where the last good data came from (disk, session or none). `updatedAt` dates that result. `attemptedAt` and `readFailed` describe the current session. A successful read with a cache write failure is reported separately via `error` and `readFailed: false`. The cache belongs to this head unit. UI reload buttons in other applications will be incorporated during their future updates; the existing Climate Comfort manual action continues to use the `refresh` alias.
 
 **Equipment != feature permission:** a HUD option in FA does **not** prove that the app has a functioning renderer or is allowed to write to HUD. OSA/DPF must separately check actual rendering capability.
 

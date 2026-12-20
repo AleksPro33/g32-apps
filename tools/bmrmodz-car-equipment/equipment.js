@@ -12,7 +12,7 @@ class Equipment {
   constructor(link,options) {
     this.link=link;this.codes=null;this.error='Not loaded';this.updatedAt=null;this.pending=null;this.attemptedAt=0;
     this.cacheFile=options&&options.cacheFile===null?null:(options&&options.cacheFile||DEFAULT_CACHE);
-    this.cached=false;
+    this.cached=false;this.origin='none';this.readFailed=false;
     this.loadCache();
   }
   loadCache(){
@@ -28,10 +28,11 @@ class Equipment {
          typeof saved.updatedAt!=='string'||!Number.isFinite(Date.parse(saved.updatedAt))||
          Date.parse(saved.updatedAt)>Date.now()+60000)throw new Error('Invalid cached vehicle order');
       this.codes=new Set(saved.codes);this.updatedAt=saved.updatedAt;this.cached=true;this.error=null;
+      this.origin='disk';
       if(source!==this.cacheFile)this.saveCache();
       return true;
     }catch(e){
-      this.codes=null;this.updatedAt=null;this.cached=false;
+      this.codes=null;this.updatedAt=null;this.cached=false;this.origin='none';
       if(e.code!=='ENOENT')this.error='Cache ignored: '+String(e.message||e);
       return false;
     }
@@ -56,22 +57,28 @@ class Equipment {
       const result=await readVehicleOrder(this.link);
       if(result.codes){
         this.codes=result.codes;this.error=null;this.updatedAt=new Date().toISOString();this.cached=false;fresh=true;
-        this.saveCache();
+        this.origin='session';this.saveCache();
       }else{
         // On transient failures keep the last known VO instead of hammering ECUs.
         // Clients are told if the data is cached, never silently label it live.
         this.error=result.error||'Vehicle order unavailable';
       }
     }catch(e){this.error=String(e&&e.message||e);}
+    this.readFailed=!fresh;
+    if(!fresh&&this.codes)this.cached=true;
     return Object.assign(this.summary(),{fresh});})().then(value=>{this.pending=null;return value;},error=>{this.pending=null;throw error;});
     return this.pending;
   }
-  summary(){return {available:!!this.codes,cached:this.cached,source:'vehicle_order',updatedAt:this.updatedAt,error:this.error};}
+  summary(){
+    return {available:!!this.codes,cached:this.cached,origin:this.origin,readFailed:this.readFailed,
+      attemptedAt:this.attemptedAt?new Date(this.attemptedAt).toISOString():null,
+      source:'vehicle_order',updatedAt:this.updatedAt,error:this.error};
+  }
   check(requested){
     if(!Array.isArray(requested)||requested.length>128)return {ok:false,error:'Expected array of at most 128 equipment codes'};
     const result={};for(const item of requested){const code=normalize(item);if(!code)return {ok:false,error:'Invalid equipment code: '+String(item)};
       result[item]=status(code,this.codes);}
-    return {ok:true,results:result,cached:this.cached,source:'vehicle_order',updatedAt:this.updatedAt,error:this.error};
+    return Object.assign({ok:true,results:result},this.summary());
   }
 }
 module.exports={Equipment,normalize,status,DEFAULT_CACHE,LEGACY_CACHE};

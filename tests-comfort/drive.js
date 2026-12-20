@@ -132,7 +132,7 @@ function feedbackBench(){
         assert.strictEqual(c.status().feedback.outcome,flags.failed?'fault':'returning');
         assert.deepStrictEqual(b.socket.frames,[]);
     }
-    for(const mode of ['short','early','initial','silent','noMotion','reported','changed','lost']){
+    for(const mode of ['short','early','initial','silent','noMotion','reported','changed','stopping','badSample','lost']){
         const b=bench(),c=b.control,m=payload(),s=m.state.seats;
         assert(c.press(1,'SHV',1));
         if(mode!=='initial'&&mode!=='early')b.socket.data(m);
@@ -142,8 +142,9 @@ function feedbackBench(){
             b.advance(180);
             if(mode==='silent')b.advance(400);
             if(mode==='lost')b.socket.destroy();
-            if(mode==='reported'||mode==='changed'){
-                s.moving={seat:'passenger',axis:'SHV'};
+            if(['reported','changed','stopping','badSample'].includes(mode)){
+                s.moving={seat:'passenger',axis:'SHV',phase:mode==='stopping'?'stopping':'accepted'};
+                if(mode==='badSample'){s.g32Guard=1;s.sampleError={passenger:{SHV:true}};s.pos.passenger.SHV++;}
                 if(mode==='changed')s.pos.passenger.SHV++;
                 else s.pos.driver.SHV++;
                 b.socket.data(m);
@@ -154,6 +155,7 @@ function feedbackBench(){
         assert.strictEqual(f.index,1);assert.strictEqual(f.axis,'SHV');
         const expected={short:'Короткое касание',early:'Отпущено до ответа',initial:'Comfort не ответил',
             silent:'Нет ответа после команды',noMotion:'Движение не подтверждено',
+            stopping:'Движение не подтверждено',badSample:'Движение заявлено',
             reported:'Движение заявлено',changed:'Показание датчика изменилось',lost:'Связь с Comfort потеряна'};
         assert(f.text.startsWith(expected[mode]),mode);
         assert.strictEqual(state.blocked,mode==='silent'||mode==='lost');
@@ -194,7 +196,7 @@ async function uiBench(){
             const cv=new Canvas(1600,520).clear('#070e18');
             play(r.words(),cv);
             cv.fillRect(0,0,1600,36,'#18314f');
-            cv.text('СТЕНД   ·   КОМФОРТ G32   /   0.9.0',62,26,23,'#78caff',{font:'label',literal:true});
+            cv.text('СТЕНД   ·   КОМФОРТ G32   /   0.9.1',62,26,23,'#78caff',{font:'label',literal:true});
             cv.text('Имитатор Comfort    ·    Без автомобиля',1538,26,23,'#ffca87',{font:'label',literal:true,align:'right'});
             fs.writeFileSync(path.join(gallery,file+'.png'),cv.png());
         }

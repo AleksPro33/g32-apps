@@ -56,7 +56,7 @@ function createIndicator() {
     };
 }
 
-function start(log, getMessage) {
+function start(log, getMessage, report, allowed) {
     let lastKey = null;
     let lastShownAt = -Infinity;
     let sequence = 0;
@@ -79,21 +79,28 @@ function start(log, getMessage) {
             { text: translated, color: message.colour }
         ];
         function send(attempt) {
-            if (event !== sequence) return; // A newer regeneration event supersedes retries.
+            if (event !== sequence || !allowed || !allowed()) return;
             // Catch synchronous rendering exceptions as well as transport failures.
             Promise.resolve().then(() => notification.show('dpf', segments,
-                { durationMs, blinkMs, repeat: 1, repeatIntervalMs: 0 }))
+                { durationMs, blinkMs, repeat: 1, repeatIntervalMs: 0, panelConsent:true }))
                 .then(result => {
-                    if (result && result.ok) {
-                        if (attempt === 0) log.info('DPF Notification Tool accepted: ' + translated);
+                    if (event !== sequence) return;
+                    if (result && result.ok && result.status==='renderer_layer_ready') {
+                        log.info('DPF layer ready, display unconfirmed: ' + translated);
+                        report('ready');
                         return;
                     }
                     if (result && result.error === 'busy' && attempt < 5) {
                         const timer = setTimeout(() => send(attempt + 1), 150);
                         timer.unref();
-                    } else log.warn('DPF Notification Tool: ' + (result && result.error || 'no response'));
-                }).catch(error => log.warn('DPF Notification Tool send/render failed: ' +
-                    String(error && error.message || error)));
+                    } else {
+                        report(result && result.error || 'unknown');
+                        log.warn('DPF Notification Tool: ' + (result && result.error || 'no confirmation'));
+                    }
+                }).catch(error => {
+                    if(event===sequence)report('no_service');
+                    log.warn('DPF Notification Tool send/render failed: ' + String(error && error.message || error));
+                });
         }
         send(0);
     }

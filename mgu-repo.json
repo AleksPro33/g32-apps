@@ -6,7 +6,7 @@
       "kind": "app",
       "title": "G32 Light",
       "description": "Подсветка салона, поворотники, стробоскоп и шесть сценариев фар с предпросмотром",
-      "version": "2.10.3",
+      "version": "2.10.4",
       "path": "apps/ambient_config",
       "manifest": "app.json",
       "icon": "icon.png",
@@ -241,7 +241,7 @@
       "kind": "app",
       "title": "Сажевый фильтр",
       "description": "Состояние сажевого фильтра B57: сажа, зола, статус и пробег между прожигами",
-      "version": "0.1.78",
+      "version": "0.1.79",
       "path": "apps/dpf",
       "manifest": "app.json",
       "icon": "icon.png",
@@ -269,8 +269,8 @@
       "requires": {
         "idrive7-renderd": "2.1.19",
         "mgu-inputgate": "1.2.1",
-        "bmrmodz-car-equipment": "0.1.5",
-        "bmrmodz-notification": "0.1.1"
+        "bmrmodz-car-equipment": "0.1.6",
+        "bmrmodz-notification": "0.1.2"
       }
     },
     {
@@ -381,7 +381,7 @@
       "kind": "app",
       "title": "Сиденья",
       "description": "Управление передними сиденьями с экрана: память, лёгкий выход и режим «Джентльмен»",
-      "version": "1.6.9",
+      "version": "1.6.10",
       "path": "apps/iteriodev_seats",
       "manifest": "app.json",
       "icon": "icon.png",
@@ -394,7 +394,7 @@
         "shared": [
           "tools/prebuilt.js"
         ],
-        "output": "apps/iteriodev_seats/iteriodev_seats@1.6.9.tgz"
+        "output": "apps/iteriodev_seats/iteriodev_seats@1.6.10.tgz"
       },
       "requires": {
         "iteriodev-comfort": "0.6.13",
@@ -406,7 +406,7 @@
       "kind": "app",
       "title": "Регистратор",
       "description": "Непрерывная запись со штатных 4 камер 360° на USB-флешку и защита роликов по сигналу",
-      "version": "0.2.152",
+      "version": "0.2.153",
       "path": "apps/bimmervision",
       "manifest": "app.json",
       "icon": "icon.png",
@@ -418,10 +418,10 @@
         "shared": [
           "tools/prebuilt.js"
         ],
-        "output": "apps/bimmervision/bimmervision@0.2.152.tgz"
+        "output": "apps/bimmervision/bimmervision@0.2.153.tgz"
       },
       "requires": {
-        "bimmervision-recorder": "0.2.130"
+        "bimmervision-recorder": "0.2.131"
       }
     },
     {
@@ -429,7 +429,7 @@
       "kind": "app",
       "title": "Tailscale",
       "description": "Подключение головного устройства к вашей приватной сети Tailscale (вход по QR-коду с телефона)",
-      "version": "1.2.3",
+      "version": "1.2.4",
       "path": "apps/iteriodev_tailscale",
       "manifest": "app.json",
       "icon": "icon.png",
@@ -446,15 +446,15 @@
         "shared": [
           "tools/prebuilt.js"
         ],
-        "output": "apps/iteriodev_tailscale/iteriodev_tailscale@1.2.3.tgz"
+        "output": "apps/iteriodev_tailscale/iteriodev_tailscale@1.2.4.tgz"
       }
     },
     {
       "id": "g32_lab",
       "kind": "app",
       "title": "G32 Lab",
-      "description": "Запись поездок по выбору владельца, карта сигналов BMW и проверка кнопок. Только чтение.",
-      "version": "0.2.1",
+      "description": "Моя G32 · версии и связь со службами, сигналы BMW, проверка кнопок и локальный журнал поездок по выбору владельца.",
+      "version": "0.3.0",
       "path": "apps/g32_lab",
       "manifest": "app.json",
       "icon": "icon.png",
@@ -491,8 +491,8 @@
       "id": "g32_comfort",
       "kind": "app",
       "title": "Комфорт G32",
-      "description": "Подогрев четырёх мест, проверка касаний и обратная связь. Задний ряд только для чтения. С Comfort 0.6.13 память водителя доступна только в P при 0 км/ч.",
-      "version": "0.9.0",
+      "description": "Климат четырёх мест, приводы и общая память. Задний ряд только для чтения. Автоматика требует Comfort 0.6.15, P и 0 км/ч.",
+      "version": "0.9.1",
       "path": "apps/g32_comfort",
       "manifest": "app.json",
       "icon": "icon.png",
@@ -531,7 +531,7 @@
       "kind": "app",
       "title": "G32 Maps",
       "description": "Карта на приборке и HUD для ID7. Поддержка 0.17.1 и 0.18.5 с защитой карточки CarPlay. Для обрезки и профилей на HUD нужна служба с поддержкой G32.",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "path": "apps/g32_maps",
       "manifest": "app.json",
       "icon": "icon.png",

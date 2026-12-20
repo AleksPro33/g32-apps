@@ -1,7 +1,7 @@
 {
   "id": "bimmervision-recorder",
   "kind": "tool",
-  "version": "0.2.130",
+  "version": "0.2.131",
   "title": "BimmerVision Recorder",
   "description": "Required recorder service for BimmerVision. Sets up this car automatically; never includes another car’s credentials.",
   "optional": true,
@@ -146,7 +146,7 @@
     {
       "path": "bootstrap.js",
       "mode": "0644",
-      "sha256": "5f7fdf6873c1731b21eeb466c5dd73d4aec2d8f353047b4b138446dc05001413",
+      "sha256": "3a5e868c6c7c31ea5a8e8f05119f255ddedd875acc007f1722aa1c1be0aa5928",
       "from": "files/bootstrap.js"
     },
     {
@@ -236,7 +236,7 @@
     {
       "path": "main.js",
       "mode": "0644",
-      "sha256": "9d84b33272bb140b62cfc1d09eddd5205a0bc19d29a31f4c716eae4504c2d780",
+      "sha256": "5c67252e761943231b0a656ac89ce666be941ff1058d7c01178768b88421ded9",
       "from": "files/main.js"
     },
     {
@@ -848,7 +848,7 @@
     {
       "path": "tailscale-access.js",
       "mode": "0644",
-      "sha256": "5d80a4479108d13a10db01dea6b12ae1db1161af119eb7b1b39e9e84512d053c",
+      "sha256": "c1ced99548b43ae5b3e7214855d49993673f0b10bda708d6e1a8b1d97a28e196",
       "from": "files/tailscale-access.js"
     },
     {
@@ -884,7 +884,7 @@
     {
       "path": "version.json",
       "mode": "0644",
-      "sha256": "a0329da752089657f0bccff9a06bed2f1b82cbbb9dc6a32834c08d88a641d746",
+      "sha256": "731b9d6e912f1014772403028c04afee3998ad32b53c7b879087f9be87cfa53a",
       "from": "files/version.json"
     }
   ],

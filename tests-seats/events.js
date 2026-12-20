@@ -20,27 +20,31 @@ function record(seat, key) {
     render();
 }
 function onEvent(name) {
-    if (!active() || screens.st.name !== 'seats' || !fresh()) return;
+    if (!active() || screens.st.name !== 'seats') return;
     const m = /^([dp])(Mem[012]|Save|Exit)$/.exec(name);
     if (!m && name !== 'gentleman') return;
     const seat = m ? SEAT(m[1]) : 'passenger', key = m ? m[2] : name;
+    if (busyJob() || ownJob) return stopJob();
+    if (!fresh() || tool.seats.stopUnconfirmed) return;
     const s = tool.seats;
-    if (busyJob()) return stopJob();
     if (held || pending || pendingJob || s.failed || s.moving || !hallOf(seat) || !axesOf(seat).length) return;
     if (key === 'gentleman') {
         if (armed || !tool.parked || s.pre.driver || s.pre.passenger) return;
-        if (send({op:'gentleman'})) pendingJob = stamp();
+        requestJob({op:'gentleman'});
+        return;
+    }
+    if (key === 'Exit' && s.pre[seat] && !armed && !tool.settings.easyExit) {
+        requestJob({op:'returnExit',seat});
         return;
     }
     if (!available(s)) return;
     if (armed || key === 'Save') return record(seat,key);
     if (key === 'Exit') {
-        if (s.exit[seat] && tool.parked && s.stationary !== false && send({op:'exit',seat})) pendingJob = stamp();
+        if (s.exit[seat]) requestJob({op:'exit',seat});
         return;
     }
     const slot = Number(key.slice(-1));
-    if (s.memories[seat][slot] && send({op:'memory',seat,slot,save:false})) {
-        pendingJob = stamp();
+    if (s.memories[seat][slot] && requestJob({op:'memory',seat,slot,save:false})) {
         recall = {seat,slot,t:Date.now()};
         render();
     }
@@ -56,8 +60,12 @@ function onChange(name, o) {
     }
     if (screens.st.name === 'settings') {
         if (name === 'sideRow' && [0,1].includes(o.sel)) return setSide(o.sel === 1 ? 'right' : 'left');
-        if (name === 'exitRow' && fresh() && [0,1].includes(o.sel) && !busyJob() && !tool.seats.moving)
-            send({op:'set',settings:{easyExit:o.sel === 1}});
+        if (name === 'exitRow' && fresh() && [0,1].includes(o.sel) && !busyJob() && !ownJob && !tool.seats.moving) {
+            if (o.sel === 0 || (guarded(tool) && available(tool.seats) &&
+                    SIDES.every(k=>tool.seats.exit[k] && tool.seats.hall[k])))
+                send({op:'set',settings:{easyExit:o.sel === 1}});
+            render();
+        }
         return null;
     }
     const m = /^([dp])(Fore|Height|Tilt|Head|BackUp|BackDown)$/.exec(name);
@@ -71,7 +79,7 @@ function onChange(name, o) {
         return null;
     }
     if (!fresh() || !axesOf(seat).includes(axis)) return null;
-    if (busyJob()) return stopJob();
+    if (busyJob() || ownJob) return stopJob();
     const dir = PILL[k] ? (o.pressed === 'a' ? 1 : -1) : ROUND[k][1];
     jogStart(seat,axis,dir);
     return null;

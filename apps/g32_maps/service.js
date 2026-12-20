@@ -3,6 +3,15 @@
 // waze-on-cluster 0.17.1 and 0.18.5. Both endpoints send their initial status on
 // connection. Applying a change and saving the confirmed geometry are separate.
 const net = require('net');
+const fs = require('fs');
+// Package selected by Deploy. It can differ from the still-running process.
+function installed(io) {
+    try {
+        const c = JSON.parse((io||fs).readFileSync('/var/opt/waze-on-cluster/current/component.json','utf8'));
+        return c.id==='waze-on-cluster' && typeof c.version==='string' &&
+            /^\d{1,4}\.\d{1,4}\.\d{1,6}$/.test(c.version) ? c.version : null;
+    } catch (_) { return null; }
+}
 const profile = require('./hud-profile');
 const PATH = '/dev/shm/waze-on-cluster/';
 const TIMEOUT = 3000;
@@ -40,7 +49,7 @@ function create(notify) {
     const state = {
         ready:false, busy:false, patchReady:false, checking:false, canSave:false, error:'', hud:0, cluster:0, width:0, x:0, y:0,
         card:'off', carplayCard:false, theme:null, state:'', hudState:'', hosted:false, bmwRoute:false, cardBlocked:'',
-        g32_hud:null, g32_ready:0
+        g32_hud:null, g32_ready:0, packageVersion:null
     };
     const channels = { ctl:null, patch:null };
     let pending = null;
@@ -202,6 +211,7 @@ function create(notify) {
     }
     function open() {
         if (channels.ctl || pending) return;
+        state.packageVersion = installed();
         state.error = '';
         connect('ctl');
         if (channels.ctl) connect('patch');
@@ -282,4 +292,4 @@ function create(notify) {
     return { open:open, close:close, read:read, apply:apply, save:save };
 }
 
-module.exports = { create:create };
+module.exports = { create:create, installed:installed };

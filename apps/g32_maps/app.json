@@ -2,7 +2,7 @@
   "id": "g32_maps",
   "title": "G32 Maps",
   "description": "Карта на приборке и HUD для ID7. Поддержка 0.17.1 и 0.18.5 с защитой карточки CarPlay. Для обрезки и профилей на HUD нужна служба с поддержкой G32.",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "vendor": "custom",
   "loggingId": "G32M",
   "mguHmi": [

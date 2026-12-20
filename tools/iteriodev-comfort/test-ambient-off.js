@@ -37,7 +37,7 @@ function fixture(options) {
     };
     // 0.6.12: the real writes (all lights NAD 0, then each listed one) over the fake reads
     if (options.real) ['plan', 'toAll', 'frame', 'release', 'key'].forEach(f => { context.amb[f] = ambient[f]; });
-    vm.runInNewContext(service.slice(start, end) + '\nmodule.exports = { light, lightSoon, state: () => ({ lit, writing, force, modules: mods, oem }) };', context, { filename: source });
+    vm.runInNewContext(service.slice(start, end) + '\nmodule.exports = { light, lightSoon, state: () => ({ lit, writing, releaseUncertain, force, modules: mods, oem }) };', context, { filename: source });
     const advance = async ms => {
         await flush(); const until = now + ms;
         for (let i = 0; i < 1000; i++) {
@@ -83,6 +83,14 @@ test('losing hardware/readiness prevents pending rediscovery', async () => {
         if (reason === 'hardware') t.car.ambientOn = false; else t.state.inside = false;
         await t.advance(60000); eq(t.reads().length, 2);
     }
+});
+test('a failed release reserves the output until a successful hand-back', async () => {
+    const t = fixture({ on: true, read: modules }); await t.apply(true);
+    t.state.write = () => { throw Error('timeout'); };
+    t.data.ambient.on = false; await t.apply(true); eq(t.api.state().releaseUncertain, true);
+    await t.apply(true); eq(t.api.state().releaseUncertain, true);
+    t.state.write = null; t.data.ambient.on = true; await t.apply(true);
+    t.data.ambient.on = false; await t.apply(true); eq(t.api.state().releaseUncertain, false);
 });
 test('enabling later still discovers and writes normally', async () => {
     const t = fixture({ read: modules }); await t.apply(true); eq([t.reads().length, t.writes().length], [2, 0]);

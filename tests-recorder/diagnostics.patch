@@ -1,0 +1,40 @@
+--- a/package/src/native-ui.js
++++ b/package/src/native-ui.js
+@@ -596,4 +596,3 @@
+     const rate=n=>(n/1048576).toFixed(1)+" MiB/s";
+-    const access=(on?"Access on":"Access off")+(tail.url?" · Connection available":on?" · "+(tail.error||"Waiting for connection"):"");
+-    const explanation = "When recording is enabled, transfer speed adapts automatically to keep recording smooth and reliable.";
++    const access=recorderState.access(desk,on);
+     const lines=[];
+@@ -605,3 +604,3 @@
+     if(this.page==="phoneHub"){
+-      const summaries={DEVICES:Array.isArray(desk.savedPhones)?desk.savedPhones.length+" saved · View or remove devices":"Saved devices unavailable",PAIR:!desk.drive?"Connect a writable recording USB to pair.":tr.phoneConnected?"Phone connected":"Open Connect Phone and scan the pairing code.",TAIL:access,RATE:[explanation].concat(lines).join("\n")};
++      const summaries={DEVICES:Array.isArray(desk.savedPhones)?desk.savedPhones.length+" saved · View or remove devices":"Saved devices unavailable",PAIR:!desk.drive?"Connect a writable recording USB to pair.":tr.phoneConnected?"Phone connected":"Open Connect Phone and scan the pairing code.",TAIL:access,RATE:recorderState.camera(desk,this.monotonicMs()).concat(lines).join("\n")};
+       for(const key of Object.keys(summaries)){
+@@ -613,5 +612,6 @@
+       if(box&&box.setRowSelected&&this.cache.tailOn!==on){await box.setRowSelected(0,on);this.cache.tailOn=on;}
+-      await this.text("TAILNET_INFO",access+(on&&tail.url?"\n"+tail.url:"")+(on?(tail.paired?"\nApproved browser can connect with this screen closed.":"\nOpen Connect Phone for the browser pairing code."):""));
++      const address=on && tail.listening && tail.url && !desk.testingSpeed && desk.drive ? "\n"+tail.url : "";
++      await this.text("TAILNET_INFO",access+address+(address&&!tail.paired?"\nКод в меню подключения телефона":""));
+     }else {
+-      await this.text("RATE_INFO",explanation);
++      await this.text("RATE_INFO",recorderState.camera(desk,this.monotonicMs()).join("\n"));
+       await this.text("RATE_METRICS",lines.join("\n"));
+@@ -809,5 +809,5 @@
+     if(tailscaleOn){
+-      labels.PHONE_TAILSCALE_STATUS=tailscale.url ? tailscale.url +
+-        (tailscale.code ? "\nTailscale code " + tailscale.code : tailscale.paired ? "\nBrowser approved" : "") :
+-        (tailscale.error || "Starting Tailscale access…");
++      labels.PHONE_TAILSCALE_STATUS=tailscale.listening && tailscale.url ? tailscale.url +
++        (tailscale.code ? "\nКод Tailscale " + tailscale.code : tailscale.paired ? "\nБраузер одобрен" : "") :
++        recorderState.access(desk,tailscaleOn);
+     }
+--- a/package/src/recording.js
++++ b/package/src/recording.js
+@@ -65,3 +65,5 @@
+     var s = read(this.statusFile), pending = setupState.read();
+-    if (pending) Object.keys(pending).forEach(function (k) { s[k] = pending[k]; });
++    // Only the root-owned, current-boot marker can confirm pending setup.
++    if (pending) s=pending;
++    else if (s.setupPending) s={};
+     if (!s.state) s.state = "Starting recorder";

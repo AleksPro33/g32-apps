@@ -43,6 +43,13 @@ async function press(id){
 }
 async function test(){
     await trips.ready;hu.start();capture='record';await draw();shows('Начать сбор данных');
+    await press('BTN_SUITE');for(let i=0;i<15;i++)await settle();
+    capture='suite-overview';await draw(3000);shows('0 из 36');shows('Выключен');
+    capture='suite-tools';await press('tool');shows('Comfort');shows('Нет файла');
+    await press('next');await press('next');await press('next');shows('G32 Maps Engine');assert(!hit('next'));
+    await press('prev');capture='suite-apps';await press('app');shows('Ошибки');
+    await press('updates');shows('Пока нечего сравнивать');
+    await press('reload');await press('overview');await press('trips');assert(!trips.running());
     capture='catalog';await press('BTN_CATALOG');shows('Прочитать каталог заново');assert(!hit('row0'));
     await press('refresh');assert.strictEqual(queries,2);assert(!hit('row0'));
     await press('BTN_TRIPS');capture='stats';await press('sub1');shows('Нет данных для расчёта');

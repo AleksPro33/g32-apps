@@ -1,4 +1,6 @@
-# G32 Maps 0.2.1 для iDrive 7
+# G32 Maps 0.2.2 для iDrive 7
+
+«Пакет» показывает версию по доступному манифесту движка на диске. Загруженный процесс может оставаться прежним. Возможности определяются по ответу службы.
 
 Тестовый выпуск для проверки на стоянке. Сборку выполняет MGU Store с помощью SDK головного устройства. Само приложение не устанавливает и не заменяет службу карт. Базовые настройки рассчитаны на [waze-on-cluster 0.17.1](https://github.com/robertnisipeanu/idrive-apps/tree/waze-on-cluster%400.17.1/native/waze-on-cluster) и [0.18.5](https://github.com/robertnisipeanu/idrive-apps/tree/waze-on-cluster%400.18.5/native/waze-on-cluster) для ID7.
 

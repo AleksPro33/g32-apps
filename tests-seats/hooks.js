@@ -24,5 +24,5 @@
     screens.on('show', () => { unfocused = false; refresh(); });
     screens.on('closed', why => { hide(); if (why !== 'hmi') STATES.slice().reverse().forEach(closeScreen); });
     setInterval(maintain,200);
-    setInterval(() => { if (active()) send({op:'get'}); },750);
+    setInterval(() => { if (active()) send({op:'get'}); },300);
     gpu.connect();

@@ -18,6 +18,7 @@ function bench(i=0,auto=false,legacy=false){
         exit:{driver:true,passenger:true},memories:{driver:[Object.assign({},s.pos.driver,{wheel:{HGT:555,LEN:888}}),null,null],
             passenger:[s.pos.passenger,null,null]}});
     if(legacy){delete s.stationary;delete s.seatMemory;}
+    else {s.g32Guard=1;s.stopUnconfirmed=false;}
     state.settings={easyExit:auto};
     function reply(){
         const data=JSON.stringify({state})+'\n';
@@ -150,14 +151,10 @@ for(const i of [0,1]){
             const view=b.page.view().presets;
             assert(!view.full&&!view.wheel&&!view.exit&&!view.toggle);
             if(mode==='moving'&&kind==='recall')b.frame('road-'+i);
-            if(kind==='save')b.click('preset-save');
-            const up=b.down(kind==='save'?'hold-confirm':'hold-recall');
-            b.advance(320);
+            assert(!view.recall&&!view.save);
+            assert(!b.frame().some(t=>t.key==='hold-confirm'||t.key==='hold-recall'));
             b.park(true);b.state.parked=true;b.s.stationary=true;b.reply();
-            b.advance(kind==='save'?1000:320);up();
-            assert.deepStrictEqual(b.logs[0],{op:'seatMemory',seat:b.key,slot:0,save:kind==='save'});
-            if(kind==='recall')assert.deepStrictEqual(b.logs[1],{op:'stop'});
-            b.close();
+            b.advance(1400);assert(!b.logs.length);b.close();
         }
     }
 }
@@ -165,37 +162,31 @@ for(const kind of ['exit','auto']){
     const b=bench();b.click('preset-'+kind);const up=b.down('hold-confirm');b.advance(1300);
     b.park(false);up();assert.strictEqual(b.logs.length,0);b.close();
 }
-for(const i of [0,1])for(const mode of ['P','D','D0','noPark'])for(const kind of ['save','recall']){
+for(const i of [0,1])for(const mode of ['P','D','D0','noPark'])for(const version of [13,14]){
     const b=bench(i,false,true);
+    if(version===14){b.s.stationary=true;b.s.seatMemory=true;}
     b.park(mode==='P'||mode==='noPark');
     b.state.parked=mode==='P'||mode==='D0';b.reply();
     b.click('preset-slot-0');
     const v=b.page.view().presets;
-    assert(v.legacy&&!v.exit&&!v.toggle);
-    const ok=i===1||mode==='P';
-    assert.strictEqual(v.save,ok);assert.strictEqual(v.recall,ok);
-    if(kind==='recall'&&(mode==='P'||mode==='D'))b.frame('compat-'+mode+'-'+i);
-    if(!ok){
-        b.page.select('preset-save');
-        assert(!b.frame().some(t=>t.key==='hold-confirm'||t.key==='hold-recall'));
-        b.advance(1500);assert(!b.logs.length);b.close();continue;
-    }
-    if(kind==='save')b.click('preset-save');
-    const up=b.down(kind==='save'?'hold-confirm':'hold-recall');b.advance(kind==='save'?1360:640);up();
-    assert.deepStrictEqual(b.logs[0],{op:'memory',seat:b.key,slot:0,save:kind==='save'});
-    assert.deepStrictEqual(b.logs.slice(1),kind==='save'?[]:[{op:'stop'}]);b.close();
+    assert(v.legacy&&!v.exit&&!v.toggle&&!v.save&&!v.recall);
+    if(mode==='P'||mode==='D')b.frame('compat-'+mode+'-'+i);
+    b.page.select('preset-save');
+    assert(!b.frame().some(t=>t.key==='hold-confirm'||t.key==='hold-recall'));
+    b.advance(1500);assert(!b.logs.length);b.close();
 }
-for(const cause of ['gear','service','schema']){
-    const b=bench(0,false,true);b.click('preset-slot-0');const up=b.down('hold-recall');b.advance(600);
+for(const cause of ['gear','service','schema','uncertain']){
+    const b=bench(0);b.click('preset-slot-0');const up=b.down('hold-recall');b.advance(600);
     if(cause==='gear')b.park(false);
     if(cause==='service')b.state.parked=false;
-    if(cause==='schema')b.s.stationary=true;
+    if(cause==='schema')delete b.s.g32Guard;
+    if(cause==='uncertain')b.s.stopUnconfirmed=true;
     b.reply();b.advance(80);up();
     assert.deepStrictEqual(b.logs.map(q=>q.op),['memory','stop']);b.close();
 }
-const off=bench(0,true,true);off.click('preset-auto');const done=off.down('hold-confirm');off.advance(1300);done();
+const off=bench(0,true,true);off.s.pre.driver=true;off.park(false);off.state.parked=false;off.reply();off.click('preset-auto');const done=off.down('hold-confirm');off.advance(1300);done();
 assert.deepStrictEqual(off.logs,[{op:'set',settings:{easyExit:false}}]);off.close();
-console.log('0.6.13: both seats, driver P only, no seatMemory, no exit enable, STOP on lost P/scope OK');
+console.log('0.6.13 / 14: no automatic moves, disable only. 0.6.15: STOP on lost P/scope OK');
 const old=bench();delete old.s.seatMemory;old.reply();old.click('preset-slot-0');
 assert(!old.frame().some(t=>t.key==='hold-recall'||t.key==='preset-save'));old.close();
 const lost=bench();lost.click('preset-slot-0');lost.down('hold-recall');lost.advance(640);

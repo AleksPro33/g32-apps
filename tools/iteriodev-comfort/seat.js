@@ -65,6 +65,7 @@ const transient = (e) => e.code === 'timeout' || e.gateway === true || e.code ==
 function parseHall(uds, cfg) {
     const out = {};
     AXES.forEach((a, i) => {
+        if (4 + 2 * i >= uds.length) return; // discard an incomplete final counter
         const v = (uds[3 + 2 * i] << 8) | uds[4 + 2 * i];
         if (v >= 8192 && v <= 57344 && (v !== 0x8000 || (cfg && cfg[a] === 2))) out[a] = v;
     });
@@ -97,6 +98,9 @@ class Mover {
     constructor(uds, parked, log, changed) {
         Object.assign(this, { uds, parked, log: log || (() => {}), changed: changed || (() => {}) });
         this.pos = { driver: {}, passenger: {}, wheel: {} };
+        this.sampleAt = { driver: {}, passenger: {}, wheel: {} };
+        this.sampleError = { driver: {}, passenger: {}, wheel: {} };
+        this.stopUnconfirmed = false;
         this.inv = { driver: {}, passenger: {}, wheel: {} };    // an axis whose counter runs against plus (found while recalling)
         this.ext = { driver: true, passenger: true, wheel: false };   // extended session: the seats always, the BDC once it asks
         this.cfg = { driver: null, passenger: null };  // parseConfig() of each seat, null = not known (then: the axes read)
@@ -137,14 +141,33 @@ class Mover {
         }
     }
 
+    samples(seat, values, error) {
+        const now = Date.now(), stamps = this.sampleAt[seat], errors = this.sampleError[seat];
+        (seat === 'wheel' ? WHEEL : AXES).forEach(axis => {
+            if (values && Number.isFinite(values[axis])) {
+                stamps[axis] = now;
+                delete errors[axis];
+            } else if (error || stamps[axis] !== undefined) {
+                errors[axis] = error ? String(error.code || 'read failed') : 'missing';
+            }
+        });
+    }
+
     /** where it is; asked again while its module wakes (not while this seat moves: no motor runs blind; quick: once) */
     async read(seat, quick) {
         const t = Date.now(), n = this.retries, h0 = this.haltAt;
         const gone = quick || (this.motion && this.motion.seat === seat) ? undefined : () => this.haltAt !== h0;
-        if (seat === 'wheel') {
-            this.wheel = parseWheel(await this.wakeSend('wheel', 0x22, [0xd0, 0x89], gone));
-            this.pos.wheel = this.wheel.pos;
-        } else this.pos[seat] = parseHall(await this.wakeSend(seat, 0x22, [0xd7, 0x02], gone), this.cfg[seat]);
+        try {
+            if (seat === 'wheel') {
+                this.wheel = parseWheel(await this.wakeSend('wheel', 0x22, [0xd0, 0x89], gone));
+                this.pos.wheel = this.wheel.pos;
+            } else this.pos[seat] = parseHall(await this.wakeSend(seat, 0x22, [0xd7, 0x02], gone), this.cfg[seat]);
+            this.samples(seat, this.pos[seat]);
+        } catch (e) {
+            this.samples(seat, null, e);
+            this.changed();
+            throw e;
+        }
         if (this.retries === n) this.rtt = this.rtt ? 0.8 * this.rtt + 0.2 * (Date.now() - t) : Date.now() - t;
         this.changed();
         return this.pos[seat];
@@ -166,6 +189,9 @@ class Mover {
                 if (raw) this.pos[seat] = parseHall(raw, this.cfg[seat]);
             } catch (e) { err = err || e; }
         }
+        this.samples(seat, err ? null : this.pos[seat], err);
+        // A D700-only motor can still be found when D702 is unsupported. Sample errors
+        // describe position availability, separately from this discovery result.
         this.found[seat] = this.axes(seat).length ? 'ok' : !err ? 'no motors' : err.code === 'timeout' ? 'no answer' : err.message;
         this.log(`${seat} seat: ${this.found[seat]}, positions ${JSON.stringify(this.pos[seat])}, motors ${JSON.stringify(this.cfg[seat])}`);
         this.probing[seat] = false;
@@ -212,14 +238,15 @@ class Mover {
     }
     /** a motor write; refused for its session: once more in the extended one - the column from then on there, a seat
      * module that fell back to its default session by itself entered again (0.6.11: every move was refused until 3 s idle) */
-    async write(seat, data) {
-        try { await this.uds.send(UNITS[seat], 0x2e, data); } catch (e) {
+    async write(seat, data, gate) {
+        const send = () => this.uds.send(UNITS[seat], 0x2e, data, undefined, false, false, gate, gate);
+        try { await send(); } catch (e) {
             if (e.gateway || EXT_NRC.indexOf(e.code) < 0) throw e;
             this.log(`${seat}: ${e.message}${this.ext[seat] ? ', extended session again' : ' in the default session: extended'}`);
             this.ext[seat] = true;
             delete this.sess[seat];
             await this.session(seat);
-            await this.uds.send(UNITS[seat], 0x2e, data);
+            await send();
         }
     }
 
@@ -248,6 +275,9 @@ class Mover {
         const wheel = seat === 'wheel', still = wheel ? WHEEL_STALL : STALL_COUNTS;
         const blind = !wheel && !this.hall(seat, axis);   // no position: moves while its holder asks, no end stop seen
         const parked = () => (!o.parkedOnly && !wheel) || this.parked();
+        const gate = () => me.why || this.motion !== me || this.stopUnconfirmed || !parked() ||
+            (me.holder && Date.now() > me.holder.deadline) ? 'move cancelled' : '';
+        if (this.stopUnconfirmed) return 'stop unconfirmed';
         if (!parked()) return 'not parked';
         this.busy = true;
         this.motion = me;
@@ -269,7 +299,10 @@ class Mover {
                 if (now - t0 > (o.limit || LIMIT_MS)) { me.why = 'time limit'; break; }
                 if (now - sent >= RESEND_MS) {
                     tried = true;
-                    await this.write(seat, wheel ? wheelMove(axis, dir) : move(axis, dir));
+                    await this.write(seat, wheel ? wheelMove(axis, dir) : move(axis, dir), gate);
+                    me.accepted = true;
+                    this.changed();
+                    if (me.why || !parked()) { me.why = me.why || 'not parked'; break; }
                     sent = now;
                     if (this.sess[seat]) this.sess[seat] = now;
                     if (this.failed && this.failed.seat === seat) { this.failed = null; this.changed(); }   // it moves now
@@ -315,9 +348,23 @@ class Mover {
             // did not start, let go while it woke): nothing of its own to stop (0.6.11: 2 STOPs to a sleeping module, 6 s)
             const handover = me.why === 'replaced' && this.next && this.next.seat === seat;
             let stops = !tried ? 0 : handover ? 1 : 2;
-            for (let i = 0; i < stops; i++) await this.uds.send(UNITS[seat], 0x2e, wheel ? WHEEL_STOP : stop(axis)).catch(e => { this.stopFailures++; this.log('STOP unconfirmed: ' + e.message); stops = 2; });
+            let confirmed = false;
+            for (let i = 0; i < stops; i++) {
+                try {
+                    await this.uds.send(UNITS[seat], 0x2e, wheel ? WHEEL_STOP : stop(axis));
+                    confirmed = true;
+                } catch (e) {
+                    this.stopFailures++; this.log('STOP unconfirmed: ' + e.message); stops = 2;
+                }
+            }
+            if (tried && !confirmed) {
+                this.stopUnconfirmed = true;
+                this.halt();
+                me.why = 'stop unconfirmed';
+            }
             if (this.motion === me) this.motion = null;
             this.busy = false;
+            this.changed();
             this.log(`${seat} ${axis} ${dir > 0 ? '+' : '-'}: ${me.why}`);
             if (!blind && !handover && !o.fast && tried) this.read(seat, true).catch(() => {});
         }
@@ -354,16 +401,17 @@ class Mover {
     /** the least a correction from standstill moves this axis (counts): its speed over a reading and the stop's lag */
     pulse(seat, axis) { const v = this.speed[`${seat} ${axis}`]; return v ? v * ((this.rtt || 100) + this.lag(seat)) : 0; }
 
-    /** drive each axis of a saved position (from read()) back to its counts (parkedOnly: the Gentleman's way back, easy
-     * exit): 'done', 'short' (an axis stood short of it: blocked, or its seat module kept holding the motors) or why
+    /** drive each axis of a saved position (from read()) back to its counts only while parked:
+     * 'done', 'short' (an axis stood short of it: blocked, or its seat module kept holding the motors) or why
      * it stopped */
-    async recall(seat, target, parkedOnly) {
+    async recall(seat, target) {
+        if (!this.parked()) return 'not parked';
         const t0 = Date.now();
         let short = false;
         for (const axis of seat === 'wheel' ? WHEEL : ORDER) {
             if (this.haltAt >= t0) return 'stopped';
             if (target[axis] === undefined) continue;
-            const r = await this.approach(seat, axis, target[axis], parkedOnly, t0);
+            const r = await this.approach(seat, axis, target[axis], true, t0);
             if (r === 'short') short = true;
             else if (r !== 'there') return r;
         }
@@ -417,12 +465,16 @@ class Mover {
     /** Gentleman (parked only): the passenger seat all the way forward, the backrest a little forward; back: recall()
      * of where room() saved it was, parked only too */
     async room() {
+        if (!this.parked()) return { why: 'not parked', was: null };
+        const began = Date.now();
         if (!this.hall('passenger', 'SLV')) return { why: 'no positions', was: null };   // its end stop and way back need them
         const was = await this.read('passenger');
+        if (this.haltAt >= began || !this.parked()) return { why: 'stopped', was };
         const why = await this.drive('passenger', 'SLV', 1, () => null, { parkedOnly: true });
         if (why !== 'end stop' && why !== 'time limit') return { why, was };
-        await this.drive('passenger', 'LNV', 1, (p, ms) => (ms > ROOM_REST_MS ? 'tilted' : null), { parkedOnly: true });
-        return { why: 'done', was };
+        if (this.haltAt >= began || !this.parked()) return { why: 'stopped', was };
+        const tilt = await this.drive('passenger', 'LNV', 1, (p, ms) => (ms > ROOM_REST_MS ? 'tilted' : null), { parkedOnly: true });
+        return { why: tilt === 'tilted' || tilt === 'end stop' ? 'done' : tilt, was };
     }
 }
 
@@ -498,10 +550,10 @@ if (require.main === module && process.argv.includes('--test')) {
         col.norm = 4;
         assert.strictEqual(await mv.drive('wheel', 'LEN', 1, () => null), 'not calibrated');
         col.norm = 1;
-        // driving: hold-to-move and a recall run (the seat's own switches do too); the Gentleman and the column do not
+        // A manual hold and an automatic recall have separate eligibility.
         parked = false;
         assert.strictEqual(await mv.drive('passenger', 'SLV', -1, (p, ms) => (ms > 300 ? 'released' : null)), 'released', 'a jog while driving');
-        assert.strictEqual(await mv.recall('passenger', { SLV: mv.pos.passenger.SLV - 60 }), 'done', 'a memory while driving');
+        assert.strictEqual(await mv.recall('passenger', { SLV: mv.pos.passenger.SLV - 60 }), 'not parked', 'no memory while driving');
         assert.deepStrictEqual((await mv.room()).why, 'not parked', 'Make room: parked only');
         assert.strictEqual(await mv.recall('passenger', { SLV: 0x8000 }, true), 'not parked', 'Move back: parked only');
         assert.strictEqual(await mv.recall('wheel', { HGT: 0x4100 }), 'not parked', 'the column: parked only, always');

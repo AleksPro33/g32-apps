@@ -1,4 +1,4 @@
-"""Rebuild 1.6.9 from the pinned 1.6.8 Store archive with no extraction or SDK change."""
+"""Rebuild 1.6.10 from the pinned 1.6.8 archive, preserving the SDK."""
 from pathlib import Path
 import gzip
 import hashlib
@@ -10,9 +10,9 @@ import tarfile
 HERE = Path(__file__).resolve().parent
 APP = HERE.parent / "apps" / "iteriodev_seats"
 OLD = "iteriodev_seats@1.6.8"
-NEW = "iteriodev_seats@1.6.9"
+NEW = "iteriodev_seats@1.6.10"
 SOURCE = "4ef6a05b400c63ab5a639439902d7e6175ffad1dadc46f1ee1110becb0e0135d"
-VERSION = "1.6.9"
+VERSION = "1.6.10"
 
 
 def icon(name, size):
@@ -67,6 +67,17 @@ def javascript(data):
     change("Moving to M", "Память M")
     change(" · tap M", " · нажмите M")
     change(" to stop`", " для остановки`")
+    change("parked = !!tool.parked;", "parked = guarded(tool);")
+    change("!s.exit[seat] || !parked || s.stationary === false", "!parked || (s.pre[seat] ? tool.settings.easyExit : !s.exit[seat])")
+    change("s.pre[seat] ? [driver ?", "s.pre[seat] && !tool.settings.easyExit ? ['Кнопка «Лёгкий выход» · вернуть кресло', COL.accent] : s.pre[seat] ? [driver ?")
+    change("disabled: !save && !m && !job", "disabled: !save && (!m || !parked) && !job && !ownJob")
+    change("sub: t.seats.exit.driver ||", "sub: !guarded(t) ? 'Автоматика требует Comfort 0.6.15, P и 0 км/ч' : t.seats.exit.driver ||")
+    change("const status = save && confirm ?", """const status = s.stopUnconfirmed ? ['Остановка не подтверждена', COL.warn]
+        : !job && !h && !save && !f && !note && !parked ?
+          [s.g32Guard === 1 ? 'Для автоматики нужны P и 0 км/ч' : 'Для автоматики нужен Comfort 0.6.15', COL.warn]
+        : h && mv && mv.phase==='pending' ? ['Запрос принят · ждём блок кресла',COL.accent]
+        : mv && mv.phase==='stopping' ? ['Запрошена остановка',COL.warn]
+        : save && confirm ?""")
     return src.encode()
 
 
@@ -94,6 +105,8 @@ def rebuild():
             elif rel in ("mgu-app.json", "package.json", "npm-shrinkwrap.json"):
                 doc = json.loads(data)
                 doc["version"] = VERSION
+                if "mguRequires" in doc:
+                    doc["mguRequires"] = json.loads((APP/"app.json").read_bytes())["requires"]
                 if rel == "mgu-app.json":
                     doc["tree"] = NEW
                 data = json.dumps(doc, ensure_ascii=False, indent=2).encode() + b"\n"

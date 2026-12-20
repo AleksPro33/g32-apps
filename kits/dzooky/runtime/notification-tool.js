@@ -52,6 +52,7 @@ function show(app,segments,options){
   const blinkMs=options.blinkMs===undefined?0:options.blinkMs;
   const repeat=options.repeat===undefined?1:options.repeat;
   const repeatIntervalMs=options.repeatIntervalMs===undefined?0:options.repeatIntervalMs;
-  return request({op:'show',app,target:'kombi',durationMs,blinkMs,repeat,repeatIntervalMs,rgba},options);
+  return request({op:'show',app,target:'kombi',panelConsent:options.panelConsent===true,
+    durationMs,blinkMs,repeat,repeatIntervalMs,rgba},options);
 }
 module.exports={show,request,render,SOCKET};

@@ -3,12 +3,12 @@
 const assert=require('assert'), fs=require('fs'), path=require('path'),net=require('net');
 const stage=path.resolve(__dirname,'../dist/ambient_config/source/javascript');
 const load=id=>require(path.join(stage,id));
-const { Others, COMFORT_SOCK, COMFORT_DATA }=load('others');
+const { Others, COMFORT_SOCK, COMFORT_DATA, COMFORT_STATUS }=load('others');
 const { Parking }=load('parking');
 const { Recorder,play }=load('kit/record'),{Canvas}=load('kit/canvas');
 const colour=load('colour');
 const eq=assert.strictEqual;
-eq(load('kit/app-spec.json').version,'2.10.3');
+eq(load('kit/app-spec.json').version,'2.10.4');
 let ms=0, events=0;
 const parking=new Parking(()=>{events++;},()=>ms);
 const speed=n=>parking.speed({speedVehicleCentreOfGravity:n});
@@ -26,7 +26,11 @@ const saved=[fs.readFileSync,fs.statSync,global.setInterval,global.clearInterval
 try {
     net.createConnection=net.connect=()=>{attempts++;throw Error('No socket allowed');};
     fs.statSync=p=>{eq(p,COMFORT_SOCK);return socket===null?fail('EACCES'):{isSocket:()=>socket};};
-    fs.readFileSync=p=>{eq(p,COMFORT_DATA);reads++;return data===null?fail('ENOENT'):data;};
+    let owner=null;
+    fs.readFileSync=p=>{
+        if(p===COMFORT_STATUS)return !owner?fail('ENOENT'):JSON.stringify(owner);
+        eq(p,COMFORT_DATA);reads++;return data===null?fail('ENOENT'):data;
+    };
     global.setInterval=(cb,delay)=>{eq(delay,1000);ticks=cb;return 77;};
     global.clearInterval=n=>eq(n,77);
     monitor.start();eq(monitor.status,'seats');
@@ -40,6 +44,14 @@ try {
     socket=false;read(null,'absent',false);
     eq(reads,6);eq(attempts,0);monitor.stop();
     assert.deepStrictEqual(changes,[true,false,true,false]);
+    socket=true;
+    owner={v:1,at:Date.now(),configured:true,owns:false};monitor.check();
+    eq(monitor.status,'profile');eq(monitor.comfort,false);
+    owner.owns=true;monitor.check();eq(monitor.status,'owner');eq(monitor.comfort,true);
+    owner.owns=false;owner.at-=3100;monitor.check();eq(monitor.status,'uncertain');eq(monitor.comfort,true);
+    owner=null;monitor.check();eq(monitor.comfort,true);
+    owner={v:1,at:Date.now(),configured:false,owns:false};monitor.check();eq(monitor.comfort,false);
+    eq(attempts,0);eq(reads,6);
 } finally {
     [fs.readFileSync,fs.statSync,global.setInterval,global.clearInterval,net.createConnection,net.connect]=saved;
 }
@@ -57,4 +69,4 @@ for(const state of ['seats','unreadable','colours','socket','absent']){
 }
 for(const message of ['цвета выключены','Не прочитаны цвета','В Comfort включены цвета','Статус Comfort недоступен','Сокет Comfort не найден'])
     assert(labels.some(label=>label.includes(message)),message);
-console.log('Light 2.10.3: passive conflict guard, five status frames, zero socket calls, stale speed and recovery OK');
+console.log('Light 2.10.4: passive conflict guard, five status frames, zero socket calls, stale speed and recovery OK');

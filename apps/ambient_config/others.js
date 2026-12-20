@@ -24,6 +24,17 @@ const COMFORT_DATA = process.env.MGU_AMBIENT_COMFORT_DATA || '/var/opt/iteriodev
 // disconnecting the last client can stop a seat move on Comfort 0.6.13.
 // Comfort commits data.json after two quiet seconds, so this is not live BDC data.
 const EVERY_MS = 1000;
+const COMFORT_STATUS = require('path').join(require('path').dirname(COMFORT_SOCK),'ambient-status.json');
+// A configured profile can be inactive in the current driving mode.
+function ownership() {
+    try {
+        const s=JSON.parse(fs.readFileSync(COMFORT_STATUS,'utf8'));
+        const age=Date.now()-s.at;
+        if (s.v!==1 || !Number.isSafeInteger(s.at) || age<0 || age>=3000 ||
+            typeof s.configured!=='boolean'||typeof s.owns!=='boolean') return 'uncertain';
+        return s.owns?'owner':s.configured?'profile':'seats';
+    } catch(e) { return e.code==='ENOENT'?null:'uncertain'; }
+}
 
 class Others extends EventEmitter {
     constructor(o) {
@@ -58,9 +69,13 @@ class Others extends EventEmitter {
     check() {
         let running = false, failed = false;
         try { running = fs.statSync(COMFORT_SOCK).isSocket(); } catch (e) { failed = e.code !== 'ENOENT'; }
-        const lights = failed ? null : running ? Others.lightsOn(this.comfort) : false;
+        const live = running ? ownership() : null;
+        if(live)this.sawOwner=true;
+        const lost = running && !live && this.sawOwner;
+        const lights = failed || lost || live==='uncertain' ? null :
+            live ? live==='owner' : running ? Others.lightsOn(this.comfort) : false;
         const on = lights !== false;
-        const status = failed ? 'socket' : !running ? 'absent' : lights === null ? 'unreadable' :
+        const status = failed ? 'socket' : !running ? 'absent' : lost?'uncertain':live?live:lights === null ? 'unreadable' :
             lights ? 'colours' : 'seats';
         const changed = status !== this.status;
         this.status = status;
@@ -89,10 +104,13 @@ class Others extends EventEmitter {
 function description(status) {
     switch(status){
     case 'socket': return 'Статус Comfort недоступен';
+    case 'uncertain': return 'Нет свежего статуса Comfort';
+    case 'owner': return 'Цветом управляет Comfort';
+    case 'profile': return 'Профиль Comfort сейчас неактивен';
     case 'unreadable': return 'Не прочитаны цвета Comfort';
     case 'colours': return 'В Comfort включены цвета';
     case 'seats': return 'Comfort · цвета выключены';
     default: return 'Сокет Comfort не найден';
     }
 }
-module.exports = { Others, COMFORT_SOCK, COMFORT_DATA, description };
+module.exports = { Others, COMFORT_SOCK, COMFORT_DATA, COMFORT_STATUS, description };

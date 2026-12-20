@@ -70,9 +70,13 @@ function panel(cv,text,hit,probe,details) {
                 const u=x+24+Math.floor(n/4)*363,y=234+(n%4)*53;
                 const count=s.drives[code];
                 text(code,u,y,26,count===undefined?muted:blue);
-                text(count===undefined?'—':count===null?'Без отсчёта':String(count),u+306,y,26,count===undefined?muted:green,'right');
+                const sample=s.samples&&s.samples[code];
+                const dt=sample&&sample.at?Date.now()-sample.at:-1;
+                const age=dt<0?'нет даты':dt<60000?Math.floor(dt/1000)+' с':dt<3600000?Math.floor(dt/60000)+' мин':'> 1 ч';
+                const label=count===undefined?'—':count===null?'Без отсчёта':String(count)+' · '+(sample&&sample.error?'ошибка':age);
+                text(label,u+311,y,22,count===undefined?muted:dt<0||dt>10000||sample.error?amber:green,'right');
             });
-            text('Снимок получен '+probe.age+' с назад. Время замера неизвестно.',x+22,476,23,muted);
+            text('Ответ Comfort '+probe.age+' с назад · рядом с отсчётом возраст замера',x+22,476,21,muted);
         });
         return;
     }

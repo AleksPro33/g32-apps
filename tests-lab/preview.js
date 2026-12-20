@@ -50,12 +50,41 @@ catalog.load=(signals,fn)=>{
         createReadStream:(_,opts)=>fs.createReadStream(file,opts)
     }));
 };
-const hu=headUnit(stage,{fresh:true,dataDir:dir,image(name){
+// Synthetic registry and status files exist only in this test process.
+const files={},suite=require(path.join(js,'suite')),createSuite=suite.create;
+const older={'iteriodev-comfort':'0.6.13','bmrmodz-notification':'0.1.1',dpf:'0.1.78',iteriodev_seats:'1.6.9','g32_comfort':'0.9.0'};
+require(path.join(js,'suite-catalog')).rows.forEach((r,i)=>{
+    const version=older[r.id]||r.version;
+    if(r.kind==='app'){
+        files['/var/opt/public/oap/oap_12201/data/apps/'+r.id+'.json']={userId:14000+i};
+        files['/var/opt/public/oap/oap_'+(14000+i)+'/source/package.json']={name:r.id,version};
+    }else files['/var/opt/'+r.id+'/current/component.json']={id:r.id,version};
+});
+files['/run/mgu-uplink/status.json']={state:'online'};
+files['/run/iteriodev-tailscale/tailscaled.sock']={};
+suite.create=redraw=>createSuite(redraw,{
+    statSync(p){
+        if(!files[p])throw Object.assign(Error(),{code:'ENOENT'});
+        return {size:123,isFile:()=>true,isSocket:()=>true};
+    },
+    readFileSync(p){return JSON.stringify(files[p]);}
+});
+const hu=headUnit(stage,{fresh:true,dataDir:dir,image(name,img){
     assert.strictEqual(name,'MAIN_GFX');frames++;
+    if(save&&save.startsWith('suite-')&&process.env.G32_PREVIEW){
+        fs.writeFileSync(path.join(process.env.G32_PREVIEW,save+'.png'),img.png());
+    }
     save=null;
 }});
 const canvas=hu.ctx.canvas;
-hu.ctx.canvas=(w,h)=>cv=canvas(w,h);
+hu.ctx.canvas=(w,h)=>{
+    cv=canvas(w,h);
+    if(save&&save.startsWith('suite-')){
+        const drawText=cv.text.bind(cv);
+        cv.text=(label,...args)=>drawText(label==='Моя G32   /   630d xDrive'?label+'   /   СТЕНД':label,...args);
+    }
+    return cv;
+};
 hu.ui.isVisible=()=>active;
 hu.ui.hasFocus=()=>active;
 hu.ui.onVisible=f=>{visible=f;};
@@ -175,6 +204,9 @@ async function main(){
         hu.ctx.background.tick();
     }
     active=true;visible('MAIN',true);await draw(10,'running');
+    await press('BTN_SUITE');for(let i=0;i<16;i++)await settle();
+    await draw(2600,'suite-running');await press('updates','suite-updates');
+    await press('BTN_TRIPS');
     await press('sub1','style');await press('sub2');
     for(let i=1;i<channels.length;i++)await press('after',i===9?'map':i===3?'seatmap':null);
     await press('sub3','events');await press('past');await press('recent');await press('sub0');await press('disable');

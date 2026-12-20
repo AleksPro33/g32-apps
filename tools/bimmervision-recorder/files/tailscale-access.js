@@ -14,14 +14,27 @@ function hostName(value) {
   var name = typeof value === 'string' ? value.replace(/\.$/, '').toLowerCase() : '';
   return /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.ts\.net$/.test(name) ? name : '';
 }
+function clockMs() {
+  var t = process.hrtime();
+  return t[0]*1000 + t[1]/1e6;
+}
+function describeNode(value) {
+  if (!value || typeof value.BackendState !== 'string') return {state:'unavailable'};
+  if (value.BackendState !== 'Running') {
+    return {state:['Stopped','Starting','NeedsLogin','NeedsMachineAuth'].indexOf(value.BackendState)>=0 ?
+      value.BackendState : 'unknown'};
+  }
+  var self = value.Self || {};
+  return {host:hostName(self.DNSName), state:self.Online===true?'online':self.Online===false?'offline':'unknown'};
+}
 function discoverHost() {
   return new Promise(function (resolve) {
     execFile('/var/opt/iteriodev-tailscale/current/ts', ['status','--json'], {timeout:1500,maxBuffer:1024*1024}, function (error, output) {
-      if (error) return resolve('');
+      if (error) return resolve({state:error.killed?'timeout':'unavailable'});
       try {
         var value = JSON.parse(output);
-        resolve(value.BackendState === 'Running' && value.Self ? hostName(value.Self.DNSName) : '');
-      } catch (e) { resolve(''); }
+        resolve(describeNode(value));
+      } catch (e) { resolve({state:'unavailable'}); }
     });
   });
 }
@@ -32,6 +45,7 @@ function Tailnet(o) {
   this.status = o.status;
   this.screen = o.screen || function () { return this.visit; }.bind(this);
   this.findHost = o.findHost || discoverHost;
+  this.now = o.now || clockMs;
   this.reads = o.reads;
   this.listenPort = o.listenPort === undefined ? PORT : o.listenPort;
   this.server = null;
@@ -47,7 +61,10 @@ Tailnet.prototype.info = function () {
   var enabled = this.setting() !== null;
   var live = enabled && this.listener && this.isCurrent(this.listener);
   var paired = !!(live && this.approved());
+  var age = this.now() - this.checkedAt;
+  var fresh = age>=0 && age<HOST_TTL_MS+3000;
   return {enabled:enabled,url:live ? 'http://' + this.authority() + '/' : '',
+    listening:!!live,node:fresh ? this.node : 'unknown',nodeAgeMs:fresh ? Math.round(age) : null,
     sessionHandle:paired ? this.listener.session.handle : null,
     viewerTraffic:paired ? this.listener.viewerTraffic() : null,
     browserConnected:!!(live && this.viewerConnected()),
@@ -80,6 +97,9 @@ Tailnet.prototype.close = function () {
   this.approval = null;
   this.nextLookup = 0;
   this.host = '';
+  this.node = 'unknown';
+  this.checkedAt = undefined;
+  this.error = '';
   this.listener = null;
   this.sockets.forEach(function (socket) { socket.destroy(); });
   this.sockets.clear();
@@ -103,23 +123,25 @@ Tailnet.prototype.update = async function (library, visit) {
     this.attempts = [];
   }
   if (visit && !this.code && !this.approved()) this.code = transfer.code();
-  if (this.lookup || Date.now() < this.nextLookup) return;
+  if (this.lookup || this.now() < this.nextLookup) return;
   var self = this, epoch = this.epoch;
-  this.lookup = Promise.resolve().then(function () { return self.findHost(); }).catch(function () { return ''; }).then(async function (host) {
+  this.lookup = Promise.resolve().then(function () { return self.findHost(); }).catch(function () { return {state:'unavailable'}; }).then(async function (result) {
     if (epoch !== self.epoch || generation !== self.setting()) return;
-    host = hostName(host);
+    var host = hostName(typeof result === 'string' ? result : result && result.host);
     if (self.listener && self.host !== host) {
       await self.close();
       if (self.epoch !== epoch + 1 || generation !== self.setting()) return;
       self.generation = generation;
     }
+    self.checkedAt = self.now();
+    self.node = result && result.state || 'unknown';
     if (self.server) return;
-    if (!host) { self.error = 'Connect Tailscale in MGU Store first.'; return; }
+    if (!host) { self.error = 'Tailscale address unavailable'; return; }
     self.host = host;
     await self.start(library);
   }).catch(function () { self.error = 'Could not start Tailscale access.'; }).then(function () {
     self.lookup = null;
-    if (self.generation === generation) self.nextLookup = Date.now() + HOST_TTL_MS;
+    if (self.generation === generation) self.nextLookup = self.now() + HOST_TTL_MS;
   });
   return this.lookup;
 };
@@ -209,4 +231,4 @@ Tailnet.prototype.pair = async function (req,res) {
   res.setHeader('Set-Cookie',COOKIE+'='+token+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+BROWSER_AGE_SECONDS);
   listener.json(res,200,{apiVersion:1,cookieSession:true,readOnly:true});
 };
-module.exports = {Tailnet:Tailnet};
+module.exports = {Tailnet:Tailnet,describeNode:describeNode};

@@ -17,6 +17,7 @@ mgu.run({
         let focus=-1,targets=[],catJob=0;
         function redraw(){dirty=true;if(loop&&shown)loop.kick();}
         function refresh(){revision++;focus=-1;targets=[];redraw();}
+        s.suite=require('./suite').create(redraw);
         trips.ready.then(refresh);
         s.manualClosing=false;
         const usable=()=>shown&&ui.isVisible('MAIN')&&(!ui.hasFocus||ui.hasFocus('MAIN'))&&!s.panic;
@@ -60,6 +61,7 @@ mgu.run({
         function page(index){
             if(index<0||index>=view.menu.length||!usable())return;
             if(index!==0 && s.session)finish('stopped');
+            if(index===4)s.suite.start();else s.suite.stop();
             s.page=index;s.detail=null;s.step=-1;
             if(index===1&&!s.cat)loadCatalog();
             refresh();
@@ -116,6 +118,9 @@ mgu.run({
                     if(/^row[0-4]$/.test(key))s.detail=rows[s.offset+Number(key.slice(-1))]||null;
                     if(/^move-?\d+$/.test(key))s.offset=Math.max(0,Math.min(5*Math.floor(Math.max(0,rows.length-1)/5),s.offset+Number(key.slice(4))));
                 }
+            }else if(s.page===4){
+                if(key==='trips'){s.sub=0;return page(3);}
+                s.suite.act(key);
             }else if(s.page===3){
                 if(key==='rejoin')trips.retry();
                 if(key==='speed'){s.map=0;s.sub=2;}
@@ -150,12 +155,13 @@ mgu.run({
             refresh();
         }
         function suspend(reason){
+            s.suite.stop();
             finish(reason);
             if(s.loading){++catJob;s.loading=false;}
             revision++;targets=[];focus=-1;dirty=true;
         }
         ctx.onTab(page);
-        ['BTN_FIND','BTN_CATALOG','BTN_RECORDS','BTN_TRIPS'].forEach((id,i)=>{
+        ['BTN_FIND','BTN_CATALOG','BTN_RECORDS','BTN_TRIPS','BTN_SUITE'].forEach((id,i)=>{
             ui.onClick(id,()=>page(i));ctx.hideButton(id);
         });
         ui.onClick('BTN_CYCLE',()=>{if(targets.length)focus=(focus+1)%targets.length;redraw();});
@@ -165,14 +171,14 @@ mgu.run({
             if(id!=='MAIN')return;
             shown=!!on;
             if(!shown)suspend('hidden');
-            else {if(!s.cat&&s.page===1&&!s.panic)loadCatalog();refresh();}
+            else {if(s.page===4&&usable())s.suite.start();if(!s.cat&&s.page===1&&!s.panic)loadCatalog();refresh();}
         });
         if(ui.onFocus)ui.onFocus((id,on)=>{
             if(id!=='MAIN')return;
             if(!on)suspend('hidden');
-            else {if(!s.cat&&s.page===1&&!s.panic)loadCatalog();refresh();}
+            else {if(s.page===4&&usable())s.suite.start();if(!s.cat&&s.page===1&&!s.panic)loadCatalog();refresh();}
         });
-        if(ctx.onPanic)ctx.onPanic(on=>{s.panic=!!on;if(on)suspend('panic');refresh();});
+        if(ctx.onPanic)ctx.onPanic(on=>{s.panic=!!on;if(on)suspend('panic');else if(s.page===4&&usable())s.suite.start();refresh();});
         ctx.onLayout(refresh);
         loop=ctx.loop('MAIN',5,()=>{
             if(!shown)return;
@@ -189,13 +195,14 @@ mgu.run({
             }
             if(!dirty&&t-last<(s.session?240:s.page===3?750:2500))return;
             dirty=false;last=t;
+            if(s.page===4&&usable())s.suite.poll();
             const cv=ctx.canvas(1600,520);
             const epoch=revision;
             view.draw(cv,s,key=>{if(epoch===revision)act(key);});
             targets=cv.own?[]:cv.targets;
             if(focus>=targets.length)focus=-1;
             if(focus>=0){const q=targets[focus];cv.strokeRoundRect(q.x,q.y,q.w,q.h,10,3,'#e1fbff');}
-            frame(cv,ctx.theme(),view.menu,s.page,[{text:'G32 Lab  0.2.1',color:'#60dfd4'},
+            frame(cv,ctx.theme(),view.menu,s.page,[{text:'G32 Lab  0.3.0',color:'#60dfd4'},
                 {text:s.session?'Проверка':trips.running()?'Запись включена':'Только чтение',color:s.session||trips.running()?'#ff9679':'#a2bbcf'}]);
             return ui.image('MAIN_GFX',cv);
         });

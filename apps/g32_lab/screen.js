@@ -1,6 +1,6 @@
 'use strict';
 const {names,fields,order,results,transitions}=require('./experiment');
-const menu=['Проверка кнопок','Каталог BMW','Журнал опытов','Поездки'];
+const menu=['Проверка кнопок','Каталог BMW','Журнал опытов','Поездки','Моя G32'];
 const groups=['Сиденья','Климат','Свет','Движение','Кузов','Прочее'];
 const ink='#eff6ff',muted='#a3b8cf',dim='#829ab4',aqua='#54e4cf',orange='#ffc578',blue='#6db6ff';
 const tones=[blue,'#b19bff',aqua,orange],bg='#08131f',panel='#102337',border='#233a51';
@@ -327,13 +327,14 @@ function draw(c,s,act) {
         }
     }
     if(s.panic)title('Приём остановлен','');
+    else if(s.page===4)require('./suite-screen').draw(c,s,{txt,box,button,title,ink,muted,blue,aqua,orange});
     else if(s.page===1)catalog();
     else if(s.page===2)history();
     else if(s.page===3)require('./trip-screen').draw(c,s,{txt,box,button,title,clock,ink,muted,blue,aqua,orange});
     else if(s.session)run(s.session);
     else if(s.result)result(s.result);
     else home();
-    if(s.history.warning()&&s.page!==3){
+    if(s.history.warning()&&s.page!==3&&s.page!==4){
         c.fillRect(22,42,1550,69,'#3b2621');
         txt(s.history.warning(),45,89,25,orange,1490);
     }

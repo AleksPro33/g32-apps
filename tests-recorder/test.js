@@ -42,14 +42,18 @@ const scenarios = [
   ['Pausing', {}, false],
   ['Testing USB speed', { testingSpeed: true }],
   ['Deleting recordings', { deleting: true }],
-  ['Preparing recorder', { setupPending: true, state: 'Preparing recorder', heartbeatMonotonicUs: null }],
+  ['Preparing recorder', { setupPending: true, state: 'Preparing recorder', setupAtUs:99000000, setupSinceUs:90000000, heartbeatMonotonicUs: null }],
+  ['Recorder setup timeout', { setupPending:true,state:'Preparing recorder' }],
+  ['Recorder setup timeout', { setupPending:true,state:'Preparing recorder',setupAtUs:9000000,setupSinceUs:9000000 }],
+  ['Recorder setup timeout', { setupPending:true,state:'Preparing recorder',setupAtUs:110000000,setupSinceUs:90000000 }],
+  ['Restart iDrive to finish setup', { setupPending:true,restartRequired:true }],
   ['Recording', {}]
 ];
 
 async function test() {
-  assert.strictEqual(require(path.join(root, 'package.json')).version, '0.2.152');
-  assert.strictEqual(require(path.join(root, 'npm-shrinkwrap.json')).version, '0.2.152');
-  assert.strictEqual(require(path.join(root, 'rhmiData/application.json')).application.version, '0.2.152');
+  assert.strictEqual(require(path.join(root, 'package.json')).version, '0.2.153');
+  assert.strictEqual(require(path.join(root, 'npm-shrinkwrap.json')).version, '0.2.153');
+  assert.strictEqual(require(path.join(root, 'rhmiData/application.json')).application.version, '0.2.153');
   let sample, intent;
   const screen = {};
   const recording = {read: () => sample, intent: () => intent};
@@ -75,6 +79,30 @@ async function test() {
     assert.strictEqual(health.hadHealthy, rec, label);
   }
   const stopped = {recordingEnabled:false, activeId:null, state:'Stopped', safeToRemove:true};
+  const setup=load('setup-state');
+  const prep={phase:'preparing',uid:42,bootId:'test',state:'Preparing recorder',setupAtUs:99000000,setupSinceUs:90000000};
+  assert.strictEqual(setup.pending(prep,'old',42),null);
+  assert.strictEqual(setup.pending(prep,'test',43),null);
+  assert.strictEqual(state.status(setup.pending(prep,'test',42),now),'Preparing recorder');
+  assert.strictEqual(state.status(setup.pending(Object.assign({},prep,{setupAtUs:272000000}),'test',42),273000),'Recorder setup timeout');
+  assert.strictEqual(state.status(setup.pending({phase:'restart-required',bootId:'test'},'test',42),now),'Restart iDrive to finish setup');
+  sample=Object.assign(good(now), {lastObservedPacketUs:now*1000-500000,cameraWatchdog:{mode:'mosaic',restarts:3,limit:'speed',ageMs:100},
+    tailscale:{enabled:true,listening:true,url:'http://lab/',node:'offline',paired:true}});
+  ui.page='tailDetail';await ui.renderPage();
+  assert(screen['TAILNET_INFO.Text'].includes('Узел вне сети'));
+  assert(screen['TAILNET_INFO.Text'].includes('Браузер одобрен'));
+  assert(!screen['TAILNET_INFO.Text'].includes('Connection available'));
+  sample.tailscale.browserConnected=true;sample.tailscale.node='online';await ui.renderPage();
+  assert(screen['TAILNET_INFO.Text'].includes('Браузер активен'));
+  sample.testingSpeed=true;await ui.renderPage();
+  assert(screen['TAILNET_INFO.Text'].includes('Проверка USB'));
+  sample.testingSpeed=false;ui.page='rateDetail';await ui.renderPage();
+  assert(screen['RATE_INFO.Text'].includes('мозаика'));
+  assert(screen['RATE_INFO.Text'].includes('Поток 0.5 с'));
+  assert(screen['RATE_INFO.Text'].includes('Переподписки 3 · скорость'));
+  sample.heartbeatMonotonicUs=1;await ui.renderPage();
+  assert(!screen['RATE_INFO.Text'].includes('мозаика'));
+  ui.page='home';
   assert.notStrictEqual(state.status(Object.assign(good(now), {setupPending:true}), now), 'Recording');
   let redraws = 0;
   const blink = {blinkTimer:true, read:()=>good(now-4000), now:()=>now, recording,

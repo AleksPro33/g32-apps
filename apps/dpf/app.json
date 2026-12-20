@@ -2,7 +2,7 @@
   "id": "dpf",
   "title": "Сажевый фильтр",
   "description": "Состояние сажевого фильтра B57: сажа, зола, статус и пробег между прожигами",
-  "version": "0.1.78",
+  "version": "0.1.79",
   "config": {
     "customSettings": true
   },
@@ -144,10 +144,10 @@
       "hidden": true
     },
     {
-      "key": "regenCluster",
+      "key": "regenClusterPanel",
       "label": "DPF notification on cluster",
       "type": "bool",
-      "default": true,
+      "default": false,
       "notification": true,
       "when": {
         "cluster6wbAvailable": true
@@ -174,8 +174,8 @@
   "requires": {
     "idrive7-renderd": "2.1.19",
     "mgu-inputgate": "1.2.1",
-    "bmrmodz-car-equipment": "0.1.5",
-    "bmrmodz-notification": "0.1.1"
+    "bmrmodz-car-equipment": "0.1.6",
+    "bmrmodz-notification": "0.1.2"
   },
   "texts": {
     "ru": {
