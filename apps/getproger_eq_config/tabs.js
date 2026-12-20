@@ -1,6 +1,6 @@
 'use strict';
-const labels = ['Profiles', 'Scene', 'Surround', 'Settings'];
+const labels = ['Studio','Profiles','Scene','Surround','Memory','Settings'];
 function entries(audioType) {
-    return audioType === 'stereo' ? [labels[1], labels[3]] : labels.slice();
+    return audioType === 'stereo' ? ['Scene','Settings'] : labels.slice();
 }
 module.exports = { labels, entries };

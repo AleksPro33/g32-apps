@@ -2,14 +2,15 @@
 // Local fixture only, no transport, real display routing and drawing primitives.
 const fs = require('fs'), path = require('path'), assert = require('assert');
 const Module = require('module'), load = Module._load;
-const app = path.resolve(__dirname, '../dist/getproger_eq_config/source/javascript');
+let storageFault=false;
+const app = process.env.SOUND_STAGE || path.resolve(__dirname, '../dist/getproger_eq_config/source/javascript');
 const runtime = path.join(app, 'kit');
 const out = process.env.G32_PREVIEW;
-assert.strictEqual(require(path.join(runtime, 'app-spec.json')).version,'0.0.8');
+assert.strictEqual(require(path.join(runtime, 'app-spec.json')).version,'0.1.4');
 const files = {}, fake = {
     readFileSync(name) { if (files[name]) return files[name]; throw Object.assign(Error(), {code:'ENOENT'}); },
     openSync(name){return name;}, writeFileSync(name,data){files[name]=data;},
-    renameSync(src,dst){files[dst]=files[src];}, closeSync(){},fsyncSync(){}
+    renameSync(src,dst){if(storageFault)throw Error('storage');files[dst]=files[src];}, closeSync(){},fsyncSync(){}
 };
 let impl;
 Module._load=function(req,parent,main){
@@ -89,44 +90,95 @@ function knob(key){
     display._ccu({frontRotaryEncoderOperation:5,frontRotaryEncoderPushButton:0,frontRotaryEncoderDeflection:0});
     display._ccu({frontRotaryEncoderOperation:5,frontRotaryEncoderPushButton:1,frontRotaryEncoderDeflection:0});
 }
+const S=require(path.join(app,'studio'));
+async function tab(i){onTab(i);await draw();}
+async function tap(id){await run(id);await draw();}
 (async()=>{
-    impl.start(ctx);await draw();eq(has('13 из 13'),true);eq(writes.length,0);png('eq');
-    swipe('slider-eq100',[609,164]);await draw();eq(has('+10'),true);eq(writes.length,0);
-    knob('minus');await draw();eq(has('+9'),true);eq(writes.length,0);png('draft');
-    await run('apply');await draw();eq(level[6],9);eq(writes.length,1);eq(has('BMW подтвердил'),true);
+    const initial=JSON.stringify(level);
+    impl.start(ctx);await draw();eq(has('13 из 13'),true);eq(writes.length,0);png('start');
+    eq(S.genres.length,12);eq(S.scenes.length,6);eq(S.seats.length,5);
+    for(const g of S.genres)for(const p of S.scenes)for(const b of S.seats){
+        const mix=Object.assign({surroundLevel:0},p.values,g.values,b.values);
+        eq(S.full(mix),true);eq(S.matches(S.genres,mix),g);eq(S.matches(S.scenes,mix),p);eq(S.matches(S.seats,mix),b);
+    }
+    await tap('with-eq');
+    for(let i=0;i<6;i++){
+        await tap('scene-'+i);await tap('scene-'+i);eq(has(S.tones[i].name),true);
+        await tab(4);await tap('save-3');if(i)await tap('save-3');
+        const saved=JSON.parse(files['/virtual/studio-v1.json']).slots[3];
+        eq(S.matches([S.tones[i]],saved),S.tones[i]);eq(S.matches(S.scenes,saved),S.scenes[i]);eq(saved.fader,-4);
+        await tab(0);
+    }
+    await tap('space-only');await tap('cancel');eq(writes.length,0);
+    await tap('scene-5');await tab(1);await tap('profile-1');png('eq');
+    await tab(2);await tap('seat-1');png('cabin');await tab(0);png('studio');
+    eq(has('Хип-хоп'),true);eq(has('Водитель'),true);eq(has('Стадион'),true);
+    await tab(4);await tap('save-1');eq(writes.length,0);eq(has('сохранён'),true);
+    const memory=()=>JSON.parse(files['/virtual/studio-v1.json']).slots;
+    eq(memory()[1].balance,-2);eq(memory()[1].fader,2);eq(memory()[1].eq100,3);
+    await tap('apply');eq(has('BMW подтвердил'),true);eq(level[6],3);eq(level[5],-2);eq(level[4],-2);
+    eq(level[15],2);eq(level[14],1);eq(memory().before.fader,-4);
+    await tab(0);await tap('scene-2');await tab(1);await tap('next');await tap('profile-6');
+    await tab(2);await tap('seat-0');await tab(4);await tap('save-2');png('memory');
+    await tap('save-1');eq(has('Подтвердить'),true);eq(memory()[1].balance,-2);
+    await tap('cancel');await tap('load-before');await tap('apply');eq(JSON.stringify(level),initial);
+    await tap('load-1');await tap('apply');eq(level[15],2);eq(level[6],3);
+    // Independent raw expectations: bass, seven bands, treble, balance, inverse fader, surround, intensity.
+    const raw=()=>[2,6,7,8,9,10,11,12,3,4,5,14,15].map(k=>level[k]).join(',');
+    const userSlots=()=>JSON.stringify([memory()[1],memory()[2],memory()[3]]);
+    const stored=userSlots(), original=raw();
+    await tab(0);
+    const quick=target('hk-0').run;
+    await tap('scene-0');
+    let mark=writes.length;
+    await quick();eq(!!target('hk-0'),false);eq(writes.length,mark);eq(has('Черновик'),true);
+    await tap('cancel');
+    storageFault=true;await tap('hk-0');storageFault=false;eq(writes.length,mark);eq(raw(),original);
+    const intensity=level[15];delete level[15];
+    await tap('hk-2');eq(writes.length,mark);eq(!!target('hk-2'),false);
+    level[15]=intensity;await tap('refresh');
+    delay=true;const first=run('hk-0');await run('hk-1');release();await first;await draw();
+    eq(raw(),'2,3,1,-2,0,1,2,2,1,1,-2,1,0');eq(!!target('apply'),false);
+    eq(has('BMW подтвердил'),true);png('premium');
+    const backup=JSON.stringify(memory().before);
+    mark=writes.length;await tap('hk-0');eq(writes.length,mark);eq(JSON.stringify(memory().before),backup);
+    await tab(4);await tap('load-before');await tap('apply');eq(raw(),original);
+    await tab(0);await tap('hk-1');eq(raw(),'3,4,2,-2,-1,1,2,3,1,0,0,1,1');png('club');
+    mark=writes.length;await tap('hk-2');eq(raw(),'1,2,0,-1,0,1,1,2,0,1,-2,0,1');png('hifi');
+    eq(writes.slice(mark).some(p=>p.type===15),false);eq(userSlots(),stored);
+    await tab(4);await tap('load-1');await tap('apply');eq(raw(),original);
+    const prev=writes.length;
+    await tab(0);await tap('scene-2');await tap('scene-0');await tap('apply');
+    eq(level[14],0);eq(level[15],2);eq(writes.length,prev+1);eq(level[6],3);
+    await tab(3);await tap('surround');swipe('slider-surroundLevel',[768,302]);await draw();png('surround');
+    await tap('apply');eq(level[15],-2);eq(level[14],1);
+    await tap('surround');badWrite=true;await tap('apply');eq(level[14],1);eq(has('Не подтверждено'),true);
+    await tab(1);await tap('prev');swipe('slider-eq100',[609,164]);await draw();eq(has('+10'),true);
+    knob('minus');await draw();eq(has('+9'),true);png('draft');
+    await tap('apply');eq(level[6],9);eq(has('BMW подтвердил'),true);
     knob('slider-eq100');await draw();knob('plus');await draw();eq(has('+10'),true);
-    level[6]=3;await run('apply');await draw();eq(writes.length,1);eq(has('отменена'),true);
-    run('profile-1');await draw();eq(has('Черновик'),true);await run('apply');await draw();eq(has('BMW · Club'),true);png('profile');
-    const before=writes.length;
-    onTab(1);await draw();swipe('slider-fader',[460,164]);await draw();png('scene');
-    await run('apply');await draw();eq(level[5],-10);eq(writes.length,before+1);
-    onTab(2);await draw();swipe('slider-surroundLevel',[448,295]);await draw();png('surround');
-    await run('apply');await draw();eq(level[15],-2);
-    run('surround');await draw();badWrite=true;await run('apply');await draw();eq(level[14],1);eq(has('Не подтверждено'),true);
-    onTab(3);await draw();png('settings');
-    onTab(0);partial=true;fail=true;await run('refresh');await draw();eq(!!target('slider-eq100'),false);
-    eq(has('ошибки чтения'),true);eq(has('BMW · Club'),false);png('partial');
-    run('profile-0');await draw();eq(has('Черновик'),true);
-    await run('apply');await draw();eq(has('BMW · Classical'),false);
-    run('profile-0');await draw();
-    const n=writes.length;delay=true;const job=run('apply');focus=false;onFocus('MAIN',false);release();await job;eq(writes.length,n);
+    const n=writes.length;level[6]=3;await tap('apply');eq(writes.length,n);eq(has('отменена'),true);
+    await tab(2);swipe('map',[670,108]);await draw();await tap('apply');eq(level[4],-10);eq(level[5],-10);
+    swipe('map',[910,382]);await draw();await tap('apply');eq(level[4],10);eq(level[5],10);
+    swipe('slider-fader',[460,164]);await draw();await tap('apply');eq(level[5],-10);
+    await tab(1);for(let i=0;i<4;i++)await tap('next');
+    await tap('profile-24');eq(has('Черновик'),true);await tap('cancel');eq(!!files['/virtual/profiles-v2.json'],false);
+    for(let i=0;i<4;i++)await tap('prev');
+    partial=true;fail=true;await tap('refresh');eq(!!target('slider-eq100'),false);
+    eq(has('ошибки чтения'),true);eq(!!target('profile-0'),false);png('partial');
+    await tab(0);eq(!!target('scene-0'),false);await tab(4);eq(!!target('load-1'),false);
+    await tab(1);swipe('slider-bass',[500,186]);await draw();
+    const count=writes.length;delay=true;const job=run('apply');focus=false;onFocus('MAIN',false);release();await job;eq(writes.length,count);
     focus=true;onFocus('MAIN',true);offline=true;await draw();eq(!!target('slider-bass'),false);eq(has('Нет показаний'),true);png('offline');
-    offline=false;partial=false;fail=false;await run('refresh');await draw();
-    eq(!!target('slider-bass'),true);
-    display.onScroll(350);await draw();eq(!!target('profile-12'),true);
-    run('profile-12');await draw();swipe('slider-bass',[484,200]);await draw();await run('apply');await draw();
-    eq(level[2],6);eq(JSON.parse(files['/virtual/profiles-v2.json']).profiles['Custom 3'].bass,6);
-    run('reset-profile');await draw();eq(level[2],6);run('cancel');await draw();eq(level[2],6);
-    run('profile-12');await draw();run('reset-profile');await draw();await run('apply');await draw();
-    eq(level[2],0);eq(JSON.parse(files['/virtual/profiles-v2.json']).profiles['Custom 3'].bass,0);
-    onTab(3);await draw();run('stereo');await draw();onTab(0);await draw();eq(!!target('slider-balance'),true);
-    onTab(1);await draw();run('extended');await draw();onTab(0);await draw();eq(!!target('slider-bass'),true);
-    const count=writes.length;swipe('slider-bass',[484,175]);await draw();level[2]=-1;
-    await run('refresh');await draw();eq(!!target('apply'),false);eq(writes.length,count);
-    level[2]=500;await run('refresh');await draw();eq(!!target('slider-bass'),false);
-    level[2]=0;await run('refresh');await draw();eq(!!target('slider-bass'),true);
+    offline=false;partial=false;fail=false;await tap('refresh');eq(!!target('slider-bass'),true);
+    await tab(5);png('settings');await tap('stereo');await tab(0);eq(!!target('slider-balance'),true);
+    await tab(1);await tap('extended');await tab(1);eq(!!target('slider-bass'),true);
+    swipe('slider-bass',[484,175]);await draw();level[2]=-1;
+    await tap('refresh');eq(!!target('apply'),false);eq(writes.length,count);
+    level[2]=500;await tap('refresh');eq(!!target('slider-bass'),false);
+    level[2]=0;await tap('refresh');eq(!!target('slider-bass'),true);
     const now=Date.now;Date.now=()=>now()+20000;delay=true;await render();eq(!!target('slider-bass'),false);
     Date.now=now;await new Promise((r)=>setImmediate(r));release();await draw();
     visible('MAIN',false);onPanic(true);await render();eq(!!target('apply'),false);
-    console.log('Sound G32 · '+checks+' assertions passed, 1600×520, simulated controls, no transport');
+    console.log('Sound G32 · '+checks+' assertions passed, 360 combinations, 1600×520, simulated controls, no transport');
 })().catch((e)=>{console.error(e);process.exitCode=1;});

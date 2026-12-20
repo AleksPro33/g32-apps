@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Звук G32 · Прослушивание</title>
+<link rel="icon" href="data:image/png;base64,ICON_DATA">
+<style>
+*{box-sizing:border-box}
+html{background:#08090b;color-scheme:dark;min-height:100%}
+body{margin:0 auto;width:min(94vw,1600px);background:#08090b;color:#f5f2ee;font:16px/1.5 system-ui,sans-serif}
+header,section,.player{display:flex;align-items:center;gap:15px;flex-wrap:wrap}
+header{margin:3.2vh 0 2.8vh}header img{width:62px;height:62px}h1{font-size:clamp(23px,2vw,34px);font-weight:550;letter-spacing:-.03em;margin:0}
+h1 span{color:#e6be8a;font-weight:350}small{margin-left:auto;color:#b9b7b3;letter-spacing:.13em;font-size:12px}
+small:before{content:"";display:inline-block;width:7px;height:7px;border-radius:100%;margin-right:11px;background:#e6be8a}
+canvas{display:block;width:100%;touch-action:none;cursor:pointer;border-radius:12px;box-shadow:0 0 0 1px #343437,0 16px 38px #0006}
+section{margin:26px 0 17px}.player{margin:12px 0}audio{height:39px;min-width:230px;flex:1}
+button,label{font:500 16px system-ui;cursor:pointer;background:#191b20;border:1px solid #3c4047;border-radius:8px;padding:13px 22px;color:#fff}
+button:hover,label:hover,button:focus-visible,label:focus-within{border-color:#e4bd8d}button[aria-pressed=true],#beat{background:linear-gradient(#ffe4b9,#dfb57f);color:#17120e}
+#beat:before{content:"";display:inline-block;border:7px solid transparent;border-left:11px solid currentColor;border-right:0;margin-right:12px;vertical-align:-1px}
+#beat.playing:before{border:0;border-left:4px solid;border-right:4px solid;width:4px;height:14px}
+output{color:#d7c8b7;margin-left:auto;max-width:38ch;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+p{color:#a7a9ad;margin:8px 0;font-size:15px}strong{font-weight:500;color:#e3dfd8}
+details{border-top:1px solid #2a2b2e;padding:15px 0 20px;margin-top:20px}summary{cursor:pointer;color:#d8b789}
+@media(max-width:850px){section{gap:7px}button,label{padding:9px 13px;font-size:14px}small{font-size:10px}output{margin-left:0}header img{width:45px;height:45px}}
+</style>
+<header><img alt="" src="data:image/png;base64,ICON_DATA"><h1>Звук <span>G32</span></h1><small>СТЕНД &nbsp; / &nbsp; БЕЗ СВЯЗИ С АВТОМОБИЛЕМ</small></header>
+<canvas id="screen" width="1600" height="520" aria-label="Стенд экрана iDrive"></canvas>
+<section><button id="beat">Слушать демо</button><label>Открыть свой трек<input type="file" id="track" accept="audio/*" hidden></label>
+<button id="ab" aria-pressed="false">Сравнить с оригиналом</button><output id="file">Инструментальная петля · 100 BPM</output></section>
+<div class="player" id="controls" hidden style="display:none"><audio controls loop id="music"></audio></div>
+<p><strong>Сравните Premium Sound, Club Bass и Studio Hi-Fi.</strong> Кнопки Harman Kardon переключают весь профиль сразу. Если есть черновик, сначала примените или отмените его.</p>
+<details><summary>Как сравнивать настройки</summary>
+<p>«Только объём» сохраняет эквалайзер. «Объём + EQ» заменяет тембр при следующем выборе площадки. Голубая точка показывает прежнее значение, золотая — выбранное. Память M1–M3 действует до перезагрузки страницы.</p>
+<p>Браузер приближённо воспроизводит тембр, баланс и отражения. Передний и задний ряды показаны только на карте. Акустика машины и Logic 7 не моделируются. Музыка остаётся на устройстве.</p></details>
+<script>
+'use strict';
+const byId=id=>document.getElementById(id);
+const canvas=byId('screen'),ctx=canvas.getContext('2d'),music=byId('music');
+const modules={},cache={},files={};
+let impl,tab,touch,render,frame,queued=false,editing=false,selected='extended',mix={},bypass=false;
+function req(key){
+    if(!(key in cache)){const m={exports:{}};modules[key](m,req);cache[key]=m.exports;}
+    return cache[key];
+}
+cache['./kit/mgu']={run:i=>{impl=i;}};
+cache.path={join:(...xs)=>xs.join('/')};
+cache.fs={readFileSync(k){if(k in files)return files[k];throw Object.assign(Error(),{code:'ENOENT'});},
+openSync:k=>k,closeSync(){},fsyncSync(){},writeFileSync(k,v){files[k]=v;},renameSync(a,b){files[b]=files[a];}};
+const pixels=/* PICTURES */,bitmaps=new Map();
+cache['./pictures']={prepare:()=>true,paint:(r,id,x,y,w,h)=>{
+    if(!bitmaps.has(id)){
+        const [width,height,b64]=pixels[id],img=document.createElement('canvas');
+        img.width=width;img.height=height;
+        const data=new ImageData(Uint8ClampedArray.from(atob(b64),s=>s.charCodeAt(0)),width,height);
+        img.getContext('2d').putImageData(data,0,0);
+        bitmaps.set(id,img);
+    }
+    ctx.drawImage(bitmaps.get(id),x,y,w,h);
+}};
+/* APP */
+cache['./kit/gauges']={frame(r,t,tabs,sel){
+    const w=198;
+    tabs.forEach((v,i)=>{
+        r.fillRect(0+i*w,0,w,40,i===sel?'#30271e':'#17191c');
+        if(i===sel)r.fillRect(41+i*w,37,w-82,3,'#efc58d');
+        r.text(v,i*w+w/2,27,22,i===sel?'#ffdead':'#babdc2',{align:'center'});
+        r.targets.push({key:'tab'+i,x:i*w,y:0,w:w,h:39,run:()=>tab(i)});
+    });
+    r.text('G32    /    0.1.4',1560,26,18,'#d7b688',{align:'right'});
+}};
+const original=req('./view').draw;
+req('./view').draw=(r,t,s,a)=>{
+    mix=Object.assign({},s.ticks,s.draft);soundUpdate();original(r,t,s,a);
+};
+function grad(y,h,stops){const g=ctx.createLinearGradient(0,y,0,y+h);for(const [n,c] of stops)g.addColorStop(n,c);return g;}
+function shape(x,y,w,h,r){ctx.beginPath();ctx.roundRect(x,y,w,h,r);}
+function surface(){return {
+    own:true,clear(c){this.fillRect(0,0,1600,520,c);},
+    fillRect(x,y,w,h,c){ctx.fillStyle=c;ctx.fillRect(x,y,w,h);},
+    roundRect(x,y,w,h,r,c){shape(x,y,w,h,r);ctx.fillStyle=c;ctx.fill();},
+    strokeRoundRect(x,y,w,h,r,l,c){shape(x,y,w,h,r);ctx.lineWidth=l;ctx.strokeStyle=c;ctx.stroke();},
+    gradientRect(x,y,w,h,s){this.fillRect(x,y,w,h,grad(y,h,s));},
+    card(x,y,w,h,r,s){this.roundRect(x,y,w,h,r,grad(y,h,s));},
+    text(str,x,y,size,c,opt){ctx.font='500 '+size*.90+'px Arial';ctx.textAlign=opt.align;ctx.fillStyle=c;ctx.fillText(String(str).replace('В BMW','Было').replace('Показания BMW','На стенде').replace('в BMW','на стенде').replace(/BMW/g,'Стенд'),x,y);},
+    polyline(p,w,c){ctx.beginPath();for(const [x,y] of p)ctx.lineTo(x,y);ctx.lineWidth=w;ctx.strokeStyle=c;ctx.stroke();},
+    line(a,b,x,y,w,c){this.polyline([[a,b],[x,y]],w,c);},
+    circle(x,y,r,c){ctx.fillStyle=c;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();},
+    arc(x,y,a,b,start,end,c){ctx.beginPath();ctx.arc(x,y,(a+b)/2,(start-90)*Math.PI/180,(end-90)*Math.PI/180);ctx.lineWidth=b-a;ctx.strokeStyle=c;ctx.stroke();}
+};}
+const level={2:0,3:0,4:0,5:0,6:0,7:0,8:0,9:0,10:0,11:0,12:0,14:0,15:0};
+const signals={
+    async proxy(iface){if(iface.includes('CarSpecific'))throw Error('Stand');return {};},async on(){},
+    async call(p,key,arg){
+        if(key==='getListMainSinks')return {amError:0,listMainSinks:[{sinkID:1}]};
+        if(key==='getListSystemProperties')return {amError:0,listSystemProperties:[]};
+        if(key==='getListMainSinkSoundProperties')return {amError:0,listSoundProperties:Object.keys(level).map(k=>({type:+k,value:level[k]}))};
+        if(key!=='setMainSinkSoundProperty')throw Error('Unknown command');
+        level[arg.soundProperty.type]=arg.soundProperty.value;return {amError:0};
+    }
+};
+function kick(){if(!queued){queued=true;requestAnimationFrame(()=>{queued=false;render();});}}
+function point(e){const r=canvas.getBoundingClientRect();return [(e.clientX-r.left)*1600/r.width,(e.clientY-r.top)*520/r.height];}
+function hit(x,y){return frame&&frame.targets.find(t=>x>=t.x&&x<t.x+t.w&&y>=t.y&&y<t.y+t.h);}
+let down;
+canvas.onpointerdown=e=>{
+    canvas.setPointerCapture(e.pointerId);const p=point(e);down=hit(...p);editing=touch(1,...p);kick();
+};
+canvas.onpointermove=e=>{if(editing)touch(2,...point(e));};
+canvas.onpointerup=e=>{
+    const p=point(e),t=hit(...p);
+    if(editing)touch(3,...p);else if(down&&t&&t.key===down.key)t.run();
+    down=null;editing=false;kick();
+};
+canvas.onpointercancel=()=>{if(editing)touch(3,NaN,NaN);editing=false;down=null;};
+let ac,filters,pan,wet,source,buffer,localURL;
+function soundUpdate(){
+    if(!ac)return;
+    const set=(param,v)=>param.setTargetAtTime(v,ac.currentTime,.025);
+    filters.forEach((f,i)=>set(f.gain,bypass?0:(mix[req('./profile-model').controls[i]]||0)*.85));
+    set(pan.pan,bypass?0:(mix.balance||0)/10);
+    set(wet.gain,bypass||!mix.surround?0:.10+.03*(mix.surroundLevel||0));
+}
+let input;
+function init(){
+    if(ac){ac.resume();return;}
+    ac=new AudioContext();input=ac.createGain();input.gain.value=.45;
+    ac.createMediaElementSource(music).connect(input);
+    let tail=input;
+    filters=[85,100,200,500,1000,2000,5000,10000,11500].map((hz,i)=>{
+        const f=ac.createBiquadFilter();f.type=i===0?'lowshelf':i===8?'highshelf':'peaking';
+        f.frequency.value=hz;f.Q.value=1.15;tail.connect(f);tail=f;return f;
+    });
+    const limiter=ac.createDynamicsCompressor();limiter.threshold.value=-6;limiter.knee.value=3;limiter.ratio.value=12;
+    pan=ac.createStereoPanner();tail.connect(pan);pan.connect(limiter);limiter.connect(ac.destination);
+    wet=ac.createGain();tail.connect(wet);
+    for(const side of [-1,1]){
+        const d=ac.createDelay(.1),p=ac.createStereoPanner();d.delayTime.value=side<0?.017:.031;p.pan.value=side*.85;
+        wet.connect(d);d.connect(p);p.connect(limiter);
+    }
+    soundUpdate();ac.resume();
+}
+// Original short loop for checking vocal-range melody, kick, bass and bright transients.
+function loop(){
+    const sr=ac.sampleRate, b=ac.createBuffer(2,Math.round(sr*9.6),sr);
+    for(let c=0;c<2;c++){
+        const data=b.getChannelData(c);let last=0,seed=217+c;
+        for(let i=0;i<data.length;i++){
+            const t=i/sr,n=Math.floor(t/.6),v=t%0.6,u=t%0.3,h=t%0.15;
+            const key=[55,43.6535,65.4064,48.9994][Math.floor(n/4)%4];
+            const sine=(hz,s)=>Math.sin(Math.PI*2*hz*s);
+            seed=seed*16807%2147483647;
+            const z=seed/1073741824-1;
+            const kick=.46*Math.sin(2*Math.PI*(48*v+1.9*(1-Math.exp(-48*v))))*Math.exp(-12*v);
+            const bass=(.25*sine(key,v)+.13*sine(key*2,v))*Math.min(1,70*v)*Math.exp(-4.2*v);
+            const bell=key*[8,12,16,12,10,8,12,16][Math.floor(t/.3)%8]*(c?1.002:1);
+            const lead=(.12*sine(bell,u)+.055*sine(bell*2,u)+.035*sine(bell*4,u))*Math.exp(-13*u);
+            const drum=(z-last)*.075*Math.exp(-93*h)+(n%2?z*.15*Math.exp(-24*v):0);
+            data[i]=(kick+bass+lead+drum)*Math.min(1,Math.min(t,9.6-t)*120,Math.max(0,(.6-v)*180));
+            last=z;
+        }
+    }
+    return b;
+}
+function stop(){if(source){source.stop();source=null;}byId('beat').classList.remove('playing');byId('beat').textContent='Слушать демо';}
+byId('beat').onclick=()=>{
+    if(source){stop();return;}
+    init();music.pause();source=ac.createBufferSource();source.buffer=buffer||(buffer=loop());
+    source.loop=true;source.connect(input);source.start();byId('beat').classList.add('playing');byId('beat').textContent='Пауза демо';
+    byId('file').textContent='Инструментальная петля · 100 BPM';
+};
+byId('track').onchange=e=>{
+    const f=e.target.files[0];if(!f)return;
+    stop();init();if(localURL)URL.revokeObjectURL(localURL);
+    music.src=localURL=URL.createObjectURL(f);byId('controls').style.display='flex';byId('controls').hidden=false;
+    byId('file').textContent=f.name;music.play().catch(()=>{byId('file').textContent='Нажмите воспроизведение или выберите другой файл';});
+};
+music.onplay=()=>{stop();byId('file').textContent=byId('track').files[0].name;};
+byId('ab').onclick=e=>{bypass=!bypass;e.target.setAttribute('aria-pressed',String(bypass));e.target.textContent=bypass?'Вернуть обработку':'Сравнить с оригиналом';soundUpdate();};
+req('./main');
+impl.start({dataDir:'demo',log:{warn(){}},settings:{get:()=>selected,set:(k,v)=>{selected=v;}},signals,
+    theme:()=>({}),ui:{isVisible:()=>true,onVisible(){},image:(name,r)=>{frame=r;}},
+    onTab:f=>{tab=f;},onTouch:f=>{touch=f;},canvas:surface,
+    loop:(n,fps,f)=>{render=f;setInterval(kick,500);return {kick};}});
+kick();
+</script></html>
