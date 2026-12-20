@@ -385,6 +385,9 @@
       ],
       "build": {
         "node": "tools/prebuilt.js",
+        "shared": [
+          "tools/prebuilt.js"
+        ],
         "output": "apps/iteriodev_seats/iteriodev_seats@1.6.8.tgz"
       },
       "requires": {
@@ -406,6 +409,9 @@
       ],
       "build": {
         "node": "tools/prebuilt.js",
+        "shared": [
+          "tools/prebuilt.js"
+        ],
         "output": "apps/bimmervision/bimmervision@0.2.151.tgz"
       },
       "requires": {
@@ -431,6 +437,9 @@
       },
       "build": {
         "node": "tools/prebuilt.js",
+        "shared": [
+          "tools/prebuilt.js"
+        ],
         "output": "apps/iteriodev_tailscale/iteriodev_tailscale@1.2.2.tgz"
       }
     },
