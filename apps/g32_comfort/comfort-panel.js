@@ -1,0 +1,103 @@
+'use strict';
+const {AXES} = require('./comfort-probe');
+const labels = ['Вперёд и назад','Высота сиденья','Наклон спинки','Наклон подушки','Подголовник'];
+const owners = ['Водитель','Пассажир'];
+const blue='#65c9ff', green='#71e7c2', white='#eff6ff', muted='#a5bdd4', amber='#ffc583';
+const errors = {
+    idle:'Проверка двух передних кресел', reading:'Получаем ответ Comfort…',
+    busy:'Сейчас выполняется регулировка', stationary:'Comfort не подтвердил остановку',
+    timeout:'Comfort не ответил вовремя', lost:'Соединение прервано',
+    invalid:'Не удалось разобрать ответ', denied:'Нет доступа к службе Comfort',
+    offline:'Служба Comfort недоступна', expired:'Срок показа снимка истёк'
+};
+const states = {waiting:'Ожидание',silent:'Нет ответа',empty:'Не найдены',error:'Ошибка опроса',invalid:'Ошибка данных'};
+
+function panel(cv,text,hit,probe,details) {
+    const ready=probe.state==='snapshot';
+    const center=(s,x,y,size,c)=>text(s,x,y,size,c,'center');
+    function button(id,s,x,y,w,enabled,primary){
+        cv.roundRect(x,y,w,59,10,!enabled?'#142231':primary?'#145888':'#172f47');
+        center(s,x+w/2,y+39,26,enabled?(primary?white:blue):muted);
+        if(enabled)hit(id,s,x,y,w,59);
+    }
+    function art(side){
+        const x=side?1292:54;
+        cv.sprite('B',x-24,112,'#235687a6',1.45);
+        cv.sprite('F',x-18,423,'#328bda80',.82);
+        cv.sprite(side?'T':'S',x,118,'#02050aec',.80*424/80);
+        cv.sprite(side?'R':'L',x,118,'#d7eaff',.80);
+    }
+    if(!details){
+        cv.gradientRect(0,61,1600,458,[[0,'#070d16'],[.7,'#102038'],[1,'#070e18']]);
+        art(0);art(1);
+        button('demo','Открыть демо',25,450,296,true,false);
+        const wait=probe.wait;
+        const caption=probe.state==='reading'?'Проверяем…':wait?'Повтор через '+wait+' с':'Проверить оба кресла';
+        button('probe',caption,1250,450,328,!wait&&probe.state!=='reading',true);
+        if(ready)button('drive-codes','Данные приводов',1082,69,240,true,false);
+    }
+    if(!ready){
+        const quiet=probe.state==='idle'||probe.state==='reading';
+        center(errors[probe.state],800,212,38,quiet?white:amber);
+        if(probe.state==='denied'||probe.state==='offline'||probe.state==='invalid'){
+            center('Проверьте версию и состояние службы',800,277,28,muted);
+            center('Comfort в MGU Store.',800,316,28,muted);
+            center('Сохраните фото этого экрана.',800,365,25,blue);
+        }else if(probe.state==='reading'){
+            center('Ожидаем один снимок от службы.',800,289,28,muted);
+        }else{
+            center('На стоянке закройте приложение «Сиденья».',800,277,28,muted);
+            center('Дождитесь остановки обоих кресел.',800,316,28,muted);
+            center(details?'Откройте «Регулировки» для проверки.':'Нажмите «Проверить оба кресла».',800,365,26,blue);
+        }
+        if(!details)center('Приложение не отправляет команды движения.',800,489,24,blue);
+        return;
+    }
+    const sides=probe.sides;
+    if(details){
+        const columns=[34,820];
+        sides.forEach((s,i)=>{
+            const x=columns[i], ok=s.state==='ok';
+            cv.roundRect(x,149,750,351,14,'#101f31');
+            text(owners[i],x+22,190,30,white);
+            text(ok?'Привод  /  отсчёт датчика':states[s.state],x+723,189,23,ok?muted:amber,'right');
+            if(!ok)return;
+            AXES.forEach((code,n)=>{
+                const u=x+24+Math.floor(n/4)*363,y=234+(n%4)*53;
+                const count=s.drives[code];
+                text(code,u,y,26,count===undefined?muted:blue);
+                text(count===undefined?'—':count===null?'Без отсчёта':String(count),u+306,y,26,count===undefined?muted:green,'right');
+            });
+            text('Снимок получен '+probe.age+' с назад. Время замера неизвестно.',x+22,476,23,muted);
+        });
+        return;
+    }
+    text('Снимок Comfort  ·  '+probe.age+' с назад',348,108,27,blue);
+    text('Регулировка',348,162,25,muted);
+    sides.forEach((s,i)=>{
+        const ok=s.state==='ok';
+        center(ok?owners[i]:owners[i]+' · '+states[s.state],792+301*i,162,ok?26:21,ok?white:amber);
+    });
+    labels.concat('Другие приводы').forEach((label,n)=>{
+        const y=202+43*n;
+        if(n%2===0)cv.roundRect(331,y-30,928,42,6,'#16293e');
+        text(label,348,y,25,white);
+        sides.forEach((s,i)=>{
+            const x=792+301*i;
+            if(s.state!=='ok'){
+                center('—',x,y,24,muted);
+                return;
+            }
+            if(n===5){
+                const extra=AXES.slice(5).filter(a=>s.drives[a]!==undefined).length;
+                center(extra?'Ещё '+extra:'—',x,y,25,extra?blue:muted);
+                return;
+            }
+            const value=s.drives[AXES[n]];
+            const caption=value===undefined?'Нет данных':value===null?'Только привод':'Есть положение';
+            center(caption,x,y,24,value===undefined?muted:value===null?blue:green);
+        });
+    });
+    center('Данные службы могут быть сохранены ранее. Движение не проверялось.',790,482,22,muted);
+}
+module.exports=panel;

@@ -1,0 +1,118 @@
+'use strict';
+// Comfort 0.6.13 sends a single JSON line immediately on accept, before
+// re-probing seats. Never write, poll, subscribe or start a diagnostic client.
+const net = require('net');
+const SOCKET = '/run/iteriodev-comfort/ctl.sock';
+const AXES = ['SLV','SHV','LNV','SNV','KHV','STV','LBV','LKV'];
+const LIMIT = 65536, TIMEOUT = 1000, RETRY = 20000, TTL = 60000;
+const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const own = (obj,key) => Object.prototype.hasOwnProperty.call(obj,key);
+
+function side(seats, key) {
+    const found = seats.found[key];
+    const axes = seats.axes[key];
+    const pos = seats.pos[key];
+    const hall = seats.hall[key];
+    if (!Array.isArray(axes) || !object(pos) || typeof hall !== 'boolean' || found === undefined)
+        return {state:'invalid'};
+    if (found !== 'ok') {
+        if (found === null) return {state:'waiting'};
+        if (found === 'no answer') return {state:'silent'};
+        if (found === 'no motors') return {state:'empty'};
+        return {state:'error'};
+    }
+    if (!axes.length || axes.length > AXES.length || new Set(axes).size !== axes.length ||
+        axes.some(a => AXES.indexOf(a) < 0)) return {state:'invalid'};
+    // The service lists either the axes reporting positions or (only if none
+    // have positions) its motor inventory. A counter is not a travel percentage.
+    const drives = {};
+    for (const code of axes) {
+        if (hall) {
+            const n = pos[code];
+            if (!Number.isInteger(n) || n < 8192 || n > 57344) return {state:'invalid'};
+            drives[code] = n;
+        } else {
+            if (own(pos,code)) return {state:'invalid'};
+            drives[code] = null;
+        }
+    }
+    if (Object.keys(pos).some(a => !own(drives,a))) return {state:'invalid'};
+    return {state:'ok',drives};
+}
+function decode(line) {
+    const msg = JSON.parse(line);
+    if (!object(msg) || !object(msg.state) || !object(msg.state.seats)) return {state:'invalid'};
+    const s = msg.state.seats;
+    if (s.moving || s.job) return {state:'busy'};
+    if (msg.state.parked !== true) return {state:'stationary'};
+    if (s.moving !== null || s.job !== null || ![s.axes,s.pos,s.hall,s.found].every(object))
+        return {state:'invalid'};
+    const sides = ['driver','passenger'].map(key => side(s,key));
+    if (sides.every(d => d.state === 'invalid')) return {state:'invalid'};
+    return {state:'snapshot',sides};
+}
+function failure(e) {
+    const code = e && e.code;
+    if (code === 'EACCES' || code === 'EPERM') return {state:'denied'};
+    if (code === 'ENOENT' || code === 'ECONNREFUSED') return {state:'offline'};
+    return {state:'lost'};
+}
+function create(changed, connect, clock) {
+    const open = connect || (path => net.createConnection(path));
+    const now = clock || Date.now;
+    let active = null, result = {state:'idle'}, stamp = null, last = null;
+    function close() {
+        const job = active;
+        active = null;
+        if (job) {
+            clearTimeout(job.timer);
+            if (job.sock) job.sock.destroy();
+        }
+    }
+    function clear() { close(); result = {state:'idle'}; stamp = null; }
+    function snapshot() {
+        const t = now();
+        if (stamp !== null && (t < stamp || t-stamp >= TTL)) {
+            stamp = null;
+            result = {state:'expired'};
+        }
+        const wait = last === null ? 0 : Math.max(0, Math.ceil((RETRY-(t-last))/1000));
+        return Object.assign({age:stamp === null ? null : Math.floor((t-stamp)/1000),wait},result);
+    }
+    function start() {
+        if (active || snapshot().wait) return false;
+        last = now();
+        stamp = null;
+        result = {state:'reading'};
+        const job = active = {sock:null,timer:null};
+        function finish(value) {
+            if (active !== job) return;
+            close();
+            result = value;
+            if (value.state === 'snapshot') stamp = now();
+            changed();
+        }
+        try {
+            const socket = job.sock = open(SOCKET);
+            let line = '';
+            job.timer = setTimeout(() => finish({state:'timeout'}), TIMEOUT);
+            socket.on('error', e => finish(failure(e)));
+            socket.on('end', () => finish({state:'lost'}));
+            socket.on('close', () => finish({state:'lost'}));
+            socket.setEncoding('utf8');
+            socket.on('data', chunk => {
+                if (active !== job) return;
+                const end = chunk.indexOf('\n');
+                line += end < 0 ? chunk : chunk.slice(0,end);
+                if (line.length > LIMIT) return finish({state:'invalid'});
+                if (end < 0) return;
+                let parsed;
+                try { parsed = decode(line); } catch (_) { parsed = {state:'invalid'}; }
+                finish(parsed);
+            });
+        } catch (e) { finish(failure(e)); }
+        return true;
+    }
+    return {start,clear,snapshot};
+}
+module.exports = {create,AXES};
