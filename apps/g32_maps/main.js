@@ -19,9 +19,9 @@ mgu.run({
             return !!(active()&&!panic&&link&&watch&&watch.available&&!watch.error&&speed===0&&age>=0&&age<2500);
         }
         function redraw(){dirty=true;if(loop&&shown)loop.kick();}
-        const service=maps.create(redraw);
-        const car=live.create(service,ctx.settings,stopped,redraw);
+        const service=maps.create(status=>{car.observe(status);redraw();});
         const edit=studio.create(ctx.settings);
+        const car=live.create(service,ctx.settings,stopped,redraw,edit.data.hud);
         function drop(sub){
             if(sub&&sub.shutdown)Promise.resolve().then(()=>sub.shutdown()).catch(()=>{});
         }

@@ -1,0 +1,676 @@
+diff --git a/native/waze-on-cluster/CHANGELOG.md b/native/waze-on-cluster/CHANGELOG.md
+index 201d4ae..ae89e9a 100644
+--- a/native/waze-on-cluster/CHANGELOG.md
++++ b/native/waze-on-cluster/CHANGELOG.md
+@@ -2,6 +2,10 @@
+
+ ## Unreleased
+
++2026-12-20 G32 Maps Engine. Add even-pixel horizontal crop adjustment. Add a session-only, opt-in 85% reference crop and
++day/night tone controls for the direct iDrive 7 800x480 HUD. Disable on
++incompatible layouts. Off by default.
++
+ ## 0.18.5
+
+ Maps on cluster checks CarPlay and Android Auto compatibility faster.
+@@ -453,4 +457,3 @@ restart; where CarPlay already runs the earlier patch, none.
+ The diagnostic journal is kept in memory and written to storage only around
+ failures and at shutdown, which greatly reduces writes to the head unit's
+ storage.
+-
+diff --git a/native/waze-on-cluster/component.json b/native/waze-on-cluster/component.json
+index ea4f286..fb4b943 100644
+--- a/native/waze-on-cluster/component.json
++++ b/native/waze-on-cluster/component.json
+@@ -1,18 +1,17 @@
+ {
+   "id": "waze-on-cluster",
+   "kind": "tool",
+-  "version": "0.18.5",
++  "version": "0.18.501",
+   "license": "GPL-3.0-or-later",
+-  "title": "Maps on cluster",
+-  "description": "Runs the cluster map in the background. It is installed with the Maps on cluster app, which you use to control it.",
++  "title": "G32 Maps Engine",
++  "description": "Experimental ID7 renderer based on Maps on cluster 0.18.5. Alternative package for the same service. Requires G32 Maps 0.2.0 for the optional HUD crop.",
+   "requires": {
+     "mgu-deploy": "0.8.35",
+     "cluster-render": "0.9.2"
+   },
+   "uninstallable": true,
+   "mguHmi": [
+-    "ID7",
+-    "ID8"
++    "ID7"
+   ],
+   "activate": [
+     "node",
+diff --git a/native/waze-on-cluster/src/atlas_scale.cpp b/native/waze-on-cluster/src/atlas_scale.cpp
+index eced0b1..bcb30c4 100644
+--- a/native/waze-on-cluster/src/atlas_scale.cpp
++++ b/native/waze-on-cluster/src/atlas_scale.cpp
+@@ -652,6 +652,7 @@ bool ScaleWorker::take(std::vector<uint8_t> *out, uint64_t *id, const ScaleShape
+
+ void ScaleWorker::run()
+ {
++    std::vector<uint8_t> reference;
+ #ifdef __linux__
+     /* below the map's threads: the HUD takes only spare CPU */
+     setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 10);
+@@ -665,17 +666,24 @@ void ScaleWorker::run()
+         }
+         if (made_ != shape_ || !scaler_.configured()) {
+             made_ = ScaleShape();
+-            if (scaler_.configure(shape_.w, shape_.h, shape_.dw, shape_.dh, shape_.level_bits,
++            const unsigned w = shape_.g32.mode ? unsigned(G32Hud::W) : shape_.dw;
++            const unsigned h = shape_.g32.mode ? unsigned(G32Hud::H) : shape_.dh;
++            if (scaler_.configure(shape_.w, shape_.h, w, h, shape_.level_bits,
+                                   shape_.crop_x, shape_.crop_y, shape_.crop_w, shape_.crop_h)) {
+                 scaler_.set_corner_radius(shape_.radius);
+                 scaler_.set_black_background(shape_.black);
+                 made_ = shape_;
+             }
+         }
+-        if (made_ == shape_)
+-            scaler_.scale(in_.data(), &out_);
+-        else
++        if (made_ != shape_) {
+             out_.clear();
++        } else if (shape_.g32.mode) {
++            scaler_.scale(in_.data(), &reference);
++            if (!shape_.g32.render(reference, shape_.dw, shape_.dh, &out_))
++                out_.clear();
++        } else {
++            scaler_.scale(in_.data(), &out_);
++        }
+         frames_++;
+         stage_.store(kDone, std::memory_order_release);
+         signal_done();
+diff --git a/native/waze-on-cluster/src/atlas_scale.h b/native/waze-on-cluster/src/atlas_scale.h
+index 3df2684..d68fcfb 100644
+--- a/native/waze-on-cluster/src/atlas_scale.h
++++ b/native/waze-on-cluster/src/atlas_scale.h
+@@ -17,6 +17,7 @@
+ #ifndef WOC_ATLAS_SCALE_H
+ #define WOC_ATLAS_SCALE_H
+
++#include "g32_hud.h"
+ #include <stddef.h>
+ #include <stdint.h>
+
+@@ -103,11 +104,12 @@ struct ScaleShape {
+     unsigned level_bits = 0;
+     uint32_t radius = 0;
+     bool black = false;
++    G32Hud g32;
+     bool operator==(const ScaleShape &o) const
+     {
+         return w == o.w && h == o.h && dw == o.dw && dh == o.dh && crop_x == o.crop_x && crop_y == o.crop_y &&
+                crop_w == o.crop_w && crop_h == o.crop_h && level_bits == o.level_bits && radius == o.radius &&
+-               black == o.black;
++               black == o.black && g32 == o.g32;
+     }
+     bool operator!=(const ScaleShape &o) const { return !(*this == o); }
+ };
+diff --git a/native/waze-on-cluster/src/g32_hud.h b/native/waze-on-cluster/src/g32_hud.h
+new file mode 100644
+index 0000000..e05334d
+--- /dev/null
++++ b/native/waze-on-cluster/src/g32_hud.h
+@@ -0,0 +1,143 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// G32 HUD experiment, 2026-12-20. Session only. One decoded YUV atlas.
++#pragma once
++#include <algorithm>
++#include <cstdint>
++#include <cstdlib>
++#include <string>
++#include <vector>
++
++namespace woc {
++struct G32Hud {
++    enum Mode { Off, Day, Night } mode = Off;
++    unsigned width = 50, fade = 70, route = 90, car = 90, streets = 40;
++    int crop_x = 0;  // source pixels, relative to centre, even for 4:2:0
++    enum : unsigned { W = 680, H = 300 };  // 85% of an 800-wide HUD, at 1088:480
++
++    bool operator==(const G32Hud &o) const
++    {
++        return mode == o.mode && width == o.width && fade == o.fade && route == o.route &&
++               car == o.car && streets == o.streets && crop_x == o.crop_x;
++    }
++
++    std::string wire() const
++    {
++        return std::string(mode == Day ? "day" : mode == Night ? "night" : "off") +
++               ":" + std::to_string(width) + ":" + std::to_string(fade) + ":" + std::to_string(route) +
++               ":" + std::to_string(car) + ":" + std::to_string(streets);
++    }
++
++    static bool parse(const std::string &v, G32Hud *out, const std::string &offset = "0")
++    {
++        if (!out || v.size() > 25)
++            return false;
++        G32Hud p;
++        size_t pos = v.find(':');
++        if (pos == std::string::npos)
++            return false;
++        const auto mode = v.substr(0, pos);
++        if (mode == "day")
++            p.mode = Day;
++        else if (mode == "night")
++            p.mode = Night;
++        else if (v != p.wire())
++            return false;
++        for (auto field : {&p.width, &p.fade, &p.route, &p.car, &p.streets}) {
++            if (pos >= v.size() || v[pos++] != ':')
++                return false;
++            const size_t start = pos;
++            *field = 0;
++            while (pos < v.size() && v[pos] >= '0' && v[pos] <= '9') {
++                *field = *field * 10 + (v[pos++] - '0');
++                if (*field > 100)
++                    return false;
++            }
++            if (start == pos || (pos > start + 1 && v[start] == '0'))
++                return false;
++        }
++        if (pos != v.size() || p.width < 30 || p.width > 85 || p.width % 5)
++            return false;
++        if (offset.empty() || offset.size() > 4)
++            return false;
++        int dx = 0;
++        for (size_t i = offset[0] == '-' ? 1 : 0; i < offset.size(); ++i) {
++            if (offset[i] < '0' || offset[i] > '9')
++                return false;
++            dx = dx * 10 + offset[i] - '0';
++        }
++        if (dx % 2 || dx > (int(W) - int(p.width) * 8) / 2 || (p.mode == Off && dx))
++            return false;
++        p.crop_x = offset[0] == '-' ? -dx : dx;
++        if (std::to_string(p.crop_x) != offset)
++            return false;
++        *out = p;
++        return true;
++    }
++
++    // All coordinates, including the marker estimate, are in the fixed scene.
++    // Bottom alignment keeps a low navigation marker visible at 30%.
++    // No semantic route/marker layers or alpha channel are available.
++    bool render(const std::vector<uint8_t> &src, unsigned w, unsigned h, std::vector<uint8_t> *dst) const
++    {
++        if (mode == Off || !dst || dst == &src || src.size() != W * H * 3 / 2 ||
++            !w || !h || w > W || h > H || (w | h) % 4)
++            return false;
++        const int room = int(W - w) / 2;
++        if (crop_x < -room || crop_x > room || crop_x % 2)
++            return false;
++        const unsigned start = unsigned(room + crop_x);
++        dst->resize(w * h * 3 / 2);
++        auto *d = dst->data();
++        const auto *s = src.data();
++        const int base = 100 - int(fade);
++        const int road = int(streets), boost = int(route), marker = int(car);
++        for (unsigned y = 0; y < h; y += 2) {
++            const unsigned sy = H - h + y;
++            for (unsigned x = 0; x < w; x += 2) {
++                const unsigned sx = start + x;
++                const unsigned uv = W * H + sy / 2 * W + sx / 2;
++                const unsigned out = w * h + y / 2 * w + x / 2;
++                const int u = s[uv] - 128, v = s[uv + W / 2] - 128;
++                // Colour is a proxy for guidance. Blend gradually at the threshold.
++                const int colour = std::min(100, std::max(0, (std::abs(u) + std::abs(v) - 14) * 4));
++                // Centre the marker estimate on the selected region, not on the full frame.
++                const bool low = sy >= 222 && int(sx) >= 304 + crop_x && int(sx) < 376 + crop_x &&
++                                 sx >= 30 && sx + 31 < W;
++                const int accent = std::max(colour * boost / 100, low ? marker * colour / 100 : 0);
++                const int gain = base + (100 - base) * accent / 100 + accent / 2;
++                auto chroma = [gain](int c) {
++                    return uint8_t(std::max(16, std::min(240, 128 + c * gain / 100)));
++                };
++                d[out] = chroma(u);
++                d[out + w / 2] = chroma(v);
++                for (unsigned j = 0; j < 2; ++j) {
++                    for (unsigned i = 0; i < 2; ++i) {
++                        const int l = std::max(0, int(s[(sy + j) * W + sx + i]) - 16);
++                        int light = l * base / 100;
++                        // Enhance midtones at night. Suppress pale daylight fill.
++                        const int detail = mode == Night ? std::max(0, l - 14) : std::min(l, std::max(0, 180 - l));
++                        light += std::min(96, detail) * road * (mode == Night ? 2 : 1) / 100;
++                        int emphasis = accent;
++                        bool light_surround = false;
++                        if (low) {
++                            const unsigned k = (sy + j) * W + sx + i;
++                            // Require contrast on both sides to avoid bright echoes on flat fill.
++                            const int left = int(s[k]) - s[k - 30], right = int(s[k]) - s[k + 30];
++                            light_surround = s[k - 30] > 85 && s[k + 30] > 85;
++                            const int delta = left * right > 0 ? std::min(std::abs(left), std::abs(right)) : 0;
++                            const int edge = std::min(100, std::max(0, (delta - 25) * (mode == Night ? 4 : 2)));
++                            emphasis = std::max(emphasis, marker * edge / 100);
++                        }
++                        int target = std::min(219, l + 64);
++                        if (l < 55 && colour < 20)
++                            target = mode == Night && !light_surround ? 219 : (base < 20 ? 160 : 0);
++                        light += (target - light) * emphasis / 100;
++                        d[(y + j) * w + x + i] = uint8_t(16 + std::min(219, light));
++                    }
++                }
++            }
++        }
++        return true;
++    }
++};
++}  // namespace woc
+diff --git a/native/waze-on-cluster/src/main.cpp b/native/waze-on-cluster/src/main.cpp
+index 7a553a2..7f0af8d 100644
+--- a/native/waze-on-cluster/src/main.cpp
++++ b/native/waze-on-cluster/src/main.cpp
+@@ -93,6 +93,9 @@ std::string status_line(const FeedStatus &s, const TurnCardSetting &card, const
+            ",\"guide_disabled\":" + (s.guide_disabled ? "1" : "0") +
+            ",\"cluster\":" + (s.cluster ? "1" : "0") +
+            ",\"hud\":" + (s.hud ? "1" : "0") + ",\"hud_state\":" + json_escape(s.hud_state) +
++           ",\"g32_hud\":" + json_escape(s.g32.wire()) +
++           ",\"g32_crop_x\":" + std::to_string(s.g32.crop_x) +
++           ",\"g32_ready\":" + (s.g32_ready ? "1" : "0") +
+            ",\"hud_width_pct\":" + std::to_string(s.hud_width_pct) +
+            (s.hud_standard_pct ? ",\"hud_standard_pct\":" + std::to_string(s.hud_standard_pct) : std::string()) +
+            ",\"hud_x\":" + std::to_string(s.hud_offset_x) + ",\"hud_y\":" + std::to_string(s.hud_offset_y) +
+@@ -154,6 +157,12 @@ public:
+              * gives it back to the map's host */
+             test_layout_ = msg.count("id") ? msg.at("id") : std::string();
+             log_info("layouts: a test asks for %s", test_layout_.empty() ? "nothing" : test_layout_.c_str());
++        } else if (cmd == "g32_hud") {
++            G32Hud profile;
++            const auto dx = msg.find("crop_x");
++            if (msg.count("value") && G32Hud::parse(msg.at("value"), &profile,
++                    dx == msg.end() ? "0" : dx->second))
++                feeds_->set_g32(profile);
+         } else if (cmd == "cluster" && on != msg.end() && (on->second == "0" || on->second == "1")) {
+             if (!id8_)
+                 feeds_->set_cluster(on->second == "1");
+diff --git a/native/waze-on-cluster/src/map_feed.cpp b/native/waze-on-cluster/src/map_feed.cpp
+index 7cf3767..8a3ed89 100644
+--- a/native/waze-on-cluster/src/map_feed.cpp
++++ b/native/waze-on-cluster/src/map_feed.cpp
+@@ -132,6 +132,8 @@ void MapFeed::make_layer()
+     }
+     made_w_ = tw;
+     made_h_ = th;
++    if (!g32_target())
++        g32_ = G32Hud();
+     show_due_ = false;
+     refused_.clear();
+     layer_state_ = "stalled";
+@@ -223,6 +225,11 @@ void MapFeed::make_layer()
+         shape_.level_bits = cfg_.scaled_level_bits;
+         shape_.radius = cfg_.hud_round_corners ? (dh / 12 > 6 ? dh / 12 : 6) : 0;
+         shape_.black = cfg_.hud_black_background;
++        shape_.g32 = g32_;
++        if (g32_.mode) {
++            shape_.radius = 0;
++            shape_.black = false;
++        }
+     }
+     /* a VPP-made picture is of no use to a layer of another part, or none */
+     if (held_part_.set() && held_part_ != part_) {
+@@ -461,7 +468,8 @@ crk::QuadRect MapFeed::quad(uint32_t tw, uint32_t th) const
+     /* iDrive 8's HUD scene is the HUD's map box itself: the default is the
+      * widest size, not the kit's fitted box */
+     const bool f_series = tw == kFSeriesHudWidth && th == kFSeriesHudHeight;
+-    const unsigned pct = cfg_.hud_width_pct ? cfg_.hud_width_pct
++    const unsigned pct = g32_.mode ? g32_.width
++                         : cfg_.hud_width_pct ? cfg_.hud_width_pct
+                          : client_.backend == "id8" ? kHudMaxPct
+                          : f_series ? kHudStandardPct : 0;
+     if (!pct) {
+@@ -513,6 +521,14 @@ void MapFeed::set_hud_keep_shown(bool keep)
+     }
+ }
+
++void MapFeed::set_g32(const G32Hud &v)
++{
++    if (v == g32_ || (v.mode && !g32_ready()))
++        return;
++    g32_ = v;
++    remake_layer();
++}
++
+ void MapFeed::set_hud_width(unsigned pct)
+ {
+     if (pct == cfg_.hud_width_pct)
+diff --git a/native/waze-on-cluster/src/map_feed.h b/native/waze-on-cluster/src/map_feed.h
+index c02e90c..1390c94 100644
+--- a/native/waze-on-cluster/src/map_feed.h
++++ b/native/waze-on-cluster/src/map_feed.h
+@@ -168,6 +168,8 @@ struct FeedStatus {
+     bool cluster = true;           /* the cluster setting (MapFeeds) */
+     bool hud = false;              /* the HUD setting (MapFeeds) */
+     bool bmw_route = false;        /* BMW's own route keeps the map away (MapFeeds::set_bmw_route) */
++    G32Hud g32;
++    bool g32_ready = false;
+     std::string hud_state = "off";   /* off, disabled, or the HUD feed's state */
+     unsigned hud_width_pct = 0;   /* the HUD map's size setting (0: the default) */
+     unsigned hud_standard_pct = 0;   /* the default's width, % of the HUD's: iDrive 8's widest, else 0 (not said) */
+@@ -227,6 +229,9 @@ public:
+     /* The HUD map's size (FeedConfig::hud_width_pct), applied at once to a
+      * map on the HUD. */
+     void set_hud_width(unsigned pct);
++    bool g32_ready() const { return g32_target() && takes_frames() && client_.connected(); }
++    const G32Hud &g32() const { return g32_; }
++    void set_g32(const G32Hud &v);
+     /* The HUD map moved (FeedConfig::hud_offset_x/y), at once: the layer
+      * only changes place, no new texture. Held inside the HUD: the offset
+      * the map is at (hud_offset_x/y, the status's) then is as far as it
+@@ -358,6 +363,15 @@ private:
+     void sync_card();
+
+     FeedConfig cfg_;
++    G32Hud g32_;
++    bool g32_target() const
++    {
++        // A live layout can change just the HUD part, even at the same frame size.
++        return cfg_.target == "hud" && cfg_.scale_down && !hosted() && !cfg_.rect.set() &&
++               client_.backend != "id8" && made_w_ == 800 && made_h_ == 480 &&
++               cfg_.video.w == 1088 && cfg_.video.h == 480 &&
++               (!hud_part_.set() || hud_part_ == HudPart{0, 0, 1088, 480});
++    }
+     uint32_t tex_w_, tex_h_;   /* the texture's size: frames of another are a layout's */
+     bool layout() const { return cfg_.video.w != tex_w_ || cfg_.video.h != tex_h_; }
+     /* On the HUD, not hosted: the part of the frames it shows
+diff --git a/native/waze-on-cluster/src/map_feeds.cpp b/native/waze-on-cluster/src/map_feeds.cpp
+index 1162b2f..a49dd95 100644
+--- a/native/waze-on-cluster/src/map_feeds.cpp
++++ b/native/waze-on-cluster/src/map_feeds.cpp
+@@ -317,6 +317,8 @@ FeedStatus MapFeeds::status(const std::string &decode, const std::string &stream
+     } else {
+         const FeedStatus h = hud_->status(decode, stream);
+         s.hud_state = h.disabled ? "disabled" : h.state;
++        s.g32 = hud_->g32();
++        s.g32_ready = hud_->g32_ready();
+         s.hud_standard_pct = h.hud_standard_pct;
+         if (!cluster_) {
+             s.upload_cap_kb = h.upload_cap_kb;
+diff --git a/native/waze-on-cluster/src/map_feeds.h b/native/waze-on-cluster/src/map_feeds.h
+index 2683aef..388d5ba 100644
+--- a/native/waze-on-cluster/src/map_feeds.h
++++ b/native/waze-on-cluster/src/map_feeds.h
+@@ -72,6 +72,7 @@ public:
+     /* The HUD map's size and place as asked, kept for a HUD feed made
+      * later; the status has the place as far as the HUD's feed puts it. */
+     void set_hud_width(unsigned pct);
++    void set_g32(const G32Hud &v) { if (hud_) hud_->set_g32(v); }
+     void set_hud_offset(int dx, int dy);
+     /* The HUD map kept shown over the stock HMI's pop-ups or not, kept for a
+      * HUD feed made later. */
+diff --git a/native/waze-on-cluster/test/atlas_scale_test.cpp b/native/waze-on-cluster/test/atlas_scale_test.cpp
+index 5ee054e..ddef8f7 100644
+--- a/native/waze-on-cluster/test/atlas_scale_test.cpp
++++ b/native/waze-on-cluster/test/atlas_scale_test.cpp
+@@ -36,8 +36,178 @@ static std::vector<uint8_t> atlas(uint32_t w, uint32_t h, uint8_t y, uint8_t u,
+     return a;
+ }
+
++static void test_g32()
++{
++    G32Hud p;
++    ok("G32 wire: default off", G32Hud::parse("off:50:70:90:90:40", &p) && !p.mode);
++    ok("G32 wire: day", G32Hud::parse("day:50:70:90:90:40", &p) && p.wire() == "day:50:70:90:90:40");
++    bool valid = true;
++    const G32Hud saved = p;
++    for (auto v : {"day", "day:30:0:0:0", "day:30:0:0:0:0:", "day:030:0:0:0:0", "day:30:0:0:0:101",
++                   "day:25:0:0:0:0", "day:86:0:0:0:0", "day:33:0:0:0:0", "day:30:+2:0:0:0",
++                   "off:50:50:50:50:50", "auto:30:0:0:0:0", "day:30:0:0:0:0x", "night:30:0:0:0:"})
++        valid = valid && !G32Hud::parse(v, &p) && p == saved;
++    ok("G32 malformed commands are atomic", valid);
++    bool strict = true;
++    for (auto v : {"", "-", "00", "-0", "+2", " 2", "2x", "1", "-3", "142", "-142", "2147483648"})
++        strict = strict && !G32Hud::parse(saved.wire(), &p, v) && p == saved;
++    ok("G32 horizontal crop: malformed, odd, out-of-frame and off offsets rejected",
++       strict && !G32Hud::parse(G32Hud().wire(), &p, "2") &&
++       !G32Hud::parse("day:85:70:90:90:40", &p, "-2") && p == saved);
++    auto sample = atlas(680, 300, 215, 128, 128);
++    std::vector<uint8_t> a, b;
++    ok("G32 invalid dimensions/refused alias", !p.render(sample, 399, 176, &a) &&
++       !p.render(sample, 684, 300, &a) && !p.render(sample, 680, 304, &a) &&
++       !p.render(sample, 680, 300, &sample) && !p.render(b, 680, 300, &a));
++    // Pale background, 8 px saturated road, 24 x 32 px marker near the bottom.
++    for (int y = 0; y < 300; ++y) {
++        for (int x = 320; x < 328; ++x) {
++            sample[y * 680 + x] = 128;
++            sample[(300 + y / 2) * 680 + x / 2] = 70;
++        }
++        if (y >= 250 && y < 282)
++            for (int x = 332; x < 356; ++x)
++                sample[y * 680 + x] = 29;
++    }
++    p.render(sample, 400, 176, &a);
++    G32Hud flat = p;
++    flat.car = flat.route = 0;
++    flat.render(sample, 400, 176, &b);
++    const unsigned car = (260 - 124) * 400 + 200;
++    ok("G32 day: dim fill, boost colour and keep marker distinct",
++       a[0] < 100 && a[0] == b[0] && a[180] > b[180] && a[car] < b[car]);
++    ok("G32 marker control leaves plain fill 30 pixels away unchanged", a[car + 30] == b[car + 30]);
++    p.fade = 100;
++    p.streets = 0;
++    p.render(sample, 400, 176, &a);
++    ok("G32 fully dimmed pale fill preserves marker contrast", a[0] == 16 && a[car] > 100);
++    ok("G32 wire: night", G32Hud::parse("night:30:35:95:95:85", &p));
++    auto night = atlas(680, 300, 27, 128, 128);
++    night[200 * 680 + 340] = 90;
++    p.render(night, 240, 104, &a);
++    ok("G32 night: lift street, no artificial bright box on a flat field",
++       a[4 * 240 + 120] > 90 && a[0] == a[95 * 240 + 120] && a[0] <= 27);
++
++    auto dark = atlas(680, 300, 75, 128, 128);
++    for (int y = 250; y < 282; ++y)
++        std::fill_n(dark.begin() + y*680 + 210, 24, 21);
++    p.crop_x = -118;
++    ok("G32 dark marker on a dark field is lifted at the shifted location",
++       p.render(dark, 240, 104, &a) && a[64*240+120] > a[0]+30);
++    p.crop_x = 0;
++
++    // Shift both the viewport and the marker estimate. Each marker occupies
++    // exactly 24x32 pixels. Background, marker and neighbours are distinct.
++    bool intact = true, planes = true;
++    for (auto mode : {G32Hud::Day, G32Hud::Night}) {
++        for (int pct = 30; pct <= 85; pct += 5) {
++            const int w = 8 * pct, h = ((w * 480 + 544) / 1088) & ~3;
++            const int room = (680 - w) / 2;
++            G32Hud tone = saved;
++            tone.width = pct;
++            tone.mode = mode;
++            for (int pos : {210, 260, 328, 396, 446}) {
++                const int dx = std::max(-room, std::min(room, pos - 328));
++                G32Hud shifted;
++                auto m = atlas(680, 300, 215, 128, 128);
++                for (int y = 250; y < 282; ++y)
++                    std::fill_n(m.begin() + y * 680 + pos, 24, 29);
++                if (!G32Hud::parse(tone.wire(), &shifted, std::to_string(dx)) ||
++                    !shifted.render(m, w, h, &a)) {
++                    intact = false;
++                    continue;
++                }
++                const int begin = pos - room - dx;
++                intact = intact && begin > 0 && begin + 24 < w;
++                for (int y = h - 50; y < h - 18; ++y) {
++                    const int row = w * y;
++                    for (int x = 0; x < w; ++x)
++                        intact = intact && ((a[row+x] != a[0]) == (begin <= x && x < begin+24));
++                }
++                if (dx == pos - 328)
++                    intact = intact && a[(h-40)*w + w/2] < 30;
++            }
++            auto ramp = atlas(680, 300, 215, 128, 128);
++            for (size_t i = 0; i < ramp.size(); ++i)
++                ramp[i] = uint8_t(16 + (i * 13 + i / 680 * 3) % 219);
++            for (int dx : {-room, 0, room}) {
++                tone.crop_x = dx;
++                tone.fade = tone.route = tone.streets = tone.car = 0;
++                if (!tone.render(ramp, w, h, &a)) {
++                    planes = false;
++                    continue;
++                }
++                for (int k = 0; k < 3; ++k) {
++                    const int div = k ? 2 : 1;
++                    const int offset = k ? 680 * 300 + (k-1)*340 : 0;
++                    const int output = k ? w*h + (k-1)*w/2 : 0;
++                    for (int y = 0; y < h / div; ++y) {
++                        auto from = ramp.begin() + offset + ((300-h)/div + y)*680 + (room+dx)/div;
++                        planes = planes && std::equal(from, from + w/div, a.begin() + output + y*w);
++                    }
++                }
++            }
++        }
++    }
++    ok("G32 manual horizontal crop: all 120 marker placements stay 24x32", intact);
++    ok("G32 horizontal crop: 72 left, centred and right windows match Y,U,V", planes);
++
++    // Check the production worker, including chroma pitch and reconfiguration.
++    std::vector<uint8_t> in = atlas(1088, 480, 115, 128, 128), ref, out;
++    for (size_t i = 0; i < in.size(); ++i)
++        in[i] = uint8_t(16 + (i * 13 + i / 1088 * 5) % 219);
++    ScaleWorker worker;
++    ScaleShape sh;
++    sh.w = 1088;
++    sh.h = 480;
++    sh.level_bits = 2;
++    auto frame = [&](const ScaleShape &wanted) {
++        if (!worker.submit(&in, 51, sh))
++            return false;
++        struct pollfd fd = {worker.done_fd(), POLLIN, 0};
++        uint64_t id = 0;
++        return ::poll(&fd, 1, 2000) == 1 && worker.take(&out, &id, wanted, &in) &&
++               (wanted == sh ? id == 51 : out.empty());
++    };
++    for (auto mode : {G32Hud::Day, G32Hud::Night}) {
++        sh.g32 = mode == G32Hud::Day ? saved : p;
++        bool same = true;
++        for (unsigned pct = 85; pct >= 30 && same; pct -= 5) {
++            sh.g32.width = pct;
++            const unsigned w = sh.dw = 8 * pct;
++            const unsigned h = sh.dh = ((w * 480 + 544) / 1088) & ~3u;
++            same = frame(sh) && out.size() == w * h * 3 / 2;
++            if (pct == 85)
++                ref = out;
++            for (unsigned plane = 0; plane < 3 && same; ++plane) {
++                const unsigned k = plane ? 2 : 1;
++                const unsigned from = plane ? 680 * 300 + (plane - 1) * 340 : 0;
++                const unsigned to = plane ? w * h + (plane - 1) * w / 2 : 0;
++                for (unsigned row = 0; row < h / k && same; ++row) {
++                    auto first = ref.begin() + from + ((300 - h) / k + row) * 680 + (680 - w) / (2 * k);
++                    same = std::equal(first, first + w / k, out.begin() + to + row * w);
++                }
++            }
++        }
++        ok(mode == G32Hud::Day ? "G32 day: 12 pixel-exact YUV windows" :
++                                  "G32 night: 12 pixel-exact YUV windows", same);
++    }
++    ScaleShape next = sh;
++    ++next.g32.fade;
++    ok("G32 discards a late frame after tone change", frame(next) && out.empty());
++    next = sh;
++    next.g32.crop_x = -2;
++    ok("G32 ignores frames from a previous horizontal position", frame(next) && out.empty());
++    sh.g32 = G32Hud();
++    AtlasScaler original;
++    original.configure(1088, 480, sh.dw, sh.dh, sh.level_bits);
++    original.scale(in.data(), &ref);
++    ok("G32 off restores the original scaler byte for byte", frame(sh) && ref == out);
++}
++
+ int main()
+ {
++    test_g32();
+     AtlasScaler s;
+     std::vector<uint8_t> out;
+
+diff --git a/native/waze-on-cluster/test/map_feed_test.cpp b/native/waze-on-cluster/test/map_feed_test.cpp
+index ddeaaac..8bbfe5e 100644
+--- a/native/waze-on-cluster/test/map_feed_test.cpp
++++ b/native/waze-on-cluster/test/map_feed_test.cpp
+@@ -1492,10 +1492,25 @@ static void renderer_hud_resized()
+     const bool first = extent(r.layer_op(), &right, &bottom);
+     ok("HUD resized: the layer first made for 800x480, the kit's fitted box (452x200 at 173,140)",
+        first && right == 625 && bottom == 340);
++    G32Hud day;
++    day.mode = G32Hud::Day;
++    ok("G32 ready only on the supported HUD", feed.g32_ready());
++    feed.set_g32(day);
++    run();
++    ok("G32 50% is a 400x176 layer", feed.g32() == day && extent(r.layer_op(), &right, &bottom) &&
++       right == 600 && bottom == 328);
++    feed.set_g32(G32Hud());
++    run();
++    ok("G32 off restores the original HUD box", feed.g32().mode == G32Hud::Off &&
++       extent(r.layer_op(), &right, &bottom) && right == 625 && bottom == 340);
++    feed.set_g32(day);
++    run();
+     r.targets = "map:1088x480,panel:1920x720,hud:480x240";
+     r.hang_up();
+     run();
+     const bool second = extent(r.layer_op(), &right, &bottom);
++    feed.set_g32(day);
++    ok("G32 resets and refuses activation on a 480x240 HUD", !feed.g32_ready() && !feed.g32().mode);
+     ok("HUD resized: after the reconnect made again inside 480x240", second && right <= 480 && bottom <= 240);
+     ok("HUD resized: 480x240's default box 57 % wide, centred with room around it (273x120 at 103,60, shown "
+        "272x120)",
+@@ -1649,9 +1664,28 @@ static void hud_layout_part()
+     };
+     run();
+     const std::string map_op = op();
++    G32Hud day;
++    day.mode = G32Hud::Day;
++    feed.set_g32(day);
++    run();
++    feed.set_frame_size(1088, 480, HudPart{0, 0, 1088, 480});
++    run();
++    ok("G32 layout: a full HUD part keeps the active window", feed.g32_ready() && feed.g32() == day);
++    feed.set_frame_size(1088, 480, HudPart{32, 0, 1024, 480});
++    run();
++    feed.set_g32(day);
++    ok("G32 layout: smaller part alone resets and blocks the window", !feed.g32_ready() && !feed.g32().mode);
++    feed.set_frame_size(1088, 480);
++    run();
++    ok("G32 layout: regular view returns without auto-enabling G32",
++       feed.g32_ready() && !feed.g32().mode && op() == map_op);
++    feed.set_g32(day);
++    run();
+     feed.set_frame_size(1632, 720, HudPart{272, 120, 1088, 480});
+     run();
+     const std::string wide_op = op();
++    ok("G32 layout: a larger source resets G32 even with a 1088x480 part",
++       !feed.g32_ready() && !feed.g32().mode);
+     ok("HUD, a layout: the layer as woc/map's (452x200 at 173,140)", !map_op.empty() && wide_op == map_op);
+     feed.set_frame_size(1632, 720, HudPart{0, 0, 640, 282});
+     run();
+@@ -2402,6 +2436,29 @@ int main()
+     ok("100 %: held to the widest, 85 % (680x300), the picture's shape kept, centred",
+        hl && hl->params.rect.w == 680 && hl->params.rect.h == 300 && hl->params.rect.x == 60 && hl->params.rect.y == 90 &&
+            feeds.status("decode").hud_width_pct == 85);
++    {
++        G32Hud day;
++        day.mode = G32Hud::Day;
++        AtlasScaler base85;
++        std::vector<uint8_t> full, window, restored;
++        base85.configure(1088, 480, 680, 300, bfc.scaled_level_bits);
++        base85.scale(f2.data(), &full);
++        day.render(full, 400, 176, &window);
++        base85.set_black_background(true);
++        base85.set_corner_radius(25);
++        base85.scale(f2.data(), &restored);
++        feeds.set_g32(day);
++        bpump(800, &f2);
++        const auto active = feeds.status("decode");
++        ok("G32 both: HUD cropped, original 85% saved, cluster pixels unchanged on still map",
++           active.g32_ready && active.g32 == day && active.hud_width_pct == 85 &&
++           layer_on(2) && layer_on(2)->params.rect.w == 400 && shown_r8("hud", window) && shown_r8("map", f2));
++        feeds.set_g32(G32Hud());
++        bpump(800, &f2);
++        ok("G32 both: off restores 85% with original corners and background, cluster pixels unchanged",
++           !feeds.status("decode").g32.mode && layer_on(2) && layer_on(2)->params.rect.w == 680 &&
++           shown_r8("hud", restored) && shown_r8("map", f2));
++    }
+     feeds.set_hud_width(40);
+     bpump(300, &f2);
+     hl = layer_on(2);

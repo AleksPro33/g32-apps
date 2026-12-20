@@ -1,8 +1,9 @@
 'use strict';
 
-// waze-on-cluster 0.17.1. Both endpoints send their initial status on
+// waze-on-cluster 0.17.1 and 0.18.5. Both endpoints send their initial status on
 // connection. Applying a change and saving the confirmed geometry are separate.
 const net = require('net');
+const profile = require('./hud-profile');
 const PATH = '/dev/shm/waze-on-cluster/';
 const TIMEOUT = 3000;
 const MAX_LINE = 65536;
@@ -13,6 +14,7 @@ const flag = n => n === 0 || n === 1;
 const width = n => n === 0 || (Number.isInteger(n) && n >= 20 && n <= 85);
 const offset = n => Number.isInteger(n) && Math.abs(n) <= 800;
 const unavailable = 'Служба карт недоступна';
+const protectedCard = 'Карточкой маневра управляет CarPlay';
 
 // Strict allowlist. Construct a fresh wire object; never forward caller data.
 function command(change) {
@@ -26,13 +28,19 @@ function command(change) {
     if ((keys === 'cluster' || keys === 'hud') && flag(v)) return { cmd:keys, on:String(v) };
     if (keys === 'card' && CARDS.includes(v)) return { cmd:'turn_card', mode:v };
     if (keys === 'theme' && THEMES.includes(v)) return { cmd:'carplay-view', colours:v };
+    if (keys === 'g32_hud' && profile.valid(v)) return { cmd:'g32_hud', value:v };
+    if (keys === 'g32_crop_x,g32_hud' && Object.keys(change).length===2 &&
+            profile.crop(change.g32_hud,change.g32_crop_x)) {
+        return {cmd:'g32_hud',value:change.g32_hud,crop_x:String(change.g32_crop_x)};
+    }
     return null;
 }
 
 function create(notify) {
     const state = {
         ready:false, busy:false, canSave:false, error:'', hud:0, cluster:0, width:0, x:0, y:0,
-        card:'off', theme:null, state:'', hudState:'', hosted:false, bmwRoute:false, cardBlocked:''
+        card:'off', carplayCard:false, theme:null, state:'', hudState:'', hosted:false, bmwRoute:false, cardBlocked:'',
+        g32_hud:null, g32_ready:0
     };
     const channels = { ctl:null, patch:null };
     let pending = null;
@@ -61,6 +69,9 @@ function create(notify) {
         drop('ctl');
         drop('patch');
         state.ready = false;
+        state.g32_hud = null;
+        state.g32_crop_x = undefined;
+        state.g32_ready = 0;
         state.canSave = false;
         state.theme = null;
         settle(reason);
@@ -92,9 +103,22 @@ function create(notify) {
         Object.assign(state, {
             ready:true, state:m.state, hudState:m.hud_state, hud:m.hud, cluster:m.cluster,
             width:m.hud_width_pct, x:m.hud_x, y:m.hud_y, card:m.turn_card,
+            // 0.18.5 reports turn_card=off when the phone owns the card. Any
+            // turn_card write would clear that choice. Legacy reports omit the flag.
+            carplayCard:m.carplay_card!==undefined && m.carplay_card!==0,
+            g32_hud:profile.valid(m.g32_hud)?m.g32_hud:null,
+            // A malformed extension cannot silently downgrade the live protocol.
+            g32_crop_x:m.g32_crop_x===undefined?undefined:
+                profile.crop(m.g32_hud,m.g32_crop_x)?m.g32_crop_x:null,
+            g32_ready:m.g32_ready===1?1:0,
             hosted:m.hosted === 1, bmwRoute:m.bmw_route === 1,
             cardBlocked:typeof m.turn_card_blocked === 'string' ? m.turn_card_blocked : ''
         });
+        if (pending && pending.name==='ctl' && pending.want.card && state.carplayCard)
+            return settle(protectedCard);
+        if (pending && pending.name==='ctl' && pending.want.g32_hud &&
+            (!profile.allowed(state,pending.want.g32_hud)||!profile.sameProtocol(state,pending.want)))
+            return settle('Окно G32 недоступно');
         if (pending && pending.name === 'ctl' && matches(pending.want)) settle(null);
         else publish();
     }
@@ -172,6 +196,11 @@ function create(notify) {
         if (!state.ready) return done(state.error || unavailable);
         const wire = command(change);
         if (!wire) return done('Недопустимая настройка');
+        if(wire.cmd==='turn_card'&&state.carplayCard)return done(protectedCard);
+        if(wire.cmd==='g32_hud'&&(!profile.allowed(state,wire.value)||!profile.sameProtocol(state,change)))
+            return done('Окно G32 недоступно');
+        if(wire.cmd==='hud'&&wire.hud_width_pct!==undefined&&profile.active(state))
+            return done('Сначала выключите окно G32');
         const name = wire.cmd === 'carplay-view' ? 'patch' : 'ctl';
         if (name === 'patch' && !state.theme) return done('Тема CarPlay недоступна');
         if (wire.cmd === 'hud' && wire.on !== '0' && state.hudState === 'disabled') {
@@ -203,7 +232,7 @@ function create(notify) {
             commands.push(Object.assign({cmd:cmd},args));
             replies[cmd+'-reply']=expected;
         }
-        if(group==='area'&&state.hud===1&&!state.hosted&&state.hudState!=='disabled'){
+        if(group==='area'&&state.hud===1&&!state.hosted&&state.hudState!=='disabled'&&!profile.active(state)){
             Object.assign(want,{width:state.width,x:state.x,y:state.y});
             add('hud-size',{hud_width_pct:state.width},{hud_width_pct:state.width});
             add('hud-pos',{hud_x:state.x,hud_y:state.y},{hud_offset_x:state.x,hud_offset_y:state.y});

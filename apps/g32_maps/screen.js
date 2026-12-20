@@ -2,11 +2,13 @@
 const live=require('./live');
 const studio=require('./studio');
 const preview=require('./preview');
+const profile=require('./hud-profile');
 const menu=['Автомобиль','Оба экрана','Приборка','Проекция HUD'];
 const hot='#ff795d', ink='#f2f6ff', muted='#a5b7cd', green='#71e0c3';
 const status={idle:'ожидание',off:'выкл.',showing:'на экране',starting:'запуск',frozen:'пауза',disabled:'недоступна',error:'ошибка'};
 const questionText={
     area:'Меняются ширина и масштаб всей карты HUD.',
+    g32_hud:'Опорный масштаб 85%   ·   Обрезка краев   ·   Оценка цвета по пикселям   ·   До перезапуска службы',
     hud:'Изменится показ карты на проекции.',
     cluster:'Изменится показ карты на приборке.',
     card:'Служба сохранит положение карточки на приборке.',
@@ -53,12 +55,16 @@ function draw(cv,page,model,edit,action){
         const standing=info.park;
         const alert=s.busy?'Служба проверяет изменение':s.error||info.message||
             (s.bmwRoute?'Запущен маршрут BMW. Карта телефона может быть скрыта.':'');
-        banner('G32 Maps   /   Настройки автомобиля',!s.ready?'Служба «Карты на приборах»':
+        const supported=profile.valid(s.g32_hud);
+        const crop=supported&&Number.isInteger(s.g32_crop_x);
+        const capability=!s.ready?'Настройки автомобиля':!supported?'Базовая служба':
+            crop?'G32 Maps Engine   ·   Сдвиг X':'G32 Maps Engine';
+        banner('G32 Maps 0.2.0   /   '+capability,!s.ready?'Служба «Карты на приборах»':
             'Приборка · '+(status[s.state]||'—')+'     HUD · '+(status[s.hudState]||'—'));
         if(!s.ready){
             cv.roundRect(30,115,1540,275,14,'#121f2e');
             text(s.error||'Подключение к службе карт…',66,187,38,s.error?hot:ink,1400);
-            text('Подключите телефон. Проверьте службу 0.17.1 в приложении «Карты на приборах».',66,253,29,ink,1410);
+            text('Подключите телефон. Проверьте службу в приложении «Карты на приборах».',66,253,29,ink,1410);
             text('Закройте меню другого приложения карт и проверьте связь. Остальные вкладки работают без подключения.',66,321,25,muted,1430);
             btn('refresh','Проверить связь',30,417,480,75,true);
             btn('tab-1','Открыть предпросмотр',532,417,500,75);
@@ -67,16 +73,32 @@ function draw(cv,page,model,edit,action){
         if(info.question){
             const q=info.question;
             text(q.save?'Запомнить для следующего запуска?':'Подтвердите изменение',40,162,36,ink,1450);
-            text(q.save?'Эта настройка будет общей для всех водителей.':questionText[g],40,225,30,muted,1450);
+            const detail=g==='g32_hud'&&!profile.active(q.want)?'Выключить обработку G32 и вернуть прежнюю ширину карты HUD.':questionText[g];
+            text(q.save?'Эта настройка будет общей для всех водителей.':detail,40,225,30,muted,1450);
             text(q.save?live.labels[pos]:'Сейчас     '+summary(g,q.was),40,294,32,ink,1450);
             text('Выбрано   '+summary(g,q.want),40,351,32,hot,1450);
             btn('cancel','Отмена',40,412,650,75);
             btn('confirm','Подтвердить',710,412,850,75,true,!standing||blocked);
             return;
         }
-        segmented(live.groups,live.labels,pos,30,105,1540,60);
+        segmented(supported?live.groups:live.groups.slice(0,-1),live.labels,pos,30,105,1540,60);
         const canUndo=info.previous&&!live.equal(info.previous,s);
-        if(g==='area'){
+        if(g==='g32_hud'){
+            text('Сейчас     '+summary(g,s),36,208,27,ink,1520);
+            text('В предпросмотре     '+profile.describe(info.source),36,254,26,muted,1520);
+            text('Выбрано     '+summary(g,p),36,300,27,hot,1520);
+            btn('import-profile','Из предпросмотра HUD',30,324,crop?362:759,62,false,blocked||!profile.allowed(s,info.source));
+            btn('disable-profile','Выключить окно G32',crop?404:801,324,crop?334:769,62,false,blocked||!profile.active(s));
+            if(crop){
+                const max=profile.limit(p.g32_hud),dx=p.g32_crop_x;
+                const locked=blocked||!profile.active(p)||s.g32_ready!==1;
+                text('Сдвиг окна X',775,365,25,ink,205);
+                btn('crop-left','←',994,324,92,62,false,locked||dx<=-max);
+                text((dx>0?'+':'')+dx+' px',1160,365,26,locked?muted:hot,135,'center');
+                btn('crop-right','→',1234,324,92,62,false,locked||dx>=max);
+                btn('crop-center','По центру',1338,324,232,62,false,locked||dx===0);
+            }
+        }else if(g==='area'){
             const values=[p.width?p.width+' %':'Авто',p.x+' px',p.y+' px'];
             ['Ширина с масштабом','По горизонтали','По вертикали'].forEach((name,i)=>{
                 const key=['width','x','y'][i],y=181+i*71;
@@ -86,10 +108,17 @@ function draw(cv,page,model,edit,action){
                 btn(key+'+',i===0?'+':i===1?'→':'↓',655,y,96,60,false,blocked,32);
             });
             text('Сейчас    '+summary(g,s),806,220,27,ink,750);
-            text(!s.hud?'Сначала включите карту в разделе «Проекция».':s.hosted?'Картой управляет другая сцена.':
-                'Ширина меняет масштаб. Обрезка есть в макете.',806,279,25,muted,750);
+            text(profile.active(s)?'Сначала выключите обработку в разделе «Окно G32».':
+                !s.hud?'Сначала включите карту в разделе «Проекция».':s.hosted?'Картой управляет другая сцена.':
+                supported?'Для обрезки выберите «Окно G32».':
+                'Ширина меняет масштаб. Обрезка только в предпросмотре.',806,279,25,muted,750);
             btn('center','По центру',806,323,360,60,false,blocked);
             btn('auto','Авторазмер',1178,323,392,60,false,blocked);
+        }else if(g==='card'&&s.carplayCard){
+            cv.roundRect(30,184,1540,194,12,'#121f2e');
+            text('Выбрана карточка CarPlay',56,240,34,ink,1480);
+            text('Изменение положения или возврат прежней настройки отключили бы карточку телефона.',56,293,26,muted,1480);
+            text('Для выбора другой карточки откройте «Карты на приборах».',56,343,26,muted,1480);
         }else{
             text(questionText[g],36,225,32,ink,1510);
             const arr=live.choices[g];
@@ -98,17 +127,24 @@ function draw(cv,page,model,edit,action){
             text('Сейчас   '+summary(g,s)+(g==='card'&&s.cardBlocked?'    ·    Проверьте режим карты BMW':''),
                 36,375,26,muted,1450);
         }
-        const note=alert||(!standing?'Нужна подтверждённая нулевая скорость':
+        const note=g==='card'&&s.carplayCard?'Настройка карточки CarPlay защищена от изменений.':alert||(!standing?'Нужна подтверждённая нулевая скорость':
+            g==='g32_hud'?(s.g32_crop_x===null?'Некорректный сдвиг окна. Перечитайте состояние службы.':
+                s.g32_ready!==1?'Включите показ карты на HUD. Проверьте совместимость службы и активность карты.':
+                crop&&profile.active(p)?(profile.limit(p.g32_hud)===0?'При ширине 85% виден весь кадр. Для сдвига уменьшите окно.':
+                    'Сдвиг выреза внутри кадра. Если машина справа от центра, сдвиньте окно вправо.'):
+                questionText[g]):
+            g==='area'&&profile.active(s)?'Изменение размера и положения недоступно при активном окне G32.':
             g==='theme'||g==='card'?'Сохраняется в службе карт':s.canSave?
             'Применить до перезапуска. Для сохранения нажмите «Запомнить» после проверки.':
             'До перезапуска службы. Общая запись недоступна.');
-        text(note,35,426,24,alert?hot:standing?green:hot,1500);
+        const success=alert==='Служба подтвердила настройку'||alert==='Сохранено для следующего запуска';
+        text(note,35,426,24,success||(!alert&&standing)?green:hot,1500);
         btn('refresh','Перечитать',30,447,324,62,false,s.busy);
         if(!info.changed&&s.canSave&&['area','cluster','hud'].includes(g))
             btn('save','Запомнить',366,447,352,62,false,blocked||!standing);
         else btn('cancel','Отменить выбор',366,447,352,62,false,!info.changed||s.busy);
-        btn('undo','Вернуть прежнее',730,447,391,62,false,blocked||!canUndo||!standing);
-        btn('apply','Применить',1133,447,437,62,true,blocked||!info.changed||!standing);
+        btn('undo','Вернуть прежнее',730,447,391,62,false,blocked||!canUndo||!info.canUndo||!standing);
+        btn('apply','Применить',1133,447,437,62,true,blocked||!info.changed||!info.canApply||!standing);
     }
     function modes(device,x,y,w){
         segmented([0,1,2].map(n=>device+'-mode-'+n),studio.modes,edit.data[device].mode,x,y,w,56);
@@ -168,7 +204,8 @@ function draw(cv,page,model,edit,action){
         });
         btn(tone?'clear':'center',tone?(a[0]===100?'Вернуть фон':'Скрыть фон'):'По центру',26,415,356,56);
         btn('reset',tone?(tool==='day'?'Сбросить день':'Сбросить ночь'):'Сбросить',390,415,371,56);
-        text('Только пример на этом экране. В машину не отправляется.',31,504,22,muted,725);
+        text(hud&&tool!=='cue'?'Для совместимой службы откройте «Автомобиль» / «Окно G32».':
+            'Только пример на этом экране. В машину не отправляется.',31,504,22,muted,725);
     }
     if(!page)renderCar();
     else if(page===1)renderBoth();

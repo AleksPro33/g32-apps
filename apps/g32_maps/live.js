@@ -1,7 +1,8 @@
 'use strict';
-const fields = {area:['width','x','y'], cluster:['cluster'], hud:['hud'], card:['card'], theme:['theme']};
+const profile=require('./hud-profile');
+const fields = {area:['width','x','y'], cluster:['cluster'], hud:['hud'], card:['card'], theme:['theme'],g32_hud:['g32_hud']};
 const groups = Object.keys(fields);
-const labels = ['Размер HUD','Приборка','Проекция','Маневр','CarPlay'];
+const labels = ['Размер HUD','Приборка','Проекция','Маневр','CarPlay','Окно G32'];
 const names = {top:'Вверху', bottom:'Внизу', off:'Скрыть', auto:'Авто', day:'День', night:'Ночь'};
 const choices = {card:['off','bottom','top'],theme:['auto','day','night'],cluster:[0,1],hud:[0,1]};
 const sign = v => (v > 0 ? '+' : '') + v;
@@ -9,22 +10,27 @@ function label(v) { return typeof v==='number' ? (v?'Вкл.':'Выкл.') : nam
 function pick(group,s) {
     const record = {};
     fields[group].forEach(k => {record[k]=s[k];});
+    if(group==='g32_hud'&&s.g32_crop_x!==undefined)record.g32_crop_x=s.g32_crop_x;
     return record;
 }
 function equal(a,b) { return Object.keys(a).every(k=>a[k]===b[k]); }
 function valid(group,s){
     if (!s || typeof s!=='object') return false;
+    if(group==='g32_hud')return profile.valid(s.g32_hud)&&profile.sameProtocol(s,s);
     if (group!=='area') return choices[group].includes(s[group]);
     return [s.x,s.y].every(n=>Number.isInteger(n)&&Math.abs(n)<=800) &&
         (s.width===0||(Number.isInteger(s.width)&&s.width>=20&&s.width<=85));
 }
 function summary(group,s){
+    if(group==='g32_hud')return profile.describe(s.g32_hud)+
+        (profile.active(s)&&Number.isInteger(s.g32_crop_x)?'   ·   X '+sign(s.g32_crop_x)+' px':'');
     return group==='area' ? (s.width?s.width+'%':'Авто')+'   X '+sign(s.x)+'   Y '+sign(s.y) : label(s[group]);
 }
-function create(service,settings,stationary,redraw) {
+function create(service,settings,stationary,redraw,hud) {
     let group='area', draft=null, base=null, question=null, message='', revision=0;
     const saved={};
     groups.forEach(g=>{
+        if(g==='g32_hud')return;
         try{
             const row=JSON.parse(settings.get('mapsUndo_'+g));
             if(valid(g,row)) saved[g]=pick(g,row);
@@ -35,30 +41,50 @@ function create(service,settings,stationary,redraw) {
         draft=null; base=null; question=null; message='';
     }
     function select(g){if(groups.includes(g)){group=g;reset();}}
+    // Cancel even a short-lived transition between two UI frames. A phone
+    // card and a hidden card can otherwise have identical turn_card values.
+    function observe(s){
+        if(group==='card'&&s&&s.carplayCard&&(question||draft||base||message))reset();
+        if(group==='g32_hud'&&s){
+            const prior=question?question.was:base;
+            if(prior&&(!profile.sameProtocol(s,prior)||!equal(prior,s)))reset();
+            if(question&&!permitted(s,question.want))question=null;
+        }
+    }
     function available(s){
         return s.ready && !s.busy && valid(group,s) &&
-            (group!=='area'||(s.hud===1 && !s.hosted && s.hudState!=='disabled'));
+            !(group==='card'&&s.carplayCard) &&
+            (group!=='area'||(s.hud===1 && !s.hosted && s.hudState!=='disabled'&&!profile.active(s)));
+    }
+    function permitted(s,want){
+        return valid(group,want)&&(group!=='g32_hud'||
+            (profile.allowed(s,want.g32_hud)&&profile.sameProtocol(s,want)));
     }
     function snapshot(){
         const s=service.read();
-        if(question&&(!stationary()||!available(s)||!equal(question.was,s)||(question.save&&!s.canSave))) question=null;
+        observe(s);
+        if(s.ready&&group==='g32_hud'&&!profile.valid(s.g32_hud))select('area');
+        if(question&&(!stationary()||!available(s)||!permitted(s,question.want)||!equal(question.was,s)||(question.save&&!s.canSave))) question=null;
         if(base&&(!s.ready||!equal(base,s))&&!s.busy){
             reset(); message='Показания изменились. Проверьте заново';
         }
         return {s,group,proposed:draft||pick(group,s),available:available(s),park:stationary(),
+            canApply:permitted(s,draft),canUndo:permitted(s,saved[group]),
+            source:profile.profile(hud),
             changed:!!draft&&!equal(draft,s),previous:saved[group],question,message};
     }
     function action(id) {
         const s=service.read();
+        observe(s);
         if(s.busy)return;
         if(id==='refresh'){reset();service.close();service.open();return;}
-        if(groups.includes(id)){select(id);return;}
+        if(groups.includes(id)){if(id!=='g32_hud'||profile.valid(s.g32_hud))select(id);return;}
         if(id==='cancel'){reset();return;}
         if(!available(s))return;
         if(id==='confirm'){
             const q=question;
             question=null;
-            if(!q||!stationary()||q.group!==group||!equal(q.was,s))return reset();
+            if(!q||!stationary()||q.group!==group||!equal(q.was,s)||!permitted(s,q.want))return reset();
             const token=++revision;
             if(q.save){
                 if(!s.canSave)return reset();
@@ -71,7 +97,9 @@ function create(service,settings,stationary,redraw) {
             }
             // Keep the previous value even on loss of acknowledgement.
             saved[group]=q.was;
-            settings.set('mapsUndo_'+group,JSON.stringify(q.was));
+            if(group!=='g32_hud'){
+                settings.set('mapsUndo_'+group,JSON.stringify(q.was));
+            }
             draft=base=null;
             service.apply(q.want,err=>{
                 if(token!==revision)return;
@@ -89,11 +117,34 @@ function create(service,settings,stationary,redraw) {
         }
         if(id==='apply'||id==='undo'){
             const want=id==='undo'?saved[group]:draft;
-            if(stationary()&&valid(group,want)&&!equal(want,s))
+            if(stationary()&&permitted(s,want)&&!equal(want,s))
                 question={group,was:pick(group,s),want:pick(group,want)};
             return;
         }
         message='';
+        if(group==='g32_hud'){
+            if(['crop-left','crop-right','crop-center'].includes(id)){
+                const current=draft||s;
+                if(!profile.active(current)||!permitted(s,current)||!Number.isInteger(current.g32_crop_x))return;
+                const max=profile.limit(current.g32_hud);
+                const x=current.g32_crop_x+(id==='crop-left'?-10:10);
+                if(!base)base=pick(group,s);
+                draft=pick(group,current);
+                draft.g32_crop_x=id==='crop-center'?0:Math.min(max,Math.max(-max,x));
+                return;
+            }
+            if(id!=='import-profile'&&id!=='disable-profile')return;
+            const value=id==='disable-profile'?profile.off:profile.profile(hud);
+            if(!profile.allowed(s,value))return;
+            const previous=(draft||s).g32_crop_x;
+            base=pick(group,s);
+            draft={g32_hud:value};
+            if(previous!==undefined){
+                const max=profile.limit(value);
+                draft.g32_crop_x=Math.min(max,Math.max(-max,previous));
+            }
+            return;
+        }
         if(!base)base=pick(group,s);
         if(!draft)draft=pick(group,s);
         if(group==='area'){
@@ -110,6 +161,6 @@ function create(service,settings,stationary,redraw) {
             if(option!==undefined)draft[group]=option;
         }
     }
-    return {snapshot,action,reset};
+    return {snapshot,action,reset,observe};
 }
 module.exports={create,summary,choices,label,groups,labels,equal};

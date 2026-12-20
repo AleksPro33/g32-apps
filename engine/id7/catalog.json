@@ -1,0 +1,33 @@
+{
+  "schema": 2,
+  "components": [
+    {
+      "id": "waze-on-cluster",
+      "kind": "tool",
+      "title": "G32 Maps Engine",
+      "description": "Experimental ID7 renderer based on Maps on cluster 0.18.5. Alternative package for the same service. Requires G32 Maps 0.2.0 for the optional HUD crop.",
+      "version": "0.18.501",
+      "artifact": {
+        "name": "waze-on-cluster@0.18.501.tgz",
+        "size": 4391451,
+        "sha256": "71e8fad66701d78be12f7fd2baac2853b270bddcb69a47791fefeca153bf8089",
+        "url": "waze-on-cluster@0.18.501.tgz"
+      },
+      "requires": {
+        "mgu-deploy": "0.8.35",
+        "cluster-render": "0.9.2"
+      },
+      "mguHmi": [
+        "ID7"
+      ],
+      "uninstallable": true,
+      "optional": true,
+      "texts": {
+        "ru": {
+          "title": "G32 Maps Engine",
+          "description": "Тест ID7 для G32 Maps 0.2.0. Заменяет утилиту «Карты на приборах». До проверки восстановления оставьте прежнюю службу. На автомобиле не проверено."
+        }
+      }
+    }
+  ]
+}
