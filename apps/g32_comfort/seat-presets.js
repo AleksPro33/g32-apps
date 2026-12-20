@@ -1,5 +1,5 @@
 'use strict';
-// Control socket of iteriodev-comfort 0.6.14. No local copy of saved positions
+// Control socket of iteriodev-comfort 0.6.13 and 0.6.14. No local copy of saved positions
 // is persisted. Reads never start a job. Only this client's recall can request STOP.
 const net=require('net');
 const {SOCKET,side,AXES}=require('./comfort-probe');
@@ -28,7 +28,11 @@ function read(state,seat){
         !Array.isArray(slots)||slots.length!==3||!slots.every(p=>p===null||object(p))||
         s.moving===undefined||s.job===undefined||s.jobSeat===undefined)throw Error('state');
     const ready=available(s,seat),both=owners.every(k=>available(s,k));
-    return {s,auto,slots,ready,both,parked:state.parked===true&&s.stationary===true};
+    // Original service has neither field. Never downgrade a partial reply.
+    const legacy=s.seatMemory===undefined&&s.stationary===undefined;
+    if(typeof state.parked!=='boolean'||(!legacy&&(s.seatMemory!==true||typeof s.stationary!=='boolean')))
+        throw Error('capabilities');
+    return {s,auto,slots,ready,both,legacy,parked:state.parked&&(legacy||s.stationary)};
 }
 function create(index,guard,changed,lock,parked){
     const seat=owners[index];
@@ -68,7 +72,6 @@ function create(index,guard,changed,lock,parked){
         const why=guard();
         if(why)return why;
         if((held&&held.full||arm&&arm.full)&&!standing())return 'Нужны P и 0 км/ч';
-        if(s.seatMemory!==true)return 'Обновите Comfort до 0.6.14';
         if(s.failed!==null)return 'Проверьте привод';
         if(s.roomOut||s.pre.driver||s.pre.passenger)return 'Ожидается возврат кресла';
         if(!ready)return 'Нет данных положения';
@@ -84,12 +87,25 @@ function create(index,guard,changed,lock,parked){
     function signature(){
         return JSON.stringify([slot,sample.slots[slot],sample.s.exit,sample.auto,sample.s.wheel]);
     }
+    function memoryOp(full){
+        if(!sample)return null;
+        if(full)return standing()?'memory':null;
+        if(!sample.legacy)return 'seatMemory';
+        // The original passenger job has no steering-column step.
+        // Never call ordinary driver memory as a substitute for seatMemory.
+        return index===1?'memory':null;
+    }
     function allowed(kind){
         if(reason()||pending)return false;
         const {auto,slots,s,both}=sample;
+        const full=held?held.full:arm?arm.full:standing();
+        if((kind==='save'||kind==='recall')&&!memoryOp(full))return false;
         if(kind==='save')return slot>=0;
         if(kind==='recall')return slot>=0&&target(slots[slot],!index,s.wheel);
         if(!standing())return false;
+        // 0.6.13 has no reliable P check for unattended door moves.
+        // Leave existing settings alone unless the user explicitly turns auto off.
+        if(sample.legacy)return kind==='auto'&&auto;
         if(kind==='exit')return !auto;
         return kind==='auto'&&(auto||(both&&s.exit.driver&&s.exit.passenger));
     }
@@ -98,7 +114,7 @@ function create(index,guard,changed,lock,parked){
         const message=held?(held.sent?'Отпустите для остановки':held.kind==='recall'?'Удерживайте для вызова':
             time()-held.start>=1200?'Отпустите для подтверждения':'Удерживайте 1,2 секунды'):'';
         const full=held?held.full:arm?arm.full:standing();
-        return {rev,full,slot,slots:sample?sample.slots.map(Boolean):[null,null,null],
+        return {rev,full,legacy:!!(sample&&sample.legacy),slot,slots:sample?sample.slots.map(Boolean):[null,null,null],
             wheel:!!(s&&full&&!index&&s.wheel),auto:sample?sample.auto:null,
             exits:owners.map(k=>s?s.exit[k]:null),arm:arm&&arm.kind,
             save:allowed('save'),recall:allowed('recall'),exit:allowed('exit'),toggle:allowed('auto'),
@@ -118,6 +134,7 @@ function create(index,guard,changed,lock,parked){
         if(held||revision!==rev||typeof full!=='boolean'||(full&&!standing())||
             (arm&&arm.full!==full))return false;
         const kind=key==='hold-recall'&&!arm?'recall':key==='hold-confirm'&&arm?arm.kind:null;
+        if((kind==='save'||kind==='recall')&&!memoryOp(full))return false;
         if(!kind||!allowed(kind)||(arm&&(arm.signature!==signature()||time()-arm.at>15000)))return false;
         held={kind,full,start:time(),signature:signature(),sent:0,seen:false};
         note='';changed();return true;
@@ -134,8 +151,10 @@ function create(index,guard,changed,lock,parked){
         if(kind==='recall'||!arm||time()-arm.at>15000||age<1200||age>5000||!valid()||!allowed(kind)||last<held.start+500)
             return cancel();
         // Changes to shared slots and door automation require an actual up event.
+        const op=memoryOp(held.full);
+        if(kind==='save'&&!op)return cancel();
         const q=kind==='auto'?{op:'set',settings:{easyExit:!sample.auto}}:
-            kind==='exit'?{op:'exit',seat,save:true}:{op:held.full?'memory':'seatMemory',seat,slot,save:true};
+            kind==='exit'?{op:'exit',seat,save:true}:{op,seat,slot,save:true};
         pending={kind,at:time(),memory:JSON.stringify([slot,sample.slots[slot]]),auto:sample.auto,exit:sample.s.exit[seat]};
         lock.after=time()+2500;
         if(!write(q))return lost();
@@ -150,9 +169,10 @@ function create(index,guard,changed,lock,parked){
         if(!held.sent){
             if(age>1000)return cancel();
             if(!dispatch||age<500||last<held.start+200)return;
-            if(!allowed('recall'))return cancel();
+            const op=memoryOp(held.full);
+            if(!op||!allowed('recall'))return cancel();
             held.sent=time();
-            if(!write({op:held.full?'memory':'seatMemory',seat,slot,save:false}))return lost();
+            if(!write({op,seat,slot,save:false}))return lost();
             changed();
         }else if(time()-held.sent>=8000||(!held.seen&&time()-held.sent>=1100)){
             finish(held.seen?'Лимит времени · запрошен стоп':'Вызов не подтверждён',true);
@@ -161,6 +181,7 @@ function create(index,guard,changed,lock,parked){
     function receive(line){
         let next;
         try{next=read(JSON.parse(line).state,seat);}catch(_){return lost();}
+        if(sample&&sample.legacy!==next.legacy)return lost();
         if(sample&&(JSON.stringify(sample.slots)!==JSON.stringify(next.slots)||
             sample.auto!==next.auto||JSON.stringify(sample.s.exit)!==JSON.stringify(next.s.exit)))rev++;
         sample=next;last=time();

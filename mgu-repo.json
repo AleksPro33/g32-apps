@@ -438,8 +438,8 @@
       "id": "g32_comfort",
       "kind": "app",
       "title": "Комфорт G32",
-      "description": "Оба кресла, память, климат и массаж без требования P. Руль и лёгкий выход только на стоянке. Нужна Comfort 0.6.14.",
-      "version": "0.8.1",
+      "description": "Для Comfort 0.6.13 и новее. Оба кресла, климат и массаж. С Comfort 0.6.13 память водителя доступна только в P при 0 км/ч.",
+      "version": "0.8.2",
       "path": "apps/g32_comfort",
       "manifest": "app.json",
       "icon": "icon.png",
@@ -470,7 +470,7 @@
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0",
-        "iteriodev-comfort": "0.6.14"
+        "iteriodev-comfort": "0.6.13"
       }
     },
     {
