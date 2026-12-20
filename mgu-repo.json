@@ -4,9 +4,9 @@
     {
       "id": "ambient_config",
       "kind": "app",
-      "title": "Подсветка",
-      "description": "Цвет, анимации и сценарии подсветки салона под режимы езды",
-      "version": "2.8.25",
+      "title": "G32 Light",
+      "description": "Цвет и яркость двух зон, поворотники, эффекты и профили езды для G32",
+      "version": "2.9.0",
       "path": "apps/ambient_config",
       "manifest": "app.json",
       "icon": "icon.png",

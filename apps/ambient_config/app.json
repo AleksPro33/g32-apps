@@ -1,18 +1,18 @@
 {
   "id": "ambient_config",
-  "title": "Подсветка",
-  "description": "Цвет, анимации и сценарии подсветки салона под режимы езды",
+  "title": "G32 Light",
+  "description": "Цвет и яркость двух зон, поворотники, эффекты и профили езды для G32",
   "texts": {
     "ru": {
-      "title": "Подсветка",
-      "description": "Цвет, анимации и сценарии подсветки салона под режимы езды"
+      "title": "G32 Light",
+      "description": "Цвет и яркость двух зон, поворотники, эффекты и профили езды для G32"
     },
     "ru-RU": {
-      "title": "Подсветка",
-      "description": "Цвет, анимации и сценарии подсветки салона под режимы езды"
+      "title": "G32 Light",
+      "description": "Цвет и яркость двух зон, поворотники, эффекты и профили езды для G32"
     }
   },
-  "version": "2.8.25",
+  "version": "2.9.0",
   "vendor": "custom",
   "loggingId": "OAA4",
   "iconGlyph": "ambient",
@@ -80,7 +80,7 @@
     {
       "name": "MAIN",
       "kind": "canvas",
-      "title": "Ambient config",
+      "title": "G32 Light",
       "buttons": [
         [
           "BTN_SETTINGS",

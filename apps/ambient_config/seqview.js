@@ -10,7 +10,9 @@
  *
  *   drawSequencer(cv, t, s)   drawStealth(cv, t, s)   carView(cv, t, x, y, w, h, lit, o)
  */
-const G = require('./kit/gauges');
+// Keep the simple schematic below as a fallback for installations without cabin artwork.
+const presetName = name => ({Welcome:'Приветствие','Left right':'Слева направо',Pulse:'Пульс','Rear only':'Сзади',
+    Wave:'Волна','Hazard style':'Аварийка'})[name] || name;
 const { withAlpha } = require('./kit/canvas');
 const { LIGHTS, BEATS } = require('./presets');
 
@@ -59,70 +61,76 @@ function carView(cv, t, x, y, w, h, lit, o) {
  * null), note, noteType, effectName (the slot's effect, or none), pick(i), toggle(beat, fn), effect() (the next effect
  * into the slot), play(), stop(), beatLen() }
  */
-function drawSequencer(cv, t, s) {
-    const p = s.preset;
-    G.panel(cv, t, 24, 44, 1112, 468, 'Sequence: ' + p.name + ', ' + p.beatMs + ' ms a beat');
-    s.presets.forEach((q, i) => {
-        const x = 44 + i * 178, on = i === s.slot;
-        cv.roundRect(x, 102, 168, 32, 8, on ? withAlpha(t.accent, 0.35) : withAlpha('#ffffff', 0.06));
-        cv.text((i + 1) + ' ' + q.name, x + 84, 124, 16, on ? t.text : t.dim, { align: 'center', font: 'bold' });
-        if (cv.target && cv.own) cv.target(x, 102, 168, 32, () => s.pick(i), 'seq-slot' + i, 8);
-    });
-    const gx = 220, gy = 146, cw = 52, rh = 27;
-    LIGHTS.forEach((l, r) => {
-        const y = gy + r * rh;
-        cv.text(l[1], gx - 12, y + 19, 15, t.dim, { align: 'right' });
-        for (let b = 0; b < BEATS; b++) {
-            const x = gx + b * cw, on = p.beats[b].indexOf(l[0]) >= 0;
-            cv.roundRect(x + 2, y + 3, cw - 4, rh - 6, 5, on ? COLOR[l[0]] : withAlpha('#ffffff', b % 4 === 0 ? 0.09 : 0.05));
-            if (cv.target && cv.own) cv.target(x, y, cw, rh, () => s.toggle(b, l[0]), 'seq-cell' + r + '-' + b, 5);
+const V=require('./exterior');
+const {ice,gold,red,white,dim,seam,label,mid,right,choice,action,fit}=V;
+const effects={'Wig-Wag':'Маятник','Dual Flash':'Двойная вспышка','Chase':'Бегущий свет','Knight Rider':'Туда и обратно',
+    'Front-Rear Wave':'Перед и зад','All Flash':'Общая вспышка','Alternating':'Чередование','Heartbeat':'Сердцебиение','Sparkle':'Искры'};
+const nameOf=s=>effects[s]||presetName(s);
+const rows=['Дальний свет','Поворотный лев.','Поворотный прав.','Передние ПТФ','Поворотник лев.','Поворотник прав.',
+    'Габарит лев.','Габарит прав.','Стоп-сигналы','Задний ход','Задние ПТФ'];
+function drawSequencer(cv,t,s){
+    const p=s.preset,b=s.beat,accent=s.playing?gold:ice;
+    V.header(cv,s.playing?'На автомобиле':'Предпросмотр',592,accent);
+    V.car(cv,12,100,.716,s.lit);
+    const step=b==null?'—':('0'+(b+1)).slice(-2);
+    fit(cv,nameOf(p.name),29,405,326,27,white);
+    cv.text('Шаг   '+step+' / 16',566,405,23,accent,right);
+    s.presets.forEach((q,i)=>choice(cv,'seq-slot'+i,608+i*163,51,156,48,nameOf(q.name),()=>s.pick(i),i===s.slot,false,accent));
+    const gx=790,gy=134,cw=49,rh=26;
+    for(let i=0;i<BEATS;i++){
+        const x=gx+i*cw;
+        if(i===b)cv.roundRect(x,105,cw,318,4,withAlpha(accent,.19));
+        cv.text(String(i+1),x+cw/2,126,17,i===b?white:dim,mid);
+        if(i%4===0&&i!==0)cv.line(x,108,x,418,1,seam);
+    }
+    LIGHTS.forEach(([fn],r)=>{
+        const y=gy+r*rh;
+        cv.text(rows[r],gx-13,y+19,18,dim,right);
+        for(let i=0;i<BEATS;i++){
+            const x=gx+i*cw,on=p.beats[i].indexOf(fn)>=0;
+            cv.roundRect(x+3,y+3,cw-6,rh-6,3,on?COLOR[fn]:i===b?withAlpha(accent,.25):i%4===0?'#283442':'#202933');
+            if(cv.own&&cv.target)cv.target(x,y,cw,rh,()=>s.toggle(i,fn),'seq-cell'+r+'-'+i,3);
         }
     });
-    if (s.beat !== null && s.beat !== undefined) {
-        cv.strokeRoundRect(gx + s.beat * cw, gy - 4, cw, LIGHTS.length * rh + 8, 6, 2, s.playing ? t.warn : withAlpha('#ffffff', 0.7));
-    }
-    for (let b = 0; b < BEATS; b += 4) cv.text(String(b + 1), gx + b * cw + cw / 2, gy + LIGHTS.length * rh + 22, 14, t.dim, { align: 'center' });
-    cv.text('Tap a cell to switch that light in that beat. Saved by itself.', 44, 494, 17, t.dim);
-    G.button(cv, t, 896, 462, 220, 44, s.effectName ? 'Effect: ' + s.effectName : 'Effect', s.effect, { key: 'seq-effect', busy: s.playing });
-    G.panel(cv, t, 1152, 44, 424, 468, s.playing ? 'Playing on the car' : 'Preview');
-    carView(cv, t, 1160, 100, 408, 290, s.lit, {});
-    cv.text('Only for use on private property.', 1172, 404, 16, t.warn, { font: 'bold' });
-    G.button(cv, t, 1172, 414, 186, 50, s.playing ? 'Stop' : 'Play', s.playing ? s.stop : s.play,
-        { primary: true, color: s.playing ? t.crit : null, confirm: !s.playing, busy: !s.playing && !!s.blocked, key: 'seq-play' });
-    G.button(cv, t, 1370, 414, 186, 50, p.beatMs + ' ms', s.beatLen, { key: 'seq-beat' });
-    const line = !s.playing && s.blocked ? s.blocked : s.note && /Sequence/.test(s.note) ? s.note : 'Parked only, 30 s at most a press.';
-    cv.text(line, 1172, 494, 15, !s.playing && s.blocked ? t.crit : s.noteType === 'warn' ? t.warn : t.dim);
+    if(b!=null)cv.strokeRoundRect(gx+b*cw,105,cw,318,4,2,accent);
+    const blocked=!s.playing&&s.blocked;
+    const note=blocked?V.reason(s.blocked):s.note&&/Sequence/.test(s.note)?s.note:'На стоянке, до 30 секунд';
+    fit(cv,note,28,464,561,21,blocked||s.noteType==='warn'?red:dim);
+    cv.text('Только на закрытой территории',28,497,21,gold,label);
+    cv.text('Изменения сохраняются сразу',608,483,21,dim,label);
+    choice(cv,'seq-effect',932,448,270,56,s.effectName?'Эффект   /   '+nameOf(s.effectName):'Сменить эффект',s.effect,false,s.playing);
+    choice(cv,'seq-beat',1213,448,156,56,p.beatMs+' мс',s.beatLen);
+    action(cv,t,'seq-play',1380,448,200,'Запустить',s.playing?s.stop:s.play,s.playing,s.blocked);
 }
 
-/*
- * s: { on, why (the car can't: null when it can), blocked (a check says no, or null), headName, minutes, leftMs, note,
- * noteType, start(), stop(), cycleMinutes() }
- */
-function drawStealth(cv, t, s) {
-    G.panel(cv, t, 24, 44, 560, 468, s.on ? 'Stealth on' : 'Stealth preview');
-    carView(cv, t, 40, 112, 528, 390, new Set(s.on ? ['brake'] : ['parkL', 'parkR', 'brake']), { front: !s.on ? undefined : false });
-    G.panel(cv, t, 600, 44, 976, 468, 'Stealth: headlights dark while parked');
-    cv.text(s.why ? 'Not possible on this car' : 'Possible on this car', 624, 124, 26, s.why ? t.crit : GO, { font: 'bold' });
-    cv.text(s.why || 'Headlight units: ' + s.headName, 624, 154, 18, t.dim);
-    [
-        ['What goes dark', 'The front headlights: low beam, daytime lights and side lights inside them.'],
-        ['What stays on', 'Tail lights: the body controller\'s functions can only switch a lamp on, not off.'],
-        ['When it ends', 'Stop, after ' + s.minutes + ' min, or at once when the car moves or is locked and left.'],
-        ['Afterwards', 'The channels are written back as they were and the headlights are the car\'s again.'],
-    ].forEach((r, i) => {
-        const y = 200 + i * 52;
-        cv.text(r[0], 624, y, 19, t.text, { font: 'bold' });
-        cv.text(r[1], 624, y + 24, 17, t.dim);
+function drawStealth(cv,t,s){
+    const blocked=s.why||s.blocked;
+    V.header(cv,s.on?'Режим включён':'Стоянка',805,ice);
+    V.car(cv,5,55,1,new Set(s.on?['brake']:['parkL','parkR','brake']));
+    const status=s.on?'Фары отключены':blocked?'Запуск недоступен':'Фары на стоянке';
+    const colour=s.on?gold:blocked?red:ice;
+    cv.circle(850,83,8,colour);
+    cv.text(status,874,93,29,white,label);
+    const message=s.why&&/no headlight/.test(s.why)?'Нет ответа от блоков фар':blocked?V.reason(blocked):'Блоки фар   /   '+s.headName;
+    fit(cv,message,844,129,713,22,colour);
+    const info=[
+        ['Передние фары',s.on?'Ближний свет, дневные огни и габариты в фарах отключены.':'Ближний свет, дневные огни и габариты в фарах погаснут.'],
+        ['Задние фонари','Сохранят штатное управление.'],
+        ['Завершение режима','По таймеру, кнопке «Стоп», при движении или запирании.']
+    ];
+    info.forEach(([a,b],i)=>{
+        const y=151+i*91;
+        cv.line(835,y,1565,y,1,seam);
+        cv.text(a,846,y+36,25,white,label);
+        cv.text(b,846,y+68,21,dim,label);
     });
-    cv.text('Only for use on private property, parked. Driving without headlights is illegal and dangerous.', 624, 412, 17, t.warn, { font: 'bold' });
-    if (s.on) {
-        const left = Math.max(0, Math.round(s.leftMs / 1000));
-        cv.text('Back in ' + Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0'), 624, 458, 24, t.warn, { font: 'num' });
-    } else if (s.blocked) cv.text('Not now: ' + s.blocked, 624, 458, 17, t.crit);
-    else if (s.note && /Stealth/.test(s.note)) cv.text(s.note, 624, 458, 17, s.noteType === 'warn' ? t.warn : t.dim);
-    G.button(cv, t, 1176, 432, 186, 56, s.minutes + ' min', s.cycleMinutes, { key: 'stealth-min', busy: s.on });
-    G.button(cv, t, 1376, 432, 180, 56, s.on ? 'Stop' : 'Start', s.on ? s.stop : s.start,
-        { primary: true, color: s.on ? t.crit : null, confirm: !s.on, busy: !s.on && !!(s.why || s.blocked), key: 'stealth-go' });
+    cv.text('Только на стоянке на закрытой территории.',27,464,22,gold,label);
+    cv.text('Не начинайте движение с выключенными фарами.',27,496,21,dim,label);
+    const left=Math.max(0,Math.round(s.leftMs/1000));
+    const line=s.on?'Осталось   '+Math.floor(left/60)+':'+('0'+left%60).slice(-2):s.note&&/Stealth/.test(s.note)?s.note:'Таймер отключения';
+    fit(cv,line,838,484,306,22,s.on||s.noteType==='warn'?gold:dim);
+    choice(cv,'stealth-min',1160,448,175,56,s.minutes+' мин',s.cycleMinutes,false,s.on);
+    action(cv,t,'stealth-go',1348,448,235,'Запустить',s.on?s.stop:s.start,s.on,blocked);
 }
 
 module.exports = { drawSequencer, drawStealth, carView };

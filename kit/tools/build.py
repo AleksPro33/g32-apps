@@ -678,6 +678,8 @@ def build(app_id, language='en', preview_only=False):
     # app code
     fetch_assets(adir, spec.get('assets', []))
     for f in os.listdir(adir):
+        if app_id == 'ambient_config' and f == 'g32-runtime':
+            continue  # copied after the shared runtime, never packed as data
         if f.endswith('.js'):
             shutil.copy(os.path.join(adir, f), os.path.join(src, 'javascript', 'app.js' if f == 'main.js' else f))
         elif f.endswith(('.wasm', '.wad')) or f in ('LICENSE', 'NOTICE'):
@@ -708,6 +710,11 @@ def build(app_id, language='en', preview_only=False):
             shutil.copytree(p, os.path.join(src, 'javascript', 'kit', f))
         else:
             shutil.copy(p, os.path.join(src, 'javascript', 'kit', f))
+    if app_id == 'ambient_config':
+        # Keep the G32 Light artwork and menu changes local to this app.
+        for name in ('i18n.js', 'kitpages.js', 'qrlog.js', 'sheet.js', 'fonts/g32cabin.json'):
+            shutil.copy(os.path.join(adir, 'g32-runtime', name),
+                        os.path.join(src, 'javascript', 'kit', name))
     if missing:
         # what fit_to_unit took out: the app logs it at each start (kit/runtime/mgu.js)
         json.dump(missing, open(os.path.join(src, 'javascript', 'kit', 'missing-interfaces.json'), 'w', encoding='utf-8', newline='\n'), indent=1)
