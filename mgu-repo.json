@@ -67,6 +67,8 @@
           "kit/platform",
           "kit/localization",
           "kit/tools/build.py",
+          "kit/tools/build_diagnostic_ru.py",
+          "kit/tools/build_diagnostic_zh.py",
           "kit/tools/pack_data.py",
           "kit/tools/localize.py",
           "kit/tools/locale-revisions.json",
