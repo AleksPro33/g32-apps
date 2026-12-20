@@ -118,10 +118,15 @@ mgu.run({
             const b=buttons[focus];
             if(b)r.strokeRoundRect(b.x,b.y,b.w,b.h,8,3,'#68e0ff');
             const state=service.read();
-            frame(r,ctx.theme(),screen.menu,page,[{
-                text:page?'Предпросмотр':panic?'Стоп':state.ready?'На связи':'Нет связи',
+            const badges=[{
+                text:page?'Предпросмотр':panic?'Стоп':state.checking?'Сверка HUD':state.ready?'Карта на связи':'Нет связи',
                 color:page?'#ffc383':state.ready?'#71e0c3':'#ff9877'
-            }]);
+            }];
+            if(!page&&state.ready&&!panic)badges.push({
+                text:state.patchReady?'Настройки на связи':'Настройки недоступны',
+                color:state.patchReady?'#71e0c3':'#ff9877'
+            });
+            frame(r,ctx.theme(),screen.menu,page,badges);
             return ui.image('MAIN_GFX',r);
         });
     }

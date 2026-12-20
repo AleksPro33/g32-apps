@@ -66,7 +66,8 @@ function draw(cv,t,v){
     cv.text('G32',30,83,32,text,label);
     cv.text('LIGHT',101,83,32,dim,label);
     cv.text((demo?'Просмотр   /   ':'')+name.toUpperCase(),782,81,28,c,right);
-    const note=v.conflict?'Светом управляет Comfort. Здесь доступен просмотр.':
+    const note=v.conflict?(v.reason||'Светом управляет Comfort')+' · просмотр':
+        v.unknownSpeed && !demo && !v.offline?'Скорость неизвестна · цвет салона сохранён':
         v.cabin && !demo && !v.offline?(v.manual?'Цвет салона':'Штатный свет BMW')+' до начала движения':
         !scene?'Штатный свет BMW. Цвет на схеме условный.':
         !v.flags.follow?'Автосмена выключена. Показан выбранный профиль.':

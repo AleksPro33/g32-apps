@@ -28,6 +28,7 @@ function summary(group,s){
 }
 function create(service,settings,stationary,redraw,hud) {
     let group='area', draft=null, base=null, question=null, message='', revision=0;
+    let acknowledgement=null;
     const saved={};
     groups.forEach(g=>{
         if(g==='g32_hud')return;
@@ -38,12 +39,19 @@ function create(service,settings,stationary,redraw,hud) {
     });
     function reset(){
         revision++;
-        draft=null; base=null; question=null; message='';
+        draft=null; base=null; question=null; message=''; acknowledgement=null;
     }
     function select(g){if(groups.includes(g)){group=g;reset();}}
     // Cancel even a short-lived transition between two UI frames. A phone
     // card and a hidden card can otherwise have identical turn_card values.
     function observe(s){
+        if(s && acknowledgement && (!s.ready || !equal(acknowledgement.value,s) ||
+            (acknowledgement.saved && !s.canSave) ||
+            (group==='area' && (s.hud!==1 || s.hosted || s.hudState==='disabled' || profile.active(s))))) {
+            acknowledgement=null;
+            message='Настройка изменилась. Перечитайте состояние';
+        }
+        if(s && question && question.save && !s.canSave)question=null;
         if(group==='card'&&s&&s.carplayCard&&(question||draft||base||message))reset();
         if(group==='g32_hud'&&s){
             const prior=question?question.was:base;
@@ -86,10 +94,13 @@ function create(service,settings,stationary,redraw,hud) {
             question=null;
             if(!q||!stationary()||q.group!==group||!equal(q.was,s)||!permitted(s,q.want))return reset();
             const token=++revision;
+            acknowledgement=null;
+            message='';
             if(q.save){
                 if(!s.canSave)return reset();
                 service.save(group,err=>{
                     if(token!==revision)return;
+                    if(!err)acknowledgement={value:q.want,saved:true};
                     message=err||'Сохранено для следующего запуска';
                     redraw();
                 });
@@ -103,6 +114,7 @@ function create(service,settings,stationary,redraw,hud) {
             draft=base=null;
             service.apply(q.want,err=>{
                 if(token!==revision)return;
+                acknowledgement={value:pick(group,service.read()),saved:false};
                 message=err||'Служба подтвердила настройку';
                 redraw();
             });
@@ -121,7 +133,7 @@ function create(service,settings,stationary,redraw,hud) {
                 question={group,was:pick(group,s),want:pick(group,want)};
             return;
         }
-        message='';
+        acknowledgement=null;message='';
         if(group==='g32_hud'){
             if(['crop-left','crop-right','crop-center'].includes(id)){
                 const current=draft||s;
@@ -153,8 +165,8 @@ function create(service,settings,stationary,redraw,hud) {
             const m=/^(width|x|y)([+-])$/.exec(id);
             if(m){
                 const k=m[1],dir=m[2]==='+'?1:-1;
-                if(k==='width')draft.width=Math.min(85,Math.max(30,(draft.width||55)+5*dir));
-                else draft[k]=Math.min(400,Math.max(-400,draft[k]+dir*10));
+                if(k==='width')draft.width=Math.min(85,Math.max(20,(draft.width||55)+5*dir));
+                else draft[k]=Math.min(800,Math.max(-800,draft[k]+dir*10));
             }
         }else if(/^option-[012]$/.test(id)){
             const option=choices[group][Number(id.slice(-1))];

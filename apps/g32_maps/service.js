@@ -38,7 +38,7 @@ function command(change) {
 
 function create(notify) {
     const state = {
-        ready:false, busy:false, canSave:false, error:'', hud:0, cluster:0, width:0, x:0, y:0,
+        ready:false, busy:false, patchReady:false, checking:false, canSave:false, error:'', hud:0, cluster:0, width:0, x:0, y:0,
         card:'off', carplayCard:false, theme:null, state:'', hudState:'', hosted:false, bmwRoute:false, cardBlocked:'',
         g32_hud:null, g32_ready:0
     };
@@ -46,11 +46,12 @@ function create(notify) {
     let pending = null;
     function read() { return Object.assign({}, state); }
     function publish() { if (notify) notify(read()); }
-    function settle(error) {
+    function settle(error, reading) {
         const p = pending;
         pending = null;
         state.busy = false;
-        state.error = error || '';
+        state.checking = false;
+        state.error = reading ? '' : error || '';
         if (p) {
             clearTimeout(p.timer);
             p.callback(error || null);
@@ -69,6 +70,7 @@ function create(notify) {
         drop('ctl');
         drop('patch');
         state.ready = false;
+        state.patchReady = false;
         state.g32_hud = null;
         state.g32_crop_x = undefined;
         state.g32_ready = 0;
@@ -85,6 +87,7 @@ function create(notify) {
         if (name === 'ctl') return shutdown(reason);
         // A missing colour control endpoint must not disable live map controls.
         drop('patch');
+        state.patchReady = false;
         state.canSave = false;
         state.theme = null;
         if (pending && pending.name === 'patch') settle(reason);
@@ -92,7 +95,7 @@ function create(notify) {
     }
     function status(m) {
         if (m.ev !== 'status') return;
-        if (m.reason === 'busy') return shutdown('Закройте «Карты на приборах»');
+        if (m.reason === 'busy') return shutdown('Служба занята другим клиентом карт');
         if (m.state === 'unsupported') return shutdown('Служба не поддерживает эту машину');
         if (!STATES.includes(m.state) || !(STATES.includes(m.hud_state) || m.hud_state === 'disabled') ||
             !flag(m.hud) || !flag(m.cluster) || !width(m.hud_width_pct) ||
@@ -119,13 +122,27 @@ function create(notify) {
         if (pending && pending.name==='ctl' && pending.want.g32_hud &&
             (!profile.allowed(state,pending.want.g32_hud)||!profile.sameProtocol(state,pending.want)))
             return settle('Окно G32 недоступно');
+        if (pending && state.checking) {
+            // First status on a new socket, never a delayed reply on the old one.
+            const w = pending.want;
+            if (state.hud !== 1 || state.hosted || state.hudState === 'disabled' || profile.active(state))
+                return settle('Настройка HUD сейчас недоступна');
+            if (matches(w)) return settle(null);
+            const geometry = v => (v.width ? v.width + '%' : 'Авто') + '  X ' + v.x + '  Y ' + v.y;
+            const message = 'Проверьте границы HUD. Запрошено ' + geometry(w) + ' · Получено ' + geometry(state);
+            // The editor displays this discrepancy only while that reading is current.
+            return settle(message, true);
+        }
         if (pending && pending.name === 'ctl' && matches(pending.want)) settle(null);
         else publish();
     }
     function colours(m) {
         const reply = m.ev === 'carplay-view-reply';
         const waiting = pending && pending.name === 'patch';
-        if (m.ev==='status') state.canSave=m.own_settings===false && !m.busy;
+        if (m.ev==='status') {
+            state.patchReady = true;
+            state.canSave=m.own_settings===false && !m.busy;
+        }
         if (waiting && pending.replies && pending.replies[m.ev]) {
             if(m.refused==='profile')state.canSave=false;
             const expected=pending.replies[m.ev];
@@ -150,7 +167,7 @@ function create(notify) {
         else publish();
     }
     function connect(name) {
-        const reason = name === 'ctl' ? unavailable : 'Нет связи с CarPlay';
+        const reason = name === 'ctl' ? unavailable : 'Нет связи с настройками карт';
         let socket;
         try { socket = net.createConnection(PATH + name + '.sock'); }
         catch (_) { fail(name, reason); return; }
@@ -184,7 +201,7 @@ function create(notify) {
         });
     }
     function open() {
-        if (channels.ctl) return;
+        if (channels.ctl || pending) return;
         state.error = '';
         connect('ctl');
         if (channels.ctl) connect('patch');
@@ -216,7 +233,18 @@ function create(notify) {
         request.timer = setTimeout(() => {
             // Never reuse a channel with an unacknowledged request. Its late
             // response cannot be correlated with a subsequent request.
-            if (pending === request) fail(name, 'Нет подтверждения от службы');
+            if (pending !== request) return;
+            if (name==='ctl' && request.want.width!==undefined) {
+                // Engine may clamp position to the edge of the live map. It suppresses
+                // duplicate status frames. Reconnect once for a fresh read, never resend.
+                drop('ctl');
+                state.ready=false;
+                state.checking=true;
+                request.timer=setTimeout(()=>{
+                    if (pending===request) connect('ctl');
+                },150);
+                publish();
+            } else fail(name, 'Нет подтверждения от службы');
         }, TIMEOUT);
         try { channels[name].socket.write(JSON.stringify(wire) + '\n'); }
         catch (_) { return fail(name, 'Команда не отправлена'); }

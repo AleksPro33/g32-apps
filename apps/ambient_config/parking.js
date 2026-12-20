@@ -17,8 +17,16 @@ class Parking {
     reset() {
         this.cabin = false;
         this.zero = null;
+        this.zeroWall = null;
         this.selectors = {};
     }
+    // Unknown speed is not positive motion. Keep the existing colour until
+    // a valid movement sample arrives, but stop claiming a fresh standstill.
+    freshZero() {
+        const elapsed = this.now() - this.zero, wall = Date.now() - this.zeroWall;
+        return this.zero !== null && elapsed >= 0 && elapsed < FRESH && wall >= 0 && wall < FRESH;
+    }
+    uncertain() { return this.cabin && !this.freshZero(); }
     speed(v) {
         const raw = v != null ? v.speedVehicleCentreOfGravity : null;
         if (!Number.isInteger(raw) || raw < 0 || raw >= 400 * 64) {
@@ -32,6 +40,7 @@ class Parking {
             return;
         }
         this.zero = this.now();
+        this.zeroWall = Date.now();
         this.check();
     }
     selector(key, value, code) {
@@ -42,7 +51,7 @@ class Parking {
         if (this.cabin || this.zero === null) return;
         const now = this.now(), fresh = at => now >= at && now - at < FRESH;
         const recent = Object.keys(this.selectors).map(k => this.selectors[k]).filter(s => fresh(s.at));
-        if (fresh(this.zero) && recent.length && recent.every(s => s.park)) {
+        if (this.freshZero() && recent.length && recent.every(s => s.park)) {
             this.cabin = true;
             this.change();
         }

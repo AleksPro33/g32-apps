@@ -6,7 +6,7 @@
  *          App -> daemon: search{q} thumb{id} play{id,rect:"WxH",fill,noUpscale} pause resume seek{ms} stop quality{quality} fill{on} video{on} status
  *                         auth_status auth sign_out feed{which:home|subs|wl|hist} channels channel{id} playlists playlist{id}
  *                         send_logs{app}: the service's recent log, redacted, to the developer
- *                         hello{app,lang,region?}: on connect, after the rest; the service's caps come back
+ *                         hello{app,lang,region?}: first on connect; only send the rest after a valid answer
  *                         health (cap health), related{id} (cap related)
  *                         comments{id} (cap comments), summary{id} (cap summary), gemini_key{key:null}: the Gemini key removed
  *                         library, download{id,meta,quality}, remove{id}, auto_download{max} (cap download)
@@ -50,7 +50,9 @@ const SIZES = ['160x90', '320x180']; // the thumb sizes the daemon sends
 const PL_RE = /^[\w-]{2,64}$/, VID_RE = /^[\w-]{11}$/;   // a playlist id (PL..., LL, OLAK5uy_...), a video id
 const isPl = (x) => typeof x === 'string' && PL_RE.test(x), isVid = (x) => typeof x === 'string' && VID_RE.test(x);
 const PL_MAX = 60, PL_ITEMS = 1000;   // the playlists shown, the videos of one (and of Watch later)
-const HEALTH_MS = 60000;             // a health check row may take this long (the service tries a real extract)
+// 0.5.15 completes all probes within 8.5 s. It sends no request id.
+const HEALTH_MS = 12000;
+const validHello = m => typeof m.service === 'string' && /^\d{1,4}(?:\.\d{1,4}){2}$/.test(m.service) && Array.isArray(m.caps);
 const LOG_ERRORS = ['closed', 'busy', 'offline', 'failed'];   // logs_error's msg; 'old': a service without send_logs
 
 class Ctl {
@@ -66,21 +68,51 @@ class Ctl {
     on(ev, fn) { this.handlers[ev].push(fn); return this; }
     _emit(ev, a) { this.handlers[ev].forEach((fn) => { try { fn(a); } catch (e) { this.log.error('yt ' + ev, e); } }); }
     connect() {
-        if (this.closed) return this;
+        if (this.closed || this.sock) return this;
+        clearTimeout(this.retry);
         const s = this.sock = net.createConnection(this.path);
+        let reason = 'closed';
+        this.ready = false;
+        const timer = setTimeout(() => {
+            if (s !== this.sock || this.ready || this.closed) return;
+            reason = this.up ? 'hello-timeout' : 'timeout';
+            s.destroy();
+        }, 5000);
         s.setEncoding('utf8');
-        s.on('connect', () => { this.up = true; this.buf = ''; this.log.info('jap-ridetube-d: connected'); this._emit('up'); });
-        s.on('data', (d) => this._data(d));
-        s.on('error', (e) => { if (!this.errLogged) { this.errLogged = true; this.log.warn('jap-ridetube-d: ' + e.message); } });
+        s.on('connect', () => {
+            if (s !== this.sock || this.closed || s.destroyed) return;
+            this.up = true; this.buf = ''; this._emit('up');
+        });
+        s.on('data', (d) => {
+            if (s !== this.sock || this.closed || !this.up || s.destroyed) return;
+            this._data(d, (m) => {
+                if (s.destroyed || this.closed || this.sock !== s) return;
+                if (m.ev === 'hello') {
+                    if (!validHello(m)) { reason = 'protocol'; s.destroy(); return; }
+                    clearTimeout(timer);
+                    this.ready = true;
+                } else if (!this.ready) {
+                    if (m.ev === 'error') { reason = 'protocol'; s.destroy(); }
+                    return;
+                }
+                this._emit('msg', m);
+            });
+        });
+        s.on('error', (e) => {
+            reason = e.code || 'error';
+            if (!this.errLogged) { this.errLogged = true; this.log.warn('jap-ridetube-d: ' + reason); }
+        });
         s.on('close', () => {
-            const was = this.up;
-            this.up = false; this.sock = null;
-            if (was) { this.errLogged = false; this.log.warn('jap-ridetube-d: connection closed'); this._emit('down'); }
+            clearTimeout(timer);
+            if (s !== this.sock) return;
+            if (this.ready) this.errLogged = false;
+            this.up = this.ready = false; this.sock = null;
+            this._emit('down', reason);
             if (!this.closed) this.retry = setTimeout(() => this.connect(), 2000);
         });
         return this;
     }
-    _data(d) {
+    _data(d, receive) {
         this.buf += d;
         if (this.buf.length > MAX_LINE && this.buf.indexOf('\n') < 0) { this.log.warn('jap-ridetube-d: line too long, dropped'); this.buf = ''; return; }
         let i;
@@ -89,13 +121,13 @@ class Ctl {
             this.buf = this.buf.slice(i + 1);
             if (!line.trim()) continue;
             let m;
-            try { m = JSON.parse(line); } catch (e) { this.log.warn('jap-ridetube-d: bad line ' + (line.indexOf('"captions"') >= 0 ? '(captions)' : line.slice(0, 80))); continue; }
-            if (m && typeof m.ev === 'string') this._emit('msg', m);
+            try { m = JSON.parse(line); } catch (e) { this.log.warn('jap-ridetube-d: invalid message'); continue; }
+            if (m && typeof m.ev === 'string') receive(m);
         }
     }
     /** false when not connected (the command is dropped: the screen shows the daemon is missing) */
     send(obj) {
-        if (!this.up || !this.sock) return false;
+        if (!this.up || !this.sock || this.sock.destroyed || this.closed || (!this.ready && obj.cmd !== 'hello')) return false;
         this.sock.write(JSON.stringify(obj) + '\n');
         return true;
     }
@@ -116,6 +148,9 @@ class Model {
         this.caps = [];              // hello's: what the service answers beyond 0.3 (none from an older one)
         this.clock = null;           // hello's clock: the head unit's wrong date while the service skips the certificate dates
         this.connected = false;
+        this.link = 'connecting';
+        this.service = null;
+        this.drainUntil = 0;
         this.q = null; this.searching = false;
         this.results = [];           // [{id,title,channel,duration_s}]
         this.thumbs = {};            // id -> { w, h, buf } (RGBA, 160x90 or 320x180), for ids some list shows
@@ -175,9 +210,16 @@ class Model {
         this._changed();
         return this.connected ? this.send(Object.assign({ cmd: 'hello' }, this.hi)) : false;
     }
-    setConnected(on) {
-        this.connected = on;
-        if (on) { this.send(Object.assign({ cmd: 'hello' }, this.hi)); this.send({ cmd: 'status' }); this.send({ cmd: 'auth_status' }); this.send({ cmd: 'positions' }); this.videoOn = null; this._video(); } else {
+    setConnected(on, reason) {
+        this.connected = false;
+        this.service = null;
+        this.link = on ? 'waiting' : reason || 'closed';
+        // A run already started by 0.5.15 can finish on a replacement connection.
+        if (this.health && this.health.loading && !this.health.queued)
+            this.drainUntil = this.health.t + HEALTH_MS;
+        this.health = null;
+        if (on) this.send(Object.assign({ cmd: 'hello' }, this.hi));
+        else {
             this.caps = []; this.clock = null; this.library = []; this.notes = null; this.ask = null; this.replies = null; this.avPending.clear(); this.moments = null;
             this.searching = false; this.state = 'idle'; this.pending.clear();
             this.auth = { state: 'unknown', code: null, url: null, msg: null };
@@ -188,6 +230,7 @@ class Model {
     }
     /** a daemon event */
     onMsg(m) {
+        if (!this.connected && (this.link !== 'waiting' || m.ev !== 'hello')) return;
         if (m.ev === 'results') {
             if (this.q !== null && m.q !== undefined && m.q !== this.q) return;     // an older search's answer
             this.searching = false; this.searchError = null;
@@ -291,6 +334,15 @@ class Model {
             const names = { sponsor: 'sponsor', selfpromo: 'self-promotion', interaction: 'like & subscribe reminder', intro: 'intro' };
             this.toast = { text: 'Skipped ' + (names[m.category] || 'segment') + ' · ' + clock(m.ms), until: Date.now() + 4000 };
         } else if (m.ev === 'hello') {
+            if (!validHello(m)) return;
+            if (!this.connected) {
+                this.connected = true;
+                this.link = 'ready';
+                this.videoOn = null;
+                this._video();
+                this.send({ cmd: 'status' }); this.send({ cmd: 'auth_status' }); this.send({ cmd: 'positions' });
+            }
+            this.service = m.service;
             this.caps = Array.isArray(m.caps) ? m.caps.filter((x) => typeof x === 'string') : [];
             this.ev_clock(m);
             if (this.can('ytdlp')) this.send({ cmd: 'ytdlp', auto: this.ytdlpAuto });   // the setting, once the service says it has it
@@ -435,8 +487,14 @@ class Model {
     /** a feed with no answer after ms: an error, as for searches */
     checkFeeds(now, ms) {
         let any = false;
-        FEEDS.map((w) => this.feeds[w]).concat([this.chans, this.chan, this.pls, this.plist, this.related, this.health])
-            .forEach((f) => { if (f && f.loading && now - f.t >= (f === this.health ? HEALTH_MS : f.rest ? ms * 6 : ms)) { f.loading = false; f.error = 'No answer from the RideTube service'; any = true; } });
+        FEEDS.map((w) => this.feeds[w]).concat([this.chans, this.chan, this.pls, this.plist, this.related])
+            .forEach((f) => { if (f && f.loading && now - f.t >= (f.rest ? ms * 6 : ms)) { f.loading = false; f.error = 'No answer from the RideTube service'; any = true; } });
+        const h = this.health;
+        if (h && h.loading && h.queued && (now >= this.drainUntil || now < h.t)) {
+            this.drainUntil = 0; this.health = null; this.runHealth(); any = true;
+        } else if (h && h.loading && !h.queued && (now - h.t >= HEALTH_MS || now < h.t)) {
+            h.loading = false; h.error = 'No answer from the RideTube service'; h.items = []; h.finished = now; any = true;
+        }
         if (any) this._changed();
         return any;
     }
@@ -687,20 +745,27 @@ class Model {
     removeGeminiKey() { return this.can('summary') && this.send({ cmd: 'gemini_key', key: null }); }
     /** run the service's health check (rows replace the last run's as they come); never two at once */
     runHealth() {
-        if (!this.can('health') || (this.health && this.health.loading)) return false;
-        this.health = { items: [], loading: true, error: null, t: Date.now() };
+        if (!this.connected || !this.can('health') || (this.health && this.health.loading)) return false;
+        const t = Date.now(), queued = this.drainUntil > t && this.drainUntil - t <= HEALTH_MS;
+        this.health = { items: [], loading: true, queued, error: null, t };
         this._changed();
+        if (queued) return true;
         if (this.send({ cmd: 'health' })) return true;
-        this.health.loading = false; this.health.error = 'The RideTube service (jap-ridetube-d) is not running';
+        this.health.loading = false; this.health.error = 'No answer from the RideTube service'; this.health.finished = Date.now();
         return false;
     }
     ev_health(m) {
         const h = this.health;
-        if (!h || !h.loading) return;                                            // a run nobody waits for
-        h.t = Date.now();                                                        // (the timeout counts from the last row)
-        if (m.done) { h.loading = false; return; }
+        if (!h || !h.loading || h.queued) {
+            if (m.done === true) this.drainUntil = 0;
+            return;
+        }
+        const now = Date.now();
+        if (now < h.t || now - h.t >= HEALTH_MS) { this.checkFeeds(now, 15000); return; }
+        if (m.done === true) { h.loading = false; h.finished = now; return; }
         if (typeof m.key !== 'string' || !m.key) return;
-        const row = { key: m.key, ok: m.ok === true, text: typeof m.text === 'string' ? m.text : '' };
+        const text = typeof m.text === 'string' ? m.text.trim() : '';
+        const row = { key: m.key, ok: m.ok === true, hint: m.hint === true || typeof m.ok !== 'boolean' || (m.ok && !text), text };
         const i = h.items.findIndex((x) => x.key === row.key);
         if (i >= 0) h.items[i] = row; else h.items.push(row);
     }

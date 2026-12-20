@@ -10,7 +10,7 @@ const E = require('./egs');
 const Reader = require('./reader');
 const DEMO = require('./demo');
 
-const PAGES = ['Live', 'Clutches', 'Shifts', 'Map', 'Thermal', 'Details', 'Reference'];
+const PAGES = ['Обзор', 'Пакеты', 'Карты', 'Ячейки', 'Нагрев', 'Данные', 'Схема', 'История'];
 const PACKS = ['A', 'B', 'C', 'D', 'E'];
 const BLUE = '#81c4ff', TEAL = '#49c9ba';
 const CLUTCH_DIDS = ['413A', '4140', '4130', '4131', '418A', '4189', '418B', '418C'];
@@ -18,10 +18,12 @@ const DETAIL_DIDS = ['41A0', '41A1', '41B3', '41B4', '412F', '415F', '41B0', '41
 const n = (v, digits) => E.finite(v) ? v.toFixed(digits || 0) : '--';
 const signed = (v, digits) => E.finite(v) ? (v > 0 ? '+' : '') + n(v, digits) : '--';
 function age(rec) {
-    if (!rec || !rec.at) return 'not read';
-    const seconds = Math.max(0, Math.round((Date.now() - rec.at) / 1000));
-    return (rec.cached ? translate('saved') + ' ' : rec.error ? translate('last good') + ' ' : '')
-        + (seconds < 60 ? seconds + translate('s ago') : seconds < 3600 ? Math.floor(seconds / 60) + translate('m ago') : Math.floor(seconds / 3600) + translate('h ago'));
+    if (!rec) return 'Нет данных';
+    if (rec.absent) return 'Не поддерживается';
+    if (!rec.at || rec.at > Date.now()) return rec.error ? 'Ошибка чтения' : 'Нет данных';
+    const seconds = Math.floor((Date.now() - rec.at) / 1000);
+    return (rec.error ? 'Ошибка · ' : rec.cached ? 'Архив · ' : rec.expired ? 'Устарело · ' : '')
+        + (seconds < 60 ? seconds + ' с' : seconds < 3600 ? Math.floor(seconds/60) + ' мин' : Math.floor(seconds/3600) + ' ч') + ' назад';
 }
 function fit(cv, s, max, size) {
     if (getLanguage() === 'zh-CN') return fitText(cv, String(s || ''), size, max);
@@ -51,12 +53,12 @@ mgu.run({
         // row height for count G.table rows from top (rows start under its header) down to 4 over the panel's bottom,
         // their text in their middle (G.table's middle, rowList)
         const tableRow = (top, count) => Math.floor((508 + ex - top) / Math.max(1, count));
-        // demo data: Always, or Auto while the diagnostic link is not up (no car)
-        const demo = () => settings.get('demo') === 'on' || (settings.get('demo') === 'auto' && !(reader.diag && reader.diag.available));
-        // the records, gear names and maps of the EGS on the car (reader.js: a variant's own catalog, else GSZFBCE's)
+        // Old "auto" and "always" values must never enable simulated data.
+        const demo = () => settings.get('simulation') === 'on';
         const cat = () => (demo() ? C : reader.catalog);
-        const records = () => demo() ? DEMO.records : reader.records;
-        const rec = (d) => records()[d];
+        let frameRecords = {}, archivePage = 0;
+        const records = () => demo() ? DEMO.records : frameRecords;
+        const rec = d => records()[d];
         const values = (d) => rec(d) && rec(d).ok ? rec(d).values : [];
         const value = (d, i) => values(d)[i || 0];
         const maps = () => E.shiftRecords(String(settings.get('mapFamily')), settings.get('shiftGroup'), cat());
@@ -75,6 +77,7 @@ mgu.run({
         function wanted() {
             let ds = ['6000', 'DA2E'];
             if (page === 0) ds = ds.concat(['DA2A', 'DA34', '6005', '601D', 'DA22', 'DB03']);
+            if (page === 7) ds = ['6000','413A','4140'];
             if (page === 1) ds = ds.concat(CLUTCH_DIDS);
             if (page === 2) {
                 ds = ds.concat(maps().map((x) => x.did), ['4133', '4134', '4136', '4137', '41B9', '41BA']);
@@ -104,6 +107,7 @@ mgu.run({
         ctx.onTab((i, closedSheet) => { if (i !== page) { page = i; wanted(); } else if (!closedSheet) reader.refresh(); });
         ui.onClick('BTN_SELECT', () => {
             if (page === 0) graphMetric = (graphMetric + 1) % 3;
+            if (page === 7) archivePage = (archivePage + 1) % Math.max(1, Math.ceil(reader.adaptations.length / 6));
             if (page === 1) pack = (pack + 1) % 5;
             if (page === 2 || page === 3) shift = (shift + 1) % Math.max(1, maps().length);
             if (page === 4) thermal = (thermal + 1) % 2;
@@ -128,7 +132,7 @@ mgu.run({
         // where the kit runs the screen every page picks its items itself (and the tabs refresh): no bar
         ['BTN_SELECT', 'BTN_ACTION'].forEach((b) => ctx.hideButton(b));
         // another family keeps the shift (its tables list the same shifts in the same order); another table starts at its first
-        settings.onChange((key) => { if (key === 'shiftGroup' || shift >= maps().length) shift = 0; wanted(); });
+        settings.onChange((key) => { if (key === 'simulation') { reader.reset(); archivePage = 0; } if (key === 'shiftGroup' || shift >= maps().length) shift = 0; wanted(); });
         ui.onVisible((name, on) => { if (name === 'MAIN') { reader.setVisible(on); if (on) wanted(); } });
         reader.setVisible(ui.isVisible('MAIN'));
         wanted();
@@ -161,11 +165,11 @@ mgu.run({
             });
         }
         function freshness(ids) {
-            if (demo()) return 'synthetic demo';
+            if (demo()) return 'Демонстрация';
             const rs = ids.map(rec), missing = rs.filter((r) => !r || !r.ok).length;
             const old = rs.filter((r) => r && r.at).sort((a, b) => a.at - b.at)[0];
             const errors = rs.filter((r) => r && r.error).length;
-            return (missing ? missing + ' pending  /  ' : '') + (errors ? errors + ' read error  /  ' : '') + (old ? age(old) : 'waiting for EGS');
+            return (errors ? 'Ошибок ' + errors + ' · ' : missing ? 'Нет данных ' + missing + ' · ' : '') + (old ? age(old) : 'Ожидание EGS');
         }
         function card(cv, t, x, w, title, text, unit, sub, color) {
             G.panel(cv, t, x, 44, w, 147, title);
@@ -178,13 +182,13 @@ mgu.run({
             card(cv, t, 24, 374, 'Transmission oil', tN(oil), tU(), age(rec('6000')), BLUE);
             card(cv, t, 418, 374, 'Actual gear', gear || '--', selector || '', age(rec('DA2E')));
             card(cv, t, 812, 374, 'Turbine / input', n(value('DA2A')), 'rpm', age(rec('DA2A')));
-            card(cv, t, 1206, 370, 'Output shaft', n(value('DA2A', 1)), 'rpm', 'Measured at the transmission');
+            card(cv, t, 1206, 370, 'Output shaft', n(value('DA2A', 1)), 'rpm', age(rec('DA2A')));
             const names = ['ATF', 'EGS chip 1', 'EGS chip 2'], keys = ['oil', 'chip1', 'chip2'];
             G.panel(cv, t, 24, 210, 960, 302, (cv.own ? 'Temperature' : names[graphMetric]) + ' / current session');
             // where the kit runs the screen the plotted temperature is picked here (a tap or the controller), else Next item
             if (cv.own) choices(cv, t, 584, 222, ['ATF', 'Chip 1', 'Chip 2'], 120, graphMetric, (i) => { graphMetric = i; }, 'graph');
             else cv.text('Next item: next temperature', 966, 252, 19, t.dim, { align: 'right' });
-            const hist = demo() ? DEMO.history : reader.history, points = hist.filter((p) => E.finite(p[keys[graphMetric]]));
+            const hist = demo() ? DEMO.history : reader.history.filter(p=>p.t<=Date.now() && Date.now()-p.t<=1200000), points = hist.filter((p) => E.finite(p[keys[graphMetric]]));
             const px = 82, py = 284, pw = 864, ph = 172 + ex;
             [0, 0.5, 1].forEach((f) => {
                 const y = py + ph * (1 - f);
@@ -205,9 +209,34 @@ mgu.run({
                 ['Reported oil-service window', win.length === 2 ? tN(win[0]) + '..' + tN(win[1]) + ' ' + tU() : '--']];
             rowList(cv, t, 1004, 572, 266, tableRow(266, rows.length), rows);
         }
+        function archive(cv, t) {
+            const items = demo() ? [] : reader.adaptations.slice().reverse();
+            const pages = Math.max(1, Math.ceil(items.length / 6));
+            archivePage = Math.min(archivePage, pages-1);
+            subtitle(cv, t, 'История A–E   /   Давление, мбар   ·   Наполнение, мс',
+                items.length ? 'Снимков ' + items.length + '     ·     ' + (archivePage+1) + ' / ' + pages : '');
+            G.panel(cv, t, 24, 94, 1552, 418, 'Дата и время ГУ');
+            const xs = [52, 396, 574, 793, 1012, 1231, 1450];
+            ['Масло'].concat(PACKS).forEach((label,i)=>cv.text(label,xs[i+1],134,23,t.dim,{align:'center',font:'bold'}));
+            if (!items.length) cv.text(demo() ? 'В демонстрации история не ведётся' : 'Ждём температуру масла и оба ряда адаптаций',
+                800,290,28,t.dim,{align:'center'});
+            const pad = x => String(x).padStart(2,'0');
+            items.slice(archivePage*6,archivePage*6+6).forEach((r,i)=>{
+                const d = new Date(r.at), y = 188 + 49*i;
+                const date = pad(d.getDate())+'.'+pad(d.getMonth()+1)+'.'+d.getFullYear()+'   '+pad(d.getHours())+':'+pad(d.getMinutes());
+                cv.text(date,xs[0],y,22,t.text);
+                cv.text(tN(r.oil)+' '+tU(),xs[1],y,23,BLUE,{align:'center'});
+                PACKS.forEach((p,k)=>cv.text(signed(r.pressure[k])+' / '+signed(r.time[k]),xs[k+2],y,22,t.text,{align:'center'}));
+            });
+            cv.text('Только полные снимки текущего индекса EGS. Новые сверху.',52,487,20,t.dim);
+            if (cv.own && pages > 1) {
+                G.button(cv,t,1124,457,200,40,'Новее',()=>{archivePage=Math.max(0,archivePage-1);},{key:'newer',busy:archivePage===0});
+                G.button(cv,t,1340,457,200,40,'Старше',()=>{archivePage=Math.min(pages-1,archivePage+1);},{key:'older',busy:archivePage===pages-1});
+            }
+        }
         function clutches(cv, t) {
             // the page's title over the table, the pack's over its panel (so its rows have the whole panel), the data's age between
-            const head = 'Clutch fill adaptation / A - E';
+            const head = 'Адаптации пакетов A–E';
             subtitle(cv, t, head, null);
             afterHead(cv, t, head, freshness(CLUTCH_DIDS), 1076);
             cv.text('Pack ' + PACKS[pack] + ' / cold adaptation', 1126, 76, 24, t.text, { font: 'bold' });
@@ -320,7 +349,7 @@ mgu.run({
         }
         function temperatures(cv, t) {
             const d = thermalDid(), vs = values(d), total = vs.reduce((a, b) => a + b, 0), max = Math.max.apply(null, [1].concat(vs));
-            const totalText = 'Total recorded ' + n(total / 3600, 1) + ' h / ' + age(rec(d));
+            const totalText = 'Total recorded ' + n(vs.length ? total / 3600 : null, 1) + ' h / ' + age(rec(d));
             const head = (thermal % 2 ? 'EGS electronics' : 'Transmission oil') + ' / lifetime temperature distribution';
             subtitle(cv, t, head, cv.own ? '' : totalText);
             // where the kit runs the screen: oil or electronics picked here (else Next item), the total left of it
@@ -353,7 +382,7 @@ mgu.run({
             const deg = meta.fields[0] && meta.fields[0].unit === '°C';
             const v = r && r.ok ? (r.decoded ? r.values.slice(0, 5).map((x) => deg ? tN(x) : n(x, meta.fields[0] && meta.fields[0].unit === 'bar' ? 2 : 0)).join(' / ') + (deg ? ' ' + tU() : '') : r.bytes + ' bytes / raw') : r && r.error || 'not read';
             cv.text(fit(cv, v, 440, 27), 1320, y, 27, t.text, { align: 'right' });
-            cv.text(age(r), 1554, y, 21, t.dim, { align: 'right' });
+            cv.text(age(r), 1554, y, 17, t.dim, { align: 'right' });
         }
         /**
          * A list in panel p scrolled by s (as Fault Scanner's): its rows from y top (unscrolled), height px in all, cut
@@ -388,9 +417,9 @@ mgu.run({
             if (cv.own) choices(cv, t, 1166, 48, ['Summary', 'Faults', 'Records'], 130, detailMode, (i) => { detailMode = i; wanted(); }, 'details');
             if (detailMode === 1) {
                 // a read asked for (refresh) or under way: Read again waits for it; when the list was last read, left of it
-                const reading = !demo() && reader.checked && (!reader.faultAttempt || (reader.faultAttempt > reader.faultsAt && Date.now() - reader.faultAttempt < 7000));
+                const reading = !demo() && reader.supported && (!reader.faultAttempt || reader.readingFaults);
                 if (cv.own) G.button(cv, t, 1396, 106, 160, 40, 'Read again', () => { reader.refresh(); }, { key: 'faults', busy: demo() || reading });
-                const note = demo() ? 'synthetic demo' : reading ? 'reading' : reader.faultsAt ? 'read ' + age({ at: reader.faultsAt }) : 'not read yet';
+                const note = demo() ? 'Демонстрация' : reading ? 'Чтение…' : reader.faultSuccess ? 'Ответ ' + age({at:reader.faultSuccess}) : 'Нет успешных ответов';
                 cv.text(note, cv.own ? 1376 : 1558, 136, 19, t.dim, { align: 'right' });
             }
             if (detailMode === 0) {
@@ -413,9 +442,12 @@ mgu.run({
                     ['Oil-service temperature', win.length ? win.map((v) => tN(v)).join('..') + ' ' + tU() : '--'],
                     ['Oil-service speed', rpm.length ? rpm.join('..') + ' rpm' : '--']]);
             } else if (detailMode === 1) {
-                const faults = demo() ? [] : reader.faults;
-                if (faults === null) cv.text('Waiting for an EGS fault-memory response', 800, 310 + ex / 2, 29, t.dim, { align: 'center' });
-                else if (!faults.length) cv.text('No pending or confirmed EGS faults returned', 800, 310 + ex / 2, 29, TEAL, { align: 'center' });
+                const stale = !reader.faultsAt || Date.now() < reader.faultsAt || Date.now()-reader.faultsAt > 45000;
+                const faults = demo() ? [] : stale || !reader.faultAttempt || !reader.diag || !reader.diag.available ? null : reader.faults;
+                const why = !reader.diag || !reader.diag.available ? 'Связь с EGS потеряна' : reader.readingFaults || !reader.faultAttempt ? 'Запрошено чтение ошибок EGS' :
+                    reader.faultError || 'Данные устарели. Повторите чтение';
+                if (faults === null) cv.text(why,800,310+ex/2,29,t.warn,{align:'center'});
+                else if (!faults.length) cv.text('EGS не вернул ожидающих или подтверждённых ошибок', 800, 310 + ex / 2, 29, TEAL, { align: 'center' });
                 // where the kit runs the screen every fault in one list, scrolled; else the first seven
                 else if (cv.own) scrolled(cv, t, p, scroll.faults, 'faults', 152, 158, faults.length * 46 - 6, (sy, from, to) => faults.forEach((r, i) => {
                     const y = 158 + i * 46 - sy;
@@ -469,14 +501,24 @@ mgu.run({
             const t = ctx.theme(), cv = ctx.canvas(1600, 520).clear(t.bg);
             ex = G.pageBottom(cv) - G.BOTTOM;
             const state = demo() ? 'DEMO' : reader.status();
-            G.frame(cv, t, PAGES, page, [{ text: 'EXPERIMENTAL', color: t.warn },
-                { text: state, color: state === 'LIVE' ? BLUE : t.warn }]);
-            // another EGS: its message in place of the page (whose controls would still answer under a cover)
-            if (!demo() && reader.checked && !reader.supported) {
-                cv.text('This EGS variant is not supported by the verified decoder', 800, 260 + ex / 2, 32, t.warn, { align: 'center' });
-                cv.text('Unsupported EGS variant: ' + reader.sgbd, 800, 315 + ex / 2, 25, t.dim, { align: 'center' });
-                cv.text('Settings: EGS variant, Try any (unverified) reads it anyway; values that don\'t fit show as errors', 800, 360 + ex / 2, 22, t.dim, { align: 'center' });
-            } else [live, clutches, shifts, heatmap, temperatures, details, reference][page](cv, t);
+            frameRecords = {};
+            if (!demo()) Object.keys(reader.records).forEach(d => {
+                const r = reader.records[d];
+                frameRecords[d] = d === 'F150' || reader.fresh(d) ? r :
+                    Object.assign({},r,{ok:false, values:[], expired:!!r.at});
+            });
+            const status = {'NO LINK':'Нет связи', IDENTIFYING:'Читаем EGS', 'LINK STALE':'Нет свежих данных',
+                'OTHER EGS':'Другая схема',LIVE:'Связь с EGS',DEMO:'ДЕМО'};
+            G.frame(cv, t, PAGES, page, [{text: demo() ? 'Стенд' : reader.sgbd || 'G32',color:t.dim},
+                { text: status[state], color: state === 'LIVE' ? BLUE : t.warn }]);
+            if (!demo() && !reader.supported) {
+                const title = reader.checked ? 'Нет проверенной схемы для EGS ' + reader.sgbd :
+                    state === 'NO LINK' ? 'Диагностика EGS недоступна' : reader.lastError || 'Читаем индекс коробки передач';
+                cv.text(title,800,242+ex/2,34,t.warn,{align:'center',font:'bold'});
+                cv.text(reader.checked ? 'Подстановка данных другой коробки отключена' : 'Нет подтверждённых данных F150',
+                    800,302+ex/2,25,t.dim,{align:'center'});
+                G.button(cv,t,643,345+ex/2,314,48,'Повторить чтение',()=>reader.refresh(),{key:'retry'});
+            } else [live, clutches, shifts, heatmap, temperatures, details, reference,archive][page](cv, t);
             return ui.image('MAIN_GFX', cv);
         });
     },

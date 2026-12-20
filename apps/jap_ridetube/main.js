@@ -134,7 +134,7 @@ mgu.run({
         const hello = () => Object.assign({ app: APP_VERSION }, helloLang(getLanguage(), ctx.hmiLanguage && ctx.hmiLanguage(),
             (settings.get('language') || 'auto') === 'auto'));
         let helloSent = JSON.stringify(hello());
-        const parked = Parked.watch(ctx, log, { strict: true });
+        const parked = require('./telemetry').monitor(ctx, log, Parked);
         const lock = driveLock(settings);   // Video while driving counts only once switched on while parked (yt.js)
         // the disclaimer (risk page): switched on, the setting counts only once I agree is pressed; already on at start = agreed before
         let riskAgreed = settings.get('video_driving') === true, riskAsk = false, riskFrom = 'home';
@@ -181,8 +181,25 @@ mgu.run({
             if (backKey[m] && ctx.focus) ctx.focus(backKey[m]);
         }
         let remote = null;   // the phone remote page (cap remote; below, with the other pages)
-        ctl.on('up', () => { model.setConnected(true); changed(); });
-        ctl.on('down', () => { model.setConnected(false); if (remote) remote.down(); changed(); });
+        const local = (ru, en) => getLanguage() === 'ru' ? ru : en;
+        function offlineLabel() {
+            const reasons = {
+                connecting:['Подключение к RideTube', 'Connecting to RideTube'],
+                waiting:['Ожидание ответа RideTube', 'Waiting for RideTube'],
+                ENOENT:['Сокет RideTube не найден', 'RideTube socket not found'],
+                EACCES:['Нет доступа к службе RideTube', 'Access to RideTube denied'],
+                ECONNREFUSED:['RideTube отклонил соединение', 'RideTube refused the connection'],
+                timeout:['Истекло время подключения', 'Connection timed out'],
+                'hello-timeout':['Служба не ответила на запрос версии', 'No service handshake'],
+                protocol:['Неизвестный ответ службы', 'Unsupported service response']
+            };
+            const pair = reasons[model.link] || ['Связь с RideTube прервалась', 'RideTube disconnected'];
+            return local(pair[0],pair[1]);
+        }
+        const retryLabel = () => 'YouTube ' + APP_VERSION + '  ·  ' + local('Повтор автоматически', 'Automatic retry');
+        let OFF = offlineLabel(), OFF2 = retryLabel();
+        ctl.on('up', () => { model.setConnected(true); OFF = offlineLabel(); changed(); });
+        ctl.on('down', reason => { model.setConnected(false,reason); OFF = offlineLabel(); if (remote) remote.down(); changed(); });
         ctl.on('msg', (m) => {
             model.onMsg(m);
             if (m.ev === 'hello') model.loop(repeatOn());   // Repeat holds per connection on the service: said again on each hello
@@ -288,7 +305,7 @@ mgu.run({
 
         function info() {
             let s;
-            if (!model.connected) s = translate('The RideTube service (jap-ridetube-d) is not running');
+            if (!model.connected) s = offlineLabel();
             else if (model.searchError) s = translate('Search: ') + whole(model.searchError);
             else if (model.error) s = translate('Error: ') + whole(model.error);
             else if (model.active()) s = (model.state === 'preparing' ? message('Preparing {percent} %: ', { percent: Math.round(model.pct) }) : model.state === 'paused' ? translate('Paused: ') : translate('Playing: ')) + model.title;
@@ -771,22 +788,23 @@ mgu.run({
         }
 
         /* ---------- the 12 V battery while parked: a warning 5 points above the setting's level, paused below it ---------- */
-        let soc = null, socWarned = false;
-        Promise.resolve(ctx.signals.watch('de.bmw.infotainment.vehicle.CDS', '1', {
-            statusBattery2: (v) => { const k = v && v.conditionBatteryChargingCondition; if (typeof k === 'number' && k > 0 && k <= 100) soc = k; },
-        }, log, { pollMs: 10000 })).catch((e) => log.warn('battery: ' + e));
+        let lastWarning = '', lastPause = 0;
         function batteryGuard() {
             const lim = Number(settings.get('battery'));
-            if (!lim || soc === null) return;
-            if (soc >= lim + 5) socWarned = false;
-            if (parked.moving() || model.state !== 'playing') return;          // driving charges it
-            if (soc < lim) {
-                model.toggle();
-                model.toast = { text: message('12 V battery at {soc} % - paused. Start the car to keep watching', { soc }), until: Date.now() + 15000, warn: true };
-            } else if (soc < lim + 5 && !socWarned) {
-                socWarned = true;
-                model.toast = { text: message('12 V battery at {soc} % - it pauses at {limit} %', { soc, limit: lim }), until: Date.now() + 8000, warn: true };
-            } else return;
+            const flag = parked.guard(lim), now = Date.now();
+            if (!flag || model.state !== 'playing') { lastWarning = ''; return; }
+            if (flag === lastWarning && (flag !== 'pause' || (now >= lastPause && now - lastPause < 5000))) return;
+            const soc = parked.state().charge;
+            let text;
+            if (flag === 'unknown' || soc === null) {
+                text = local('АКБ 12 В · нет свежих данных о заряде', '12 V charge unavailable');
+            } else if (flag === 'pause') {
+                if (!model.toggle()) return;
+                lastPause = now;
+                text = local('АКБ 12 В · ' + soc + '% · запрошена пауза', '12 V battery ' + soc + '% · pause requested');
+            } else text = message('12 V battery at {soc} % - it pauses at {limit} %', { soc, limit: lim });
+            lastWarning = flag;
+            model.toast = { text, until: now + 8000, warn:true };
             wake(); changed();
         }
         setInterval(() => { try { batteryGuard(); } catch (e) { log.error('battery', e); } }, 1000);
@@ -1267,9 +1285,7 @@ mgu.run({
             cv.text(fit(cv, msg, 34, 1360, LIT), browsing() ? MID : W / 2, 290, 34, '#ffffff', { literal: true, align: 'center' });
             if (sub) cv.text(fit(cv, sub, 24, 1360, LIT), browsing() ? MID : W / 2, 336, 24, C.dim, { literal: true, align: 'center' });
         }
-        let OFF = translate('The RideTube service (jap-ridetube-d) is not running');
-        let OFF2 = translate('Install the RideTube service (jap-ridetube-d) from the MGU Store');
-        PAGES.health = require('./health')({ model, say, fit, t: whole, message: whole, count, C, focus: () => focusKey, edge: () => (FILL ? RX === 0 : null), get X0() { return X0; }, get TOP() { return TOP; }, H, W, get OFF() { return OFF; }, get OFF2() { return OFF2; } });
+        PAGES.health = require('./health')({ model, say, fit, local, telemetry:parked.state, t: whole, message: whole, count, C, focus: () => focusKey, edge: () => (FILL ? RX === 0 : null), get X0() { return X0; }, get TOP() { return TOP; }, H, W, get OFF() { return OFF; }, get OFF2() { return OFF2; } });
         remote = require('./remote')({ model, send: (o) => ctl.send(o), changed, lang: getLanguage, say, fit, t: whole, message: whole, C, QR, focus: () => focusKey, get X0() { return X0; }, get TOP() { return TOP; }, H, W, get OFF() { return OFF; }, get OFF2() { return OFF2; } });
         PAGES.remote = remote.draw;
         // a phone action, as a tap: a search shows its results, a video plays (the picture only as the parked rule allows)
@@ -1464,7 +1480,7 @@ mgu.run({
                 if (it && it.channel) cv.text(fit(cv, it.channel, 22, BOX.w - 60, LIT), BOX.x + 30, BOX.y + 82, 22, '#cccccc', LIT);
             }
             let mid = null;
-            if (!model.connected) mid = translate('The RideTube service (jap-ridetube-d) is not running');
+            if (!model.connected) mid = offlineLabel();
             else if (model.state === 'preparing') {
                 const p = Math.max(0, Math.min(100, model.pct || 0));
                 cv.circle(cx, cy - 20, 54, '#00000099');
@@ -2150,8 +2166,8 @@ mgu.run({
             helloSent = JSON.stringify(hi);
             log.info('language ' + lang + ', YouTube ' + hi.lang + (hi.region ? '-' + hi.region : ''));
             model.relang(hi);
-            OFF = translate('The RideTube service (jap-ridetube-d) is not running');
-            OFF2 = translate('Install the RideTube service (jap-ridetube-d) from the MGU Store');
+            OFF = offlineLabel();
+            OFF2 = retryLabel();
             OFFLINE = translate('The video service is not reachable - check the car\'s internet connection');
             suggestions = SUGGEST.map(translate);
             showSlots();

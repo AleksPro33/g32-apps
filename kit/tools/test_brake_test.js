@@ -148,6 +148,39 @@ Module._load = load;
     await check('flat road: no slope shown as measured', () => assert(s0.includes('No slope: shown as measured'), 'got ' + s0.filter((x) => /slope/i.test(x)).join(' | ')));
     vals.flat = false;
 
+    // Data quality: cancel on a source/unit change, not just the current run.
+    reset();
+    live.demo = true;
+    await check('simulation cannot contaminate the saved log',async()=>{
+        const before = fs.readFileSync(path.join(dataDir,'brake_runs.json'),'utf8');
+        await slopeStop(80000,0);
+        const demo = await screen();
+        assert(demo.includes('39.3'));
+        assert.strictEqual(fs.readFileSync(path.join(dataDir,'brake_runs.json'),'utf8'),before);
+        live.demo=false; reset();
+        sample({speed:0,gLong:0,demo:false},90000);
+        const fresh = await screen();
+        assert(!fresh.includes('39.3') && !fresh.includes('2.92 s'));
+    });
+    await check('speed units cannot relabel a completed 100 km/h run',async()=>{
+        await slopeStop(100000,0);
+        vals.speedUnit='mph';
+        const s=await screen();
+        assert(!s.includes('2.92 s'));
+        vals.speedUnit='kmh';
+    });
+    for(const missing of ['all','speed']) await check('dropout '+missing+' is discarded',()=>{
+        const before=fs.readFileSync(path.join(dataDir,'brake_runs.json'),'utf8');
+        reset(); live.speed=110; live.gLong=0;
+        for(let t=0;t<1000;t+=100) sample(Object.assign({},live),t);
+        for (const [t,k] of ev) {
+            if(t>600&&t<3000&&(missing==='all'||k==='s'))continue;
+            if(k==='s')live.speed=Math.max(0,110-A*t/1000);
+            else live.gLong=live.speed>0?-1:0;
+            sample(Object.assign({},live),T0+t);
+        }
+        assert.strictEqual(fs.readFileSync(path.join(dataDir,'brake_runs.json'),'utf8'),before);
+    });
     // arming: the screen asks for the speed the code arms at (60-0 mph: 60 mph + 3 km/h = 61.9 mph)
     vals.speedUnit = 'mph';
     reset();

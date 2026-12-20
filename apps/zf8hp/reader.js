@@ -6,8 +6,8 @@ const C = require('./catalog');
 const E = require('./egs');
 const { Diag, parseDtcReply } = require('./kit/diag');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-// the EGS identifications (22 F150) the decoders were checked on; others are read only with the setting EGS variant:
-// Try any. Per variant: records it refuses (not asked, shown as not on this EGS) and records whose length differs
+// Only observed layouts are allowed, even with a legacy "any" preference.
+// Per variant: records it refuses (not asked, shown as not on this EGS) and records whose length differs
 // from GSZFBCE's (layouts: { count } values of the same shape, or { raw: true }). 0F21E0: every record read once on
 // a G20 330e (hybrid 8HP, no torque converter: its converter and lock-up records are refused).
 // A variant whose records differ more (another SGBD: GSZFB1 0F21D0, the 8HP gen 4 GSZF04GF / GD, as a V8's may be)
@@ -41,15 +41,75 @@ class Reader {
         this.running = false;
         this.attempts = {};
         this.lastSave = 0;
-        this.snapshotFile = path.join(ctx.dataDir, 'egs-snapshot.json');
+        this.epoch = 0;
+        this.paired = 0;
+        this.adaptations = [];
+        this.faultError = '';
+        this.readingFaults = false;
+        this.faultSuccess = 0;
+    }
+
+    reset() {
+        this.epoch++;
+        this.paired = 0;
+        this.sgbd = null;
+        this.checked = false;
+        this.records = {};
+        this.history = [];
+        this.adaptations = [];
+        this.attempts = {};
+        this.lastGood = this.lastSave = 0;
+        this.lastError = this.faultError = '';
+        this.faults = null;
+        this.faultsAt = this.faultAttempt = this.faultSuccess = 0;
+        this.readingFaults = false;
+        this.snapshotFile = null;
+    }
+
+    identify(id) {
+        this.reset();
+        this.sgbd = id;
+        this.checked = true;
+        if (!this.supported) return;
+        // A legacy v1 file may contain records from another EGS. Leave it untouched.
+        this.snapshotFile = path.join(this.ctx.dataDir, 'egs-' + id + '-v2.json');
         try {
             const old = JSON.parse(fs.readFileSync(this.snapshotFile, 'utf8'));
-            const cat = catalogOf(old.sgbd);
-            if (old.sgbd && old.records) Object.keys(old.records).forEach((k) => {
+            if (old.format !== 2 || old.sgbd !== id || !old.records) return;
+            const goodArray = xs => Array.isArray(xs) && xs.length === 5 && xs.every(E.finite);
+            if (Array.isArray(old.adaptations)) this.adaptations = old.adaptations.filter(a => a &&
+                a.sgbd === id && goodArray(a.pressure) && goodArray(a.time) && E.finite(a.oil) &&
+                E.finite(a.at) && a.at > 0 && a.at <= Date.now()).slice(-40);
+            Object.keys(old.records).forEach(k => {
                 const r = old.records[k];
-                if (cat.records[k] && r && Array.isArray(r.values)) this.records[k] = Object.assign({}, r, { cached: true });
+                if (k === 'F150' || !this.catalog.records[k] || !r || !r.ok || !E.finite(r.at) || r.at <= 0 ||
+                    r.at > Date.now() || !Array.isArray(r.values) || !r.values.every(E.finite)) return;
+                this.records[k] = Object.assign({}, r, {cached:true});
             });
-        } catch (e) {}
+        } catch (e) { if (e.code !== 'ENOENT') this.ctx.log.warn('EGS archive unavailable'); }
+    }
+
+    fresh(did, limit) {
+        const r = this.records[did];
+        if (!r || !r.ok || r.cached || r.error || !this.supported || !this.diag || !this.diag.available) return false;
+        const age = Date.now() - r.at;
+        return age >= 0 && age <= (limit || Math.max(10000, 2 * this.interval(did) + 5000));
+    }
+    capture() {
+        // Only a complete, recently read triplet from this session qualifies.
+        if (!['6000','413A','4140'].every(k => this.fresh(k, 12000))) return;
+        if (['413A','4140'].some(k => this.records[k].at <= this.paired)) return;
+        this.paired = Date.now();
+        const pressure = this.records['413A'].values, time = this.records['4140'].values;
+        const oil = this.records['6000'].values[0], at = Date.now();
+        if (!E.finite(oil) || pressure.length !== 5 || time.length !== 5 ||
+            !pressure.every(E.finite) || !time.every(E.finite)) return;
+        const prev = this.adaptations[this.adaptations.length - 1];
+        if (prev && (prev.at >= at || (at-prev.at < 900000 &&
+            pressure.every((v,i)=>v===prev.pressure[i]) && time.every((v,i)=>v===prev.time[i])))) return;
+        this.adaptations.push({at, sgbd:this.sgbd, oil, pressure:pressure.slice(), time:time.slice()});
+        this.adaptations = this.adaptations.slice(-40);
+        this.save();
     }
 
     async init() {
@@ -60,9 +120,36 @@ class Reader {
         this.pump().catch((e) => this.ctx.log.error('EGS reader: ' + e));
     }
 
-    setVisible(on) { this.visible = !!on; }
-    setWanted(ids) { const cat = this.catalog; this.wanted = Array.from(new Set(ids.filter((d) => cat.records[d]))); }
-    refresh() { this.wanted.forEach((d) => { delete this.attempts[d]; }); this.faultAttempt = 0; }
+    setVisible(on) {
+        this.visible = !!on;
+        if (!on) this.reset();
+    }
+    setWanted(ids) { const cat = this.catalog; this.wanted = Array.from(new Set(ids.filter((d) => d !== 'F150' && cat.records[d]))); }
+    refresh() {
+        if (!this.supported) this.reset();
+        this.wanted.forEach(d => { delete this.attempts[d]; });
+        this.faultAttempt = 0;
+    }
+
+    interval(did) {
+        return /^(6000|6005|601D|DA2A|DA2E|DA34|DA22|602E)$/.test(did)
+            ? Math.max(1, Number(this.ctx.settings.get('liveInterval')) || 2) * 1000 : 30000;
+    }
+    nextDue(now) {
+        if (!this.checked) return 'F150';
+        if (!this.supported) return null;
+        const auto = this.ctx.settings.get('autoRefresh') !== false;
+        // Select the oldest pending deadline. Even a slow first DID cannot starve the rest.
+        let next = null, oldest = Infinity;
+        const consider = (k, last) => {
+            if (last && last <= now && !auto) return;
+            const due = !last || last > now ? 0 : last + this.interval(k);
+            if (due <= now && due < oldest) { next = k; oldest = due; }
+        };
+        if (this.wantFaults) consider('DTC', this.faultAttempt);
+        this.wanted.forEach(d => consider(d, this.attempts[d]));
+        return next;
+    }
 
     async read(did) {
         if (!(did === 'F150' ? C : this.catalog).records[did] || !/^[0-9A-F]{4}$/.test(did)) throw new Error('Not an allowed read identifier');
@@ -76,16 +163,28 @@ class Reader {
         this.current = did;
         const accept = (b) => b && ((b[0] === 0x62 && b[1] === (id >> 8) && b[2] === (id & 255))
             || (b[0] === 0x7F && b[1] === 0x22));
-        const uds = await this.diag.physical(0x18, 0x22, [id >> 8, id & 255], 1800, accept,
+        const epoch = this.epoch;
+        let uds;
+        try {
+            uds = await this.diag.physical(0x18, 0x22, [id >> 8, id & 255], 1800, accept,
             { maxRetries: 0, callTimeoutMs: 2500, hardTimeoutMs: 6500, pendingTimeoutMs: 2500 });
+        } catch (e) { uds = null; }
+        if (epoch !== this.epoch || this.ctx.settings.get('simulation') === 'on') return;
         const got = E.decode(did, uds, v && v.layouts && v.layouts[did], did === 'F150' ? C : this.catalog);
+        if (did === 'F150') {
+            if (!got.ok || got.bytes !== 3) {
+                this.reset();
+                this.current = '';
+                this.lastError = 'Нет корректного ответа F150';
+                return;
+            }
+            this.identify(got.raw);
+        }
         if (got.ok) {
             this.records[did] = Object.assign(got, { at: Date.now(), cached: false });
-            this.lastGood = Date.now();
+            if (did !== 'F150') this.lastGood = Date.now();
             this.lastError = '';
             if (did === 'F150') {
-                this.checked = true;
-                this.sgbd = got.raw;
                 if (!this.supported) this.lastError = 'Unsupported EGS variant: ' + got.raw;
                 this.ctx.log.info('EGS identification ' + got.raw + ', verified=' + this.verified + ', read=' + this.supported);
             }
@@ -95,15 +194,14 @@ class Reader {
                 this.ctx.log.info('EGS ' + did + ' ' + got.bytes + ' bytes ' + (got.decoded ? 'decoded' : 'raw') + ' ' + got.values.slice(0, 6).join(','));
             }
             if (did === '6000' && E.finite(got.values[0])) {
-                const a = this.records['6005'], b = this.records['601D'];
                 this.history.push({ t: Date.now(), oil: got.values[0],
-                    chip1: a && a.ok && Date.now() - a.at < 15000 ? a.values[0] : null,
-                    chip2: b && b.ok && Date.now() - b.at < 15000 ? b.values[0] : null });
+                    chip1: this.fresh('6005', 15000) ? this.records['6005'].values[0] : null,
+                    chip2: this.fresh('601D', 15000) ? this.records['601D'].values[0] : null });
                 const cutoff = Date.now() - 20 * 60000;
                 this.history = this.history.filter((x) => x.t >= cutoff).slice(-1200);
             }
         } else {
-            const err = !uds ? 'No response' : uds[0] === 0x7F ? 'NRC ' + uds[2].toString(16).toUpperCase() : got.error;
+            const err = !uds || !uds.length ? 'No response' : uds[0] === 0x7F && uds.length >= 3 ? 'NRC ' + uds[2].toString(16).toUpperCase() : got.error;
             this.lastError = did + ': ' + err;
             // once per record, for adding a variant: what this EGS answered instead (a refusal, another length)
             if (!this.logged) this.logged = {};
@@ -111,20 +209,39 @@ class Reader {
             if (this.records[did] && this.records[did].ok) this.records[did].error = err;
             else this.records[did] = { ok: false, values: [], at: 0, error: err };
         }
+        if (got.ok && ['413A','4140','6000'].includes(did)) this.capture();
         this.current = '';
     }
 
     async readFaults() {
+        if (!this.supported) return;
+        const epoch = this.epoch;
         this.faultAttempt = Date.now();
-        const b = await this.diag.physical(0x18, 0x19, [0x02, 0x0C], 1800,
-            (r) => r && ((r[0] === 0x59 && r[1] === 0x02) || (r[0] === 0x7F && r[1] === 0x19)),
-            { maxRetries: 0, callTimeoutMs: 2500, hardTimeoutMs: 6500 });
+        this.readingFaults = true;
+        this.faultError = '';
+        this.faults = null;
+        let b;
+        try {
+            b = await this.diag.physical(0x18, 0x19, [0x02, 0x0C], 1800,
+                r => r && ((r[0] === 0x59 && r[1] === 0x02) || (r[0] === 0x7F && r[1] === 0x19)),
+                { maxRetries: 0, callTimeoutMs: 2500, hardTimeoutMs: 6500 });
+        } catch (e) { b = null; }
+        if (epoch !== this.epoch || this.ctx.settings.get('simulation') === 'on') return;
+        this.readingFaults = false;
         const p = parseDtcReply(b, [0x02, 0x0C]);
-        if (p.ok) { this.faults = p.dtcs; this.faultsAt = Date.now(); }
+        if (p.ok && b.length >= 3 && (b.length - 3) % 4 === 0 && (b[2] & 0x0C) === 0x0C) {
+            this.faults = p.dtcs;
+            this.faultSuccess = this.faultsAt = Date.now();
+        } else {
+            this.faultsAt = 0;
+            this.faultError = !b || !b.length ? 'Нет ответа EGS' :
+                p.nrc != null ? 'Отказ EGS · NRC ' + p.nrc.toString(16).toUpperCase() : 'Неполный ответ EGS';
+        }
     }
 
     save() {
-        const data = { format: 1, sgbd: this.sgbd, savedAt: Date.now(), records: this.records };
+        if (!this.supported || !this.snapshotFile) return;
+        const data = { format: 2, sgbd: this.sgbd, savedAt: Date.now(), records: this.records, adaptations:this.adaptations };
         try {
             fs.writeFileSync(this.snapshotFile + '.tmp', JSON.stringify(data));
             fs.renameSync(this.snapshotFile + '.tmp', this.snapshotFile);
@@ -134,19 +251,15 @@ class Reader {
 
     async pump() {
         while (this.running) {
-            const active = this.visible && this.ctx.settings.get('demo') !== 'on';
-            if (!active || !this.diag.available || !this.diag.p) { await sleep(250); continue; }
-            if (this.checked && !this.supported) { await sleep(1000); continue; }
-            let next = !this.checked ? 'F150' : null;
-            const now = Date.now(), liveMs = Math.max(1, Number(this.ctx.settings.get('liveInterval')) || 2) * 1000;
-            if (!next) next = this.wanted.find((d) => (!this.attempts[d] || this.ctx.settings.get('autoRefresh') !== false)
-                && now - (this.attempts[d] || 0) >= (/^(6000|6005|601D|DA2A|DA2E|DA34|DA22|602E)$/.test(d) ? liveMs : 30000));
-            const faultDue = this.wantFaults && (!this.faultAttempt || this.ctx.settings.get('autoRefresh') !== false)
-                && now - this.faultAttempt > 30000;
-            if (!next && !faultDue) { await sleep(200); continue; }
+            if (!this.visible || this.ctx.settings.get('simulation') === 'on' || !this.diag.available || !this.diag.p) {
+                if (this.checked) this.reset();
+                await sleep(250); continue;
+            }
+            const next = this.nextDue(Date.now());
+            if (!next) { await sleep(200); continue; }
             this.busy = true;
             try {
-                if (next) await this.read(next);
+                if (next !== 'DTC') await this.read(next);
                 else await this.readFaults();
             } catch (e) {
                 this.lastError = String(e.message || e);
@@ -160,19 +273,17 @@ class Reader {
 
     /** The identified EGS is one the decoders were checked on. */
     get verified() { return !!this.sgbd && !!VARIANTS[this.sgbd]; }
-    /** Its variant's entry (refused records, differing layouts); with Try any, another EGS reads with GSZFBCE's. */
+    /** Its variant's entry (refused records, differing layouts). */
     get variant() { return VARIANTS[this.sgbd] || null; }
-    /** Its records, gear names and maps: the variant's own catalog, else GSZFBCE's (also for Try any). */
+    /** Its records, gear names and maps: the variant's own catalog, else GSZFBCE's. */
     get catalog() { return catalogOf(this.sgbd); }
-    /** Read it: verified, or another identified variant with the setting EGS variant: Try any. Every record is still
-     * checked against its identifier and exact length, so a different layout shows as an error, not as numbers. */
-    get supported() { return this.verified || (!!this.sgbd && this.ctx.settings.get('variants') === 'any'); }
+    get supported() { return this.checked && this.verified; }
 
     status() {
         if (!this.diag || !this.diag.available) return 'NO LINK';
         if (!this.checked) return 'IDENTIFYING';
         if (!this.supported) return 'OTHER EGS';
-        return Date.now() - this.lastGood > 12000 ? 'LINK STALE' : this.verified ? 'LIVE' : 'LIVE · UNVERIFIED';
+        return !this.lastGood || Date.now() < this.lastGood || Date.now() - this.lastGood > 12000 ? 'LINK STALE' : 'LIVE';
     }
 }
 

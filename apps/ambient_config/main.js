@@ -30,7 +30,7 @@ const { Ambient, SLOTS } = require('./ambient');
 const { Lights } = require('./lights');
 const { Control, GLOW, FAVS } = require('./control');
 const { TurnSync, shiftOf } = require('./turn-sync');
-const { Others } = require('./others');
+const { Others, description: comfortDescription } = require('./others');
 const { gateChecks, gateWhy, secondsOf } = require('./strobe');
 // the strobe with your own light sequence and Stealth (lamps.js, presets.js, seqview.js: from Exterior Lights, PR #254)
 const { Lamps, stealthWhy, playWhy } = require('./lamps');
@@ -214,7 +214,7 @@ async function background(bg) {
     // for the Seats app alone (its ambient off) leaves the lights to us (others.js).
     const besideComfort = () => {
         lights.hold('comfort', others.comfort);
-        if (others.comfort) log.warn('lights: IterioDev\'s Comfort tool has its ambient on, Ambient config stands aside until it is off or gone');
+        if (others.comfort) log.warn('lights: paused, Comfort ' + others.status);
     };
     others.on('change', besideComfort);
     besideComfort();
@@ -355,6 +355,9 @@ mgu.run({
     async start(ctx) {
         const { ui, settings, log } = ctx;
         const { ambient, lights, control, active, others, strobe, checks, leverStatus, lookAgain } = ctx.background || await background(ctx);
+        const conflict = () => others.comfort && (others.status ? comfortDescription(others.status) : 'Светом управляет Comfort');
+        const unknownSpeed = () => control.cabinUntilMoving() && control.parking && control.parking.uncertain();
+        const cabinNote = () => unknownSpeed() ? 'Скорость неизвестна · цвет салона сохранён' : 'Цвет салона до начала движения';
         let leverDraft=null;
         let pulsePresets=false;
         const frontPreview=new (require('./strobe-preview').Preview)();
@@ -478,12 +481,12 @@ mgu.run({
         function drawHome(cv, t) {
             const target = control.target(), on = control.on();
             const offline = !lights.lights.length || lights.state === 'none' || lights.state === 'finding';
-            const status = others.comfort ? 'Управление приостановлено. Светом управляет Comfort.'
+            const status = others.comfort ? 'Пауза · ' + conflict()
                 : offline ? 'Предпросмотр. Нет данных от подсветки.'
                 : lights.blind ? 'Для всего салона доступен один цвет'
                 : target.why === 'mode' ? (target.look ? 'На схеме — ' : 'Штатный свет BMW в режиме ') +
                     MODE_NAMES[ambient.mode()] + '. Справа — цвет для стоянки'
-                : target.why === 'cabin' ? 'Цвет салона до начала движения'
+                : target.why === 'cabin' ? cabinNote()
                 : target.why === 'away' ? 'Управление приостановлено'
                 : !on ? 'Выбран штатный свет. На схеме ваш сохранённый цвет.'
                 : 'Нажмите на подсветку в салоне, чтобы выбрать цвет';
@@ -491,7 +494,7 @@ mgu.run({
             if (sliding) cabinLook[sliding.zone].bright = sliding.bright;
             Studio.dashboard(cv, t, {
                 look: cabinLook, modelLook: !sliding && target.why === 'mode' && target.look,
-                on, rhd: rhd(), status, warn: others.comfort || offline || lights.blind,
+                on, rhd: rhd(), status, warn: others.comfort || offline || lights.blind || unknownSpeed(),
                 adjust(zone, step) { return setHomeBright(zone, control.look()[zone].bright + step); },
                 decorLower: settings.get('decorWith') === 'lower',
                 rgb: control.turnColour(), enabled: !!settings.get('turnGlow'),
@@ -617,20 +620,20 @@ mgu.run({
                 if (sliding.zone !== 'lower') l.upper.bright = sliding.bright;
                 if (sliding.zone !== 'upper') l.lower.bright = sliding.bright;
             }
-            const notice = others.comfort ? 'Светом управляет Comfort'
+            const notice = others.comfort ? conflict()
                 : editing ? 'Цвет для режима ' + MODE_NAMES[editing]
                 : offline ? 'Нет связи с подсветкой'
                 : lights.state === 'finding' ? 'Идёт поиск подсветки'
                 : lights.blind ? 'Один цвет для всего салона'
                 : control.target().why === 'mode' ? 'Цвет для стоянки  /  сейчас ' + MODE_NAMES[ambient.mode()]
-                : control.target().why === 'cabin' ? 'Цвет салона до начала движения'
+                : control.target().why === 'cabin' ? cabinNote()
                 : !control.on() ? 'Штатный свет  /  сохранённые цвета'
                 : 'Найдено модулей   ' + lights.lights.length;
             Colour.draw(cv,t,{
                 look:l, part, model:view, rhd:rhd(), decorLower:settings.get('decorWith')==='lower',
                 on:isOn(), profile:MODE_NAMES[editing], name:nearest, notice,
-                warn:others.comfort || offline || lights.blind,
-                error:others.comfort ? 'Для управления светом отключите цвета салона в Comfort' : lights.notice,
+                warn:others.comfort || offline || lights.blind || unknownSpeed(),
+                error:others.comfort ? (others.status==='colours'?'В Comfort отключите только цвета':'Пауза до проверки настроек Comfort') : lights.notice,
                 diagnostics() {
                     if (drag) clearTimeout(drag.timer);
                     drag = null; sliding = null; lightDetails = true;
@@ -662,12 +665,12 @@ mgu.run({
             if(testAge<0 || testAge>=1980) alertTest=null;
             const offline=lights.state==='none' || !lights.lights.length;
             const warning=others.comfort || offline || lights.blind || !!lights.error;
-            const notice=others.comfort?'В Comfort отключите подсветку салона и режимов. Кресла останутся доступны.'
+            const notice=others.comfort?'Пауза · '+conflict()
                 :offline?'Нет связи с подсветкой. На экране показан пример.'
                 :lights.error?lights.notice
                 :lights.blind?'Для всего салона доступен один цвет'
                 :!editing && control.target().why==='mode'?'Сейчас действует отдельный профиль режима езды'
-                :!editing && control.target().why==='cabin'?'До начала движения горит постоянный цвет салона'
+                :!editing && control.target().why==='cabin'?cabinNote()
                 :!editing && !control.on() && !effectDraft?'Включён штатный цвет BMW. На экране сохранённый эффект.'
                 :!editing && !alerts && !effectDraft && lights.state==='ours' && S.moves(lights.scene) && lights.rate>0
                     ?'Команд в секунду — '+lights.rate.toFixed(0)+'     Кадров — '+lights.fps.toFixed(1):null;
@@ -727,7 +730,7 @@ mgu.run({
                 selected:m,rows,current:MODE_NAMES[current],flags,ms,draft:modeDraft,
                 cabin:control.cabinUntilMoving(), manual:control.on(),
                 rhd:rhd(),lights:lights.lights,decorLower:settings.get('decorWith')==='lower',
-                conflict:others.comfort,offline:!lights.lights.length || lights.state==='none',
+                conflict:others.comfort,reason:conflict(),unknownSpeed:unknownSpeed(),offline:!lights.lights.length || lights.state==='none',
                 drawModel(scene){
                     drawCarView(cv,t,{x:153,y:71,w:480,h:340},shown(),x=>S.lightAt(scene,x,ms),{rhd:rhd()});
                 },
@@ -787,7 +790,7 @@ mgu.run({
             const scene=action==='replace'||!entry?mine:entry;
             const ms=Math.max(0,Date.now()-favStart);
             favMoves=S.moves(scene);
-            const notice=others.comfort?'Светом управляет Comfort. На схеме показан пример.':
+            const notice=others.comfort?'Пауза · '+conflict():
                 control.target().why==='mode'?'У подсветки режима езды сейчас приоритет.':
                 !lights.lights.length || lights.state==='none'?'Нет данных от подсветки. Показан пример.':
                 !control.on()?'Включён штатный свет BMW. На схеме показан пример.':null;
@@ -1067,7 +1070,7 @@ mgu.run({
             if (ORDER.indexOf(page) >= names.length) page = HOME;
             if(page!==4){leverDraft=null;pulsePresets=false;frontPreview.reset();}
             if(page!==5 && tourMs){tourMs=null;seqRevision++;}
-            if (lightDetails && page===0 && !turnDraft) Colour.diagnostics(cv,t,lights,others.comfort,()=>{
+            if (lightDetails && page===0 && !turnDraft) Colour.diagnostics(cv,t,lights,others,()=>{
                 lightDetails=false; return render();
             });
             else if (diagnostic) diagnosticScreen(cv);
@@ -1105,14 +1108,17 @@ mgu.run({
         setInterval(pauseCheck, 250);
         // moving lights redraw MOVE_DRAW_MS apart (the lights' writes share the app's one thread), the rest when something
         // changes
-        let movedAt = 0, lastDiagWrites = -1, cabin = control.cabinUntilMoving();
+        let movedAt = 0, lastDiagWrites = -1, lastDiagCheck = null, cabin = control.cabinUntilMoving(), uncertain = false;
         const tick = () => {
+            const stale=!!unknownSpeed();
+            if (uncertain!==stale){ uncertain=stale;dirty=true; }
             if (cabin !== control.cabinUntilMoving()) {
                 cabin = control.cabinUntilMoving();
                 dirty = true;
             }
-            if (lightDetails && lights.writes !== lastDiagWrites) {
+            if (lightDetails && (lights.writes !== lastDiagWrites || lastDiagCheck !== others.checkedAt)) {
                 lastDiagWrites = lights.writes;
+                lastDiagCheck = others.checkedAt;
                 dirty = true;
             }
             control.sync.reader.diagnostic(!!diagnostic);
@@ -1267,6 +1273,7 @@ mgu.run({
         lights.on('change', () => { dirty = true; });
         ambient.on('change', () => { dirty = true; });
         others.on('change', () => { dirty = true; });
+        others.on('status', () => { dirty = true; });
         if (strobe) strobe.on('change', () => { dirty = true; });
         settings.onChange((key) => {
             // Do not reapply a stale draft after an edit from Settings or history.

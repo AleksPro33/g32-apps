@@ -59,12 +59,17 @@ function draw(cv,page,model,edit,action){
         const crop=supported&&Number.isInteger(s.g32_crop_x);
         const capability=!s.ready?'Настройки автомобиля':!supported?'Базовая служба':
             crop?'G32 Maps Engine   ·   Сдвиг X':'G32 Maps Engine';
-        banner('G32 Maps 0.2.0   /   '+capability,!s.ready?'Служба «Карты на приборах»':
+        banner('G32 Maps 0.2.1   /   '+capability,!s.ready?'Служба карт':
             'Приборка · '+(status[s.state]||'—')+'     HUD · '+(status[s.hudState]||'—'));
         if(!s.ready){
             cv.roundRect(30,115,1540,275,14,'#121f2e');
+            if(s.checking){
+                text('Проверяем фактическое положение HUD',66,187,38,ink,1400);
+                text('Ожидаем свежие данные. Команда повторно не отправляется.',66,253,29,muted,1410);
+                return;
+            }
             text(s.error||'Подключение к службе карт…',66,187,38,s.error?hot:ink,1400);
-            text('Подключите телефон. Проверьте службу в приложении «Карты на приборах».',66,253,29,ink,1410);
+            text('Проверьте службу карт в MGU Store и подключение телефона.',66,253,29,ink,1410);
             text('Закройте меню другого приложения карт и проверьте связь. Остальные вкладки работают без подключения.',66,321,25,muted,1430);
             btn('refresh','Проверить связь',30,417,480,75,true);
             btn('tab-1','Открыть предпросмотр',532,417,500,75);
@@ -103,9 +108,9 @@ function draw(cv,page,model,edit,action){
             ['Ширина с масштабом','По горизонтали','По вертикали'].forEach((name,i)=>{
                 const key=['width','x','y'][i],y=181+i*71;
                 text(name,38,y+40,26,ink,320);
-                btn(key+'-',i===0?'−':i===1?'←':'↑',363,y,96,60,false,blocked,32);
+                btn(key+'-',i===0?'−':i===1?'←':'↑',363,y,96,60,false,blocked||(i===0?p.width===20:p[key]<=-800),32);
                 text(values[i],554,y+40,29,hot,158,'center');
-                btn(key+'+',i===0?'+':i===1?'→':'↓',655,y,96,60,false,blocked,32);
+                btn(key+'+',i===0?'+':i===1?'→':'↓',655,y,96,60,false,blocked||(i===0?p.width===85:p[key]>=800),32);
             });
             text('Сейчас    '+summary(g,s),806,220,27,ink,750);
             text(profile.active(s)?'Сначала выключите обработку в разделе «Окно G32».':
@@ -118,7 +123,7 @@ function draw(cv,page,model,edit,action){
             cv.roundRect(30,184,1540,194,12,'#121f2e');
             text('Выбрана карточка CarPlay',56,240,34,ink,1480);
             text('Изменение положения или возврат прежней настройки отключили бы карточку телефона.',56,293,26,muted,1480);
-            text('Для выбора другой карточки откройте «Карты на приборах».',56,343,26,muted,1480);
+            text('Карточкой сейчас управляет телефон. Настройка в G32 Maps недоступна.',56,343,26,muted,1480);
         }else{
             text(questionText[g],36,225,32,ink,1510);
             const arr=live.choices[g];

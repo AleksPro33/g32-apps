@@ -76,10 +76,14 @@ for (const r of readings) {
     await assert.rejects(() => reader.read('FFFF'), /allowed read/);
     reader.save();
     const loaded = new Reader(ctx);
+    // A cached record is only loaded after a positive identity, never before.
+    assert.strictEqual(loaded.records['6000'], undefined);
+    loaded.diag = reader.diag;
+    await loaded.read('F150');
     assert.strictEqual(loaded.records['6000'].cached, true);
-    loaded.diag = { available: true }; loaded.sgbd = '0F25D0'; loaded.checked = true;
+    assert(!loaded.fresh('6000'));
     assert.strictEqual(loaded.status(), 'LINK STALE', 'A saved snapshot must not be presented as live');
-    // another variant: read only with the setting EGS variant: Try any, and marked unverified
+    // Legacy settings must not opt in to an unrelated decoder.
     let variants = 'verified';
     const other = new Reader(Object.assign({}, ctx, { settings: { get: (k) => (k === 'variants' ? variants : 2) } })), seen = [];
     other.diag = { available: true, p: {}, physical: async (target, sid, args) => {
@@ -91,7 +95,64 @@ for (const r of readings) {
     assert(other.sgbd === '0F2FF0' && !other.supported && seen.length === 1 && other.status() === 'OTHER EGS', 'Another variant is not read by default');
     variants = 'any';
     await other.read('6000');
-    assert(other.supported && other.records['6000'].values[0] === 60 && other.status() === 'LIVE · UNVERIFIED', 'Try any reads it, marked unverified');
+    assert(!other.supported && !other.records['6000'] && seen.length === 1 && other.status() === 'OTHER EGS');
+    assert(!other.snapshotFile);
+    const originalPhysical = reader.diag.physical;
+    // Negative, incomplete and interrupted replies invalidate the empty result.
+    for (const packet of [null,[0x59,2],[0x59,2,255,1],[0x59,2,0],[0x7f,0x19,0x22],'reject']) {
+        reader.diag.physical = async () => [0x59,2,255];
+        await reader.readFaults();
+        assert.deepStrictEqual(reader.faults, []);
+        reader.diag.physical = async () => {if (packet==='reject') throw Error('timeout'); return packet;};
+        await reader.readFaults();
+        assert(reader.faultError && reader.faultSuccess && !reader.faults && !reader.faultsAt);
+    }
+    // A failed request hides the field but keeps the last successful timestamp.
+    const goodAt = reader.records['6000'].at;
+    await reader.read('6000');
+    assert(reader.records['6000'].error && reader.records['6000'].at === goodAt && !reader.fresh('6000'));
+    // Switching off the screen invalidates late replies to the previous session.
+    let finishLate;
+    reader.diag.physical = () => new Promise(resolve => { finishLate = resolve; });
+    const pending = reader.read('6000');
+    reader.setVisible(false);
+    finishLate([0x62,0x60,0,120]);
+    await pending;
+    assert(!reader.checked && !reader.records['6000']);
+    const queue = new Reader(ctx);
+    queue.identify('0F25D0');
+    queue.setWanted(['6000','DA2E','4140','F150']);
+    queue.attempts['6000']=1000;
+    assert.strictEqual(queue.nextDue(9000),'DA2E');
+    queue.wantFaults=true;
+    assert.strictEqual(queue.nextDue(9000),'DTC');
+    queue.faultAttempt=9000;
+    queue.attempts.DA2E=9000;
+    assert.strictEqual(queue.nextDue(9000),'4140');
+    queue.attempts['4140']=9000;
+    assert.strictEqual(queue.nextDue(12000),'6000');
+    queue.diag={available:true,physical:async(a,b,args)=>[0x62,...args].concat(
+        args[0]===0x60 ? [102] : [1,0,254,255,3,0,4,0,5,0])};
+    await queue.read('413A'); await queue.read('4140');
+    assert.strictEqual(queue.adaptations.length,0,'cached oil must never enter a new snapshot');
+    await queue.read('6000');
+    assert.strictEqual(queue.adaptations.length,1);
+    assert.deepStrictEqual(queue.adaptations[0].time,[1,-2,3,4,5]);
+    assert.strictEqual(queue.adaptations[0].oil,62);
+    const copy = new Reader(ctx);
+    copy.identify('0F25D0');
+    assert.deepStrictEqual(copy.adaptations,queue.adaptations);
+    queue.diag.physical=async()=>[0x62,0xF1,0x50,0x0F,0x21,0xE0];
+    await queue.read('F150');
+    assert.strictEqual(queue.records['6000'],undefined);
+    assert.strictEqual(queue.adaptations.length,0);
+    assert.strictEqual(queue.status(),'LINK STALE');
+    queue.save();
+    assert(!JSON.parse(fs.readFileSync(queue.snapshotFile,'utf8')).records['6000']);
+    queue.diag.physical=async()=>null;
+    await queue.read('F150');
+    assert(!queue.checked&&!queue.sgbd);
+    reader.diag.physical = originalPhysical;
     // a variant with its own catalog (another SGBD): its records are read and decoded with it, GSZFBCE's are not asked
     const own = { records: { '6000': { length: 2, fields: [{ at: 0, bytes: 2, little: false, signed: false, factor: 0.1, offset: -40, unit: 'C' }] } },
         shifts: [{ did: '7777', family: 1, fromGear: 1, toGear: 2 }], gearNames: {}, selectorNames: {}, ranges: [], clutchMatrix: {} };

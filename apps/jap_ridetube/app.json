@@ -2,7 +2,10 @@
   "id": "jap_ridetube",
   "title": "YouTube",
   "description": "Видео и музыка с YouTube на экране автомобиля (требует RideTube service)",
-  "version": "0.7.6",
+  "version": "0.7.7",
+  "requires": {
+    "jap-ridetube-d": "0.5.15"
+  },
   "license": "GPL-3.0-or-later",
   "vendor": "custom",
   "loggingId": "OAA6",

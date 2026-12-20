@@ -6,7 +6,7 @@
       "kind": "app",
       "title": "G32 Light",
       "description": "Подсветка салона, поворотники, стробоскоп и шесть сценариев фар с предпросмотром",
-      "version": "2.10.0",
+      "version": "2.10.1",
       "path": "apps/ambient_config",
       "manifest": "app.json",
       "icon": "icon.png",
@@ -125,7 +125,7 @@
       "kind": "app",
       "title": "Тормоза",
       "description": "Замер тормозного пути и замедления с поправкой на уклон дороги",
-      "version": "1.5.35",
+      "version": "1.5.36",
       "path": "apps/brake_test",
       "manifest": "app.json",
       "icon": "icon.png",
@@ -202,7 +202,7 @@
       "kind": "app",
       "title": "АКПП",
       "description": "Монитор ZF 8HP: температуры, адаптации сцеплений и карты переключений",
-      "version": "1.5.22",
+      "version": "1.5.23",
       "path": "apps/zf8hp",
       "manifest": "app.json",
       "icon": "icon.png",
@@ -346,7 +346,10 @@
       "kind": "app",
       "title": "YouTube",
       "description": "Видео и музыка с YouTube на экране автомобиля (требует RideTube service)",
-      "version": "0.7.6",
+      "version": "0.7.7",
+      "requires": {
+        "jap-ridetube-d": "0.5.15"
+      },
       "path": "apps/jap_ridetube",
       "manifest": "app.json",
       "icon": "icon.png",
@@ -426,7 +429,7 @@
       "kind": "app",
       "title": "Tailscale",
       "description": "Подключение головного устройства к вашей приватной сети Tailscale (вход по QR-коду с телефона)",
-      "version": "1.2.2",
+      "version": "1.2.3",
       "path": "apps/iteriodev_tailscale",
       "manifest": "app.json",
       "icon": "icon.png",
@@ -443,7 +446,7 @@
         "shared": [
           "tools/prebuilt.js"
         ],
-        "output": "apps/iteriodev_tailscale/iteriodev_tailscale@1.2.2.tgz"
+        "output": "apps/iteriodev_tailscale/iteriodev_tailscale@1.2.3.tgz"
       }
     },
     {
@@ -528,7 +531,7 @@
       "kind": "app",
       "title": "G32 Maps",
       "description": "Карта на приборке и HUD для ID7. Поддержка 0.17.1 и 0.18.5 с защитой карточки CarPlay. Для обрезки и профилей на HUD нужна служба с поддержкой G32.",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "path": "apps/g32_maps",
       "manifest": "app.json",
       "icon": "icon.png",
