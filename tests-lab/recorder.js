@@ -14,12 +14,77 @@ function boot(dir){
     const ref={opened:0,closed:0};
     const source={create(s,value,state){
         ref.value=value;ref.status=state;
-        return {start(){ref.opened++;},stop(){ref.closed++;}};
+        return {start(){ref.opened++;},stop(){ref.closed++;return ref.delay;}};
     }};
     const app=create({dataDir:dir,onPanic(f){ref.panic=f;}},()=>t,()=>1700000000000+t,source);
     return Object.assign(ref,app);
 }
+async function sessions(){
+    const dir=tmp(),r=boot(dir),zeros=channels.map(()=>0),empty=channels.map(()=>null);
+    await r.ready;
+    function blank(s){
+        eq(s.sessionCounts,zeros);eq(s.sessionChanges,zeros);
+        eq(s.ageMs,empty);assert(!s.freshSpeed);
+    }
+    blank(r.snapshot());assert(!r.retry());assert(r.enable(24));blank(r.snapshot());
+    assert(r.snapshot().canRetry);
+    channels.forEach(c=>r.value(c.key,0));
+    assert(!r.snapshot().canRetry);assert(!r.retry());
+    t+=1000;r.value('speed',5);r.value('heatDR',0);r.value('heatDR',2);
+    const before=r.snapshot();
+    eq(before.ageMs.slice(0,3),[0,0,1000]);
+    eq(before.sessionCounts.slice(0,3),[2,3,1]);
+    eq(before.sessionChanges.slice(0,3),[1,1,0]);
+    r.status('heatDR','offline');r.status('heatDR','listening');
+    eq(r.snapshot().ageMs[1],null);assert(r.snapshot().canRetry);
+    r.value('heatDR',3);eq(r.snapshot().sessionChanges[1],1);
+    r.value('heatDR',4);eq(r.snapshot().sessionCounts[1],4);
+    eq(r.snapshot().ageMs[1],null);
+    let release;
+    r.delay=new Promise(resolve=>{release=resolve;});
+    assert(r.retry());assert(!r.retry());assert(!r.snapshot().canRetry);
+    eq([r.opened,r.closed],[1,1]);
+    r.value('speed',50);r.status('knob','error');
+    eq(r.snapshot().ageMs,empty);eq(r.snapshot().states.knob,'waiting');
+    t+=200;release();await r.settled();
+    eq([r.opened,r.closed],[2,1]);
+    eq(r.snapshot().remaining,before.remaining-200);
+    assert(!r.snapshot().freshSpeed);assert(!r.retry());
+    r.value('speed',6);r.value('heatDR',1);r.value('knob',1);
+    const after=r.snapshot();
+    eq(after.sessionChanges.slice(0,2),[1,1]);eq(after.sessionChanges[at('knob')],0);
+    eq(after.sessionCounts.slice(0,2),[3,5]);
+    eq(after.counts[at('knob')][1],0);
+    eq(after.summary.distanceKm,before.summary.distanceKm);
+    eq(before.sessionCounts.slice(0,2),[2,3]);
+    t+=9800;assert(r.snapshot().canRetry);
+    channels.forEach(c=>{if(c.key!=='speed')r.value(c.key,0);});
+    assert(r.snapshot().canRetry); // only speed is stale
+    r.value('speed',10);assert(!r.snapshot().canRetry);
+    eq(r.snapshot().sessionChanges[0],1);
+    r.status('speed','invalid');assert(!r.snapshot().freshSpeed);
+    assert(r.retry());await r.off();eq(r.opened,2);
+    blank(r.snapshot());assert(!r.retry());assert(r.enable(-1));blank(r.snapshot());
+    r.value('speed',36);assert(r.snapshot().freshSpeed);await r.off();
+    assert(r.enable(24));blank(r.snapshot());await r.off();
+    const loaded=boot(dir);await loaded.ready;blank(loaded.snapshot());
+    eq(loaded.snapshot().skipped,0);eq(loaded.snapshot().all.length,2);
+    const file=path.join(dir,'lab-drive-1.json'),slot=JSON.parse(fs.readFileSync(file,'utf8'));
+    const single=JSON.parse(fs.readFileSync(path.join(dir,'lab-drive-2.json'),'utf8'));
+    single.summary.maxKmh=40;assert(!valid(single,2));
+    for(const bad of [{points:[],events:[]},{summary:{}},{counts:slot.counts.map(()=>[0,0,0])},
+        {events:[[0,1,null,9]]},{summary:Object.assign({},slot.summary,{maxKmh:999})}]){
+        assert(!valid(Object.assign({},slot,bad),1));
+    }
+    fs.writeFileSync(file,'null');fs.writeFileSync(path.join(dir,'lab-drive-2.json'),'');
+    const broken=boot(dir);await broken.ready;
+    eq(broken.snapshot().skipped,2);eq(broken.snapshot().all,[]);blank(broken.snapshot());
+    assert(broken.enable(24));t+=24*H;
+    assert(!broken.snapshot().canRetry);assert(!broken.retry());assert(!broken.snapshot().running);
+}
 async function test(){
+    await sessions();
+    t=0;
     let dir=tmp(),r=boot(dir);await r.ready;
     assert(!r.snapshot().running);eq(r.opened,0);eq(fs.readdirSync(dir),[]);
     assert(!r.enable(0));assert(r.enable(48));assert(!r.enable(24));
@@ -92,8 +157,11 @@ async function test(){
     eq(watches.length,6);
     const speed=watches.find(h=>h.statusCarSpeed2).statusCarSpeed2;
     speed({speedVehicleCentreOfGravity:64*36});t+=1000;speed({speedVehicleCentreOfGravity:64*36});
-    await bg.off();eq(shutdowns,6);eq(bg.snapshot().summary.distanceKm,0.01);
+    assert(bg.retry());await bg.settled();eq(shutdowns,6);eq(watches.length,12);
+    speed({speedVehicleCentreOfGravity:64*80});eq(bg.snapshot().sessionCounts[0],2);
+    assert(!bg.snapshot().freshSpeed);
+    await bg.off();eq(shutdowns,12);eq(bg.snapshot().summary.distanceKm,0.01);
     speed({speedVehicleCentreOfGravity:64*80});eq(bg.snapshot().counts[0][0],2);
-    console.log('OK: 48 simulated hours, 172800 speed samples, 72 slots, restart, expiry, panic, gaps, full and corrupt data.');
+    console.log('OK: session counters, retry, late events, 48 simulated hours, 172800 speed samples, 72 slots, restart, expiry, panic, gaps, full and corrupt data.');
 }
 test().catch(e=>{console.error(e);process.exitCode=1;});

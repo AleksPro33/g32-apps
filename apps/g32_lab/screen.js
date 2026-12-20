@@ -1,6 +1,6 @@
 'use strict';
 const {names,fields,order,results,transitions}=require('./experiment');
-const menu=['Поиск сигналов','Каталог BMW','Журнал','Поездки'];
+const menu=['Проверка кнопок','Каталог BMW','Журнал опытов','Поездки'];
 const groups=['Сиденья','Климат','Свет','Движение','Кузов','Прочее'];
 const ink='#eff6ff',muted='#a3b8cf',dim='#829ab4',aqua='#54e4cf',orange='#ffc578',blue='#6db6ff';
 const tones=[blue,'#b19bff',aqua,orange],bg='#08131f',panel='#102337',border='#233a51';
@@ -107,16 +107,16 @@ function draw(c,s,act) {
         txt('Ряд для проверки',968,174,26,ink,530);
         button('front','Передний',968,197,271,60,s.pair==='front'?'sel':'');
         button('rear','Задний',1251,197,278,60,s.pair==='rear'?'sel':'');
-        txt(s.trips.busy()?'Сначала остановите запись поездок.':'Запись идёт, пока открыт поиск.',968,306,23,ink,560);
+        txt(s.trips.busy()?'Сначала остановите запись поездок.':'Проверка идёт, пока открыт этот экран.',968,306,23,ink,560);
         txt('Храним на устройстве до 20 опытов.',968,341,22,muted,560);
         if(s.trips.busy())button('trips','К записи поездок',968,394,561,72,'main');
-        else button('start','Начать запись',968,394,561,72,'main');
+        else button('start','Запросить уровни подогрева',968,394,561,72,'main',s.manualClosing);
     }
     function run(e){
         const p=e.current,n=e.rec.steps.length,side=order[n],quiet=side==='-';
         title('Подогрев сидений','');
-        c.circle(1387,84,7,'#ff836e');
-        txt('Запись   '+clock(e.time),1560,92,24,ink,213,'right');
+        c.circle(1294,84,7,e.ready()?aqua:orange);
+        txt((e.ready()?'Проверка   ':'Нет данных   ')+clock(e.time),1560,92,24,ink,234,'right');
         txt('Нажмите на график для проверки связи',952,92,22,muted,412,'right');
         chart(e.rec,e.rows,39,120,946,378);
         e.rows.forEach((r,i)=>hit('channel'+i,39,120+86*i,946,85));
@@ -138,7 +138,8 @@ function draw(c,s,act) {
                 txt(row[0],x,215+k*40,22,muted,253);
                 txt(row[1],1535,215+k*40,23,ink,248,'right');
             });
-            button('read','Запросить',x,417,238,58,'',!info.getter||e.time<s.readAfter);
+            if(info.getter)button('read','Обновить уровни',x,417,238,58,'',e.time<s.readAfter);
+            else if(!e.current)button('reconnect','Подключиться',x,417,238,58,'',e.time<s.readAfter);
             button('back','К опыту',1280,417,255,58,'main');
             return;
         }
@@ -148,6 +149,27 @@ function draw(c,s,act) {
         const head=(text)=>txt(text,x,236,30,ink,500,'left',true);
         const hint=(text,y)=>txt(text,x,y,23,muted,501);
         const seat=side==='L'?'слева':'справа';
+        const i=quiet&&e.rows[e.target()].value!==null?e.target()+1:e.target();
+        const position=['водителя','пассажира','сзади слева','сзади справа'][i];
+        const row=e.rows[i];
+        if(!p&&!e.ready()){
+            const info=s.info(i),read=info.getter&&info.service!=='offline'&&info.service!=='error';
+            const event=info.subscription==='ok'&&!read&&info.service!=='offline'&&info.service!=='error';
+            head('Нет данных · '+names[i]);
+            hint(event?'На стоянке нажмите кнопку подогрева':read?'Запросите уровень подогрева':status[row.status]||'Машина не ответила.',274);
+            hint(event||read?position+'. Дождитесь числа слева.':'Проверьте связь с автомобилем.',306);
+            button(read?'read':'reconnect',e.time<s.readAfter?'Ждём ответ от BMW':read?'Запросить уровень':'Подключиться заново',x,335,506,64,'main',e.time<s.readAfter);
+            button('stop','Завершить проверку',x,419,506,56,'stop');
+            return;
+        }
+        if(p&&!e.intact()){
+            head('Пропал сигнал');
+            hint('Данные этого шага неполные.',274);
+            hint('Верните исходную ступень и повторите.',306);
+            button('retry','Повторить шаг',x,335,506,64,'main');
+            button('stop','Завершить проверку',x,419,506,56,'stop');
+            return;
+        }
         if(s.check){
             const delay=Math.max(0,Math.ceil((s.checkAt+3000-e.time)/1000));
             head(quiet?'Контрольная пауза':'Сверка с кнопкой');
@@ -163,14 +185,13 @@ function draw(c,s,act) {
             }
         }else if(!p){
             head(quiet?'Контрольная пауза':'Проверка '+seat);
-            const ready=e.ready();
-            hint(ready?'Запомните исходные ступени.':'Ждём уровни подогрева.',277);
-            hint(ready?(quiet?'Не нажимайте кнопки 5 секунд.':'После старта меняйте одно место.'):'Прочерк означает отсутствие данных.',308);
-            button('mark',ready?(quiet?'Начать паузу':'Начать шаг'):'Ожидание ответа',x,335,506,64,'main',!ready);
+            hint(quiet?'Проверим, меняются ли уровни сами.':names[i]+'  /  Исходная ступень   '+row.value,277);
+            hint(quiet?'Не нажимайте кнопки 5 секунд.':'Сначала нажмите «Начать шаг».',308);
+            button('mark',quiet?'Начать паузу':'Начать шаг',x,335,506,64,'main');
         }else{
-            head(quiet?'Не нажимайте кнопки':'Кнопка '+seat);
-            hint(quiet?'Наблюдаем за фоном.':'Запомните первую новую ступень.',276);
-            hint(quiet?'Все четыре канала продолжают запись.':'Верните исходную ступень кнопкой.',307);
+            head(quiet?'Не нажимайте кнопки':'Подогрев · '+names[i]);
+            hint(quiet?'Наблюдаем за изменениями.':'Нажмите штатную кнопку. Запомните уровень.',276);
+            hint(quiet?'Вернёмся к проверке после паузы.':'Верните ступень '+p.base[i]+'. Сейчас   '+row.value,307);
             const wait=Math.max(0,Math.ceil(((quiet?5000:1000)-e.time+p.from)/1000));
             button('review',wait?'Наблюдение   '+wait+' с':quiet?'Закончить паузу':'Сверить ступень',x,335,506,64,'main',!e.canConfirm());
         }
@@ -180,8 +201,15 @@ function draw(c,s,act) {
     function catalog(){
         const info=s.cat;
         title('Каталог BMW',s.loading?'Чтение каталога':!info?'':info.state==='ok'?
-            'Интерфейсов   '+info.interfaces+'     /     Полей   '+info.rows.length:errors[info.state]+'   /   Показан профиль');
+            'Интерфейсов   '+info.interfaces+'     /     Полей   '+info.rows.length:errors[info.state]);
         if(!info||s.loading){txt('Читаем локальный каталог...',44,237,27,muted,750);return;}
+        if(info.state!=='ok'||!info.rows.length){
+            box(40,123,1520,370);
+            txt(info.state==='ok'?'В каталоге нет полей для чтения':'Не удалось прочитать каталог BMW',80,215,34,ink,1320,'left',true);
+            txt('Список появится, когда Lab прочитает каталог с головного устройства.',80,268,24,muted,1340);
+            button('refresh','Прочитать каталог заново',80,350,525,71,'main');
+            return;
+        }
         const rows=s.groups[s.group],idx=s.offset;
         groups.forEach((g,i)=>{
             const y=122+i*63,on=i===s.group;
@@ -198,15 +226,16 @@ function draw(c,s,act) {
             txt('Интерфейс',400,254,21,muted,300);
             txt(d.iface,400,295,26,ink,1120);
             txt((d.read?'Чтение':'Без чтения')+'     /     '+(d.notify?'События':'Без событий'),400,353,24,blue,1050);
-            txt(d.allowed?'Доступно в профиле. Приём проверяется в опыте.':'Доступ для наблюдения в Lab не подтверждён.',400,391,23,d.allowed?aqua:orange,1110);
+            txt(d.allowed?'Поле входит в профиль. Проверьте ответы на карте сигналов.':'Lab не может запросить это поле с текущими правами.',400,391,23,d.allowed?aqua:orange,1110);
             button('back','К списку',370,441,315,55);
+            if(d.allowed)button('observe','Проверить приём',1133,441,427,55,'main');
             return;
         }
         txt('Поле',393,149,21,muted,330);
         txt('Интерфейс',915,149,21,muted,270);
         txt('Чтение',1215,149,21,muted,103,'center');
         txt('События',1342,149,21,muted,118,'center');
-        txt('В Lab',1491,149,21,muted,93,'center');
+        txt('В профиле',1491,149,21,muted,130,'center');
         if(!rows.length)txt('В этой группе нет доступных полей',395,280,26,muted,980);
         rows.slice(idx,idx+5).forEach((r,i)=>{
             const y=163+54*i;
@@ -247,6 +276,13 @@ function draw(c,s,act) {
     }
     function result(rec){
         title('Результат поиска',pair(rec)+'    /    '+reason[rec.state]+'    /    '+clock(rec.elapsed));
+        if(!rec.trace.length){
+            txt('Автомобиль не передал уровни подогрева',43,221,31,ink,1290);
+            txt('Пустой опыт не сохранён. Проверьте связь и повторите запрос на стоянке.',43,273,24,muted,1460);
+            button('again','Запросить заново',43,375,410,67,'main',s.manualClosing||s.trips.busy());
+            button('reset','Выбрать ряд',475,375,366,67);
+            return;
+        }
         summary(rec,40,1520);
         txt(rec.state==='done'?'Совпадения требуют повторной проверки.':'Неполный опыт. Данные доступны в журнале.',43,478,23,muted,788);
         button('summary','Открыть журнал',895,443,313,56);
@@ -257,8 +293,8 @@ function draw(c,s,act) {
         title('Журнал опытов',items.length+' из 20   /   На устройстве');
         if(!r){
             txt('Пока нет записей',42,228,34,ink,740);
-            txt('Здесь появятся графики и результаты проверок.',42,278,25,muted,1050);
-            button('new','Начать новый опыт',42,355,414,68,'main');
+            txt('На стоянке проверьте подогрев. Изменения в пути ищите в «Поездках».',42,278,25,muted,1440);
+            button('new','Проверить подогрев',42,355,414,68,'main');
             return;
         }
         items.slice(start,start+4).forEach((it,k)=>{

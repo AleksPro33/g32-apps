@@ -60,7 +60,7 @@ function run(state, options = {}) {
     eq(result.state, state);
     if (state !== 'ok') {
         eq(result.interfaces, 0);
-        eq(result.rows.map(r => r.name),channels.map(q=>q.field));
+        eq(result.rows,[]);
     }
     return result;
 }
@@ -88,9 +88,7 @@ eq(full.interfaces, Object.keys(hunter).length);
 eq(full.rows.length, Object.keys(hunter).reduce((n, iface) => n + hunter[iface].length, 0));
 eq(full.rows.slice(0, 4).map(r => r.name), names);
 
-const fallback = run('missing', {error: 'ENOENT', noRead: true});
-eq(fallback.rows.filter(r=>names.includes(r.name)).map(r => [r.read, r.notify, r.allowed]),
-    [[true, true, true], [true, false, true], [false, true, true], [false, false, false]]);
+run('missing', {error: 'ENOENT', noRead: true});
 assert(run('denied', {error: 'EACCES', noRead: true, missingConfig: true}).rows.every(r => !r.allowed && !r.read && !r.notify));
 run('denied', {failure: 'EPERM'});
 run('error', {failure: 'EIO'});
@@ -105,4 +103,4 @@ run('large', {text: JSON.stringify({interfaces: {Test: {fields: {['a'.repeat(513
 const fields = {};
 for (let i = 0; i <= 32768; i++) fields['f' + i] = read;
 run('large', {text: JSON.stringify({interfaces: {Test: {fields}}})});
-console.log('OK: catalog, fallback, size limits, '+full.interfaces+' services and '+full.rows.length+' simulated fields.');
+console.log('OK: catalog, no invented fields on error, size limits, '+full.interfaces+' services and '+full.rows.length+' fixture fields.');

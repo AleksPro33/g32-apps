@@ -454,7 +454,7 @@
       "kind": "app",
       "title": "G32 Lab",
       "description": "Запись поездок по выбору владельца, карта сигналов BMW и проверка кнопок. Только чтение.",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "path": "apps/g32_lab",
       "manifest": "app.json",
       "icon": "icon.png",

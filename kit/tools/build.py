@@ -705,6 +705,9 @@ def build(app_id, language='en', preview_only=False):
             pack_data.pack(temporary, os.path.join(src, 'javascript', 'diagnostic_i18n.pack'))
     kr = os.path.join(KIT, 'runtime')
     for f in os.listdir(kr):
+        # Lab consumes SOME/IP directly. Keep the optional simulator and its wrapper out of Lab.
+        if app_id == 'g32_lab' and f in ('car.js', 'sim.js'):
+            continue
         p = os.path.join(kr, f)
         if os.path.isdir(p):
             shutil.copytree(p, os.path.join(src, 'javascript', 'kit', f))
