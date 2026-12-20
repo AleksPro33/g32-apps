@@ -12,7 +12,7 @@
  *             car has one, seat.js 'wheel'; the driver's memories keep the column too): the driver door opening while
  *             the car stands keeps where the driver sat and moves to Exit; the driver door closed with the ignition or
  *             the engine on (whichever comes last; 0.3.1, user: not everyone wears the belt) moves back there.
- *             Stands = under 2 km/h; no fresh speed: the engine under 1000 rpm; neither: the car off. Both moves only
+ *             0.6.14: column and easy exit need fresh P and speed exactly zero. Both moves only
  *             while it stands. Door: DoorsWindowsRoofMirrors 0x5530 ev 0x8001 / 0x8006 byte 2 (1 open), events only;
  *             ignition / engine: VehicleCondition test / ready to drive / driving (events); rpm: CDS 0xB513 getter 25
  *             (x 0.25, 400 rpm or more = running), asked only while the speed getter gives nothing. No polling for
@@ -270,6 +270,7 @@ function main() {
     const speed16 = u16('speed'), rpm = u16('rpm'), speed = (hex) => {
         const held = fresh(car.speedAt) && car.speed === 0 && car.zeroSince > 0;
         if (speed16(hex)) car.zeroSince = car.speed !== 0 ? 0 : held ? car.zeroSince : car.speedAt;
+        else car.speedAt = car.zeroSince = 0;
     };
     // the front doors: their changes only (a state seen first - a restart with a door open - moves nothing out). 0.6.11
     // (G20 report 2026-11-30: back in after a few minutes, engine on, the seat stayed out): the way back is looked at on a
@@ -474,14 +475,62 @@ function main() {
     }
 
     /* ---- seats ---- */
-    const mover = new seat.Mover(diag, parked, log, () => push());
+    // 0.6.14: never infer a stationary column or door move from engine rpm.
+    // Rechecked by the mover before and during every parked-only axis.
+    let selector = null, selectorAt = 0;
+    function selectGear(line) {
+        const match = /^P ([0-9]+)$/.exec(line);
+        const t = match ? Number(match[1]) : 0;
+        selectorAt = t > 0 && Date.now() >= t && Date.now() - t < 450 ? t : 0;
+    }
+    function watchGear() {
+        if (shuttingDown) return;
+        let child;
+        try {
+            child = selector = spawn(process.execPath, [path.join(__dirname, 'selector.js')], {stdio:['ignore','pipe','inherit']});
+        } catch (_) {
+            selectorAt = 0;
+            setTimeout(watchGear, 30000);
+            return;
+        }
+        let buffer = '';
+        child.stdout.on('data', (chunk) => {
+            if (selector !== child) return;
+            buffer += chunk.toString();
+            if (buffer.length > 8192) { selectorAt = 0; buffer = ''; return; }
+            const lines = buffer.split('\n');
+            buffer = lines.pop();
+            lines.forEach(selectGear);
+        });
+        function gone() {
+            if (child !== selector) return;
+            selector = null; selectorAt = 0;
+            if (!shuttingDown) setTimeout(watchGear, 30000);
+        }
+        child.stdout.on('error', gone); child.on('error', gone); child.on('close', gone);
+    }
+    const stationary = () => fresh(car.speedAt) && car.speed === 0 &&
+        fresh(selectorAt) && Date.now() - selectorAt < 500;
+    const mover = new seat.Mover(diag, () => busyJob === 'gentleman' ? parked() : stationary(), log, () => push());
+    let memoryClient = null, memoryTimer = null, memoryStart = 0;
+    // The seat-only client polls on the same connection while the button is held.
+    // End the job even if that UI freezes without disconnecting.
+    function renewMemory(c) {
+        if (memoryClient !== c) return;
+        clearTimeout(memoryTimer);
+        const age = Date.now() - memoryStart;
+        if (age < 0 || age >= 8000) { mover.halt(); return; }
+        memoryTimer = setTimeout(() => {
+            if (memoryClient === c && busyJob === 'memory') mover.halt();
+        }, Math.min(900, 8000 - age));
+    }
     let busyJob = null, jobSeat = null;               // 'memory' / 'gentleman' / 'exit' / 'back' while one runs, its seat
     async function job(name, fn, s) {
         if (shuttingDown) return;
         if (busyJob) { mover.halt(); return; }        // a second press stops it
         busyJob = name; jobSeat = s || null; push();
         try { log(`${name}${s ? ' ' + s : ''}: ${JSON.stringify(await fn())}`); } catch (e) { log(`${name}: ${e.message}`); }
-        busyJob = jobSeat = null; push();
+        clearTimeout(memoryTimer); memoryClient = null; busyJob = jobSeat = null; push();
     }
     // the doors' moves: one seat after the other (both doors open together: each gets its turn), a newer one for the
     // same seat replaces the older; they stop a memory move or Make room
@@ -518,11 +567,18 @@ function main() {
      * that cannot move (not calibrated, no answer) leaves the seat to go on (0.6.0: it stopped easy exit, issue #19);
      * 'short' (stood short, blocked) goes on too */
     async function seatTo(s, p, wheelFirst, parkedOnly) {
+        const began = Date.now();
         const steps = [() => mover.recall(s, p, parkedOnly),
-            async () => (s === 'driver' && p.wheel && (await hasWheel()) ? mover.recall('wheel', p.wheel) : 'done')];
+            async () => {
+                if (s !== 'driver' || !p.wheel || !stationary() || !(await hasWheel())) return 'done';
+                if (mover.haltAt >= began || !stationary()) return 'stopped';
+                return mover.recall('wheel', p.wheel);
+            }];
         if (wheelFirst) steps.reverse();
         let short = false;
         for (let i = 0; i < steps.length; i++) {
+            if (i && mover.haltAt >= began) return 'stopped';
+            if (parkedOnly && !stationary()) return 'not parked';
             const r = await steps[i](), column = (i === 0) === !!wheelFirst;
             if (r === 'short') short = true;
             else if (r !== 'done' && (!column || r === 'stopped' || r === 'not parked')) return r;
@@ -543,10 +599,13 @@ function main() {
     // seat only with someone in it (or the car not telling) and never one with a child seat on it
     function easyExit(s, manual) {
         if (!data.exit[s] || (!manual && !data.settings.easyExit)) return;
-        if (!parked()) { log(`easy exit ${s}: the car is not standing`); return; }
+        if (!stationary()) { log(`easy exit ${s}: the car is not standing`); return; }
         if (!manual && (childSeat(s) || (known(s) && !person(s)))) { log(`easy exit ${s}: nobody in the seat (${car.occ[s]})`); return; }
         auto(s, 'exit', async () => {
+            if (!stationary()) return 'not parked';
+            const begin = Date.now();
             const p = await seatPos(s);
+            if (shuttingDown || mover.haltAt >= begin || !stationary()) return 'stopped';
             if (!data.pre[s] || !near(p, lastOut(s))) { data.pre[s] = p; save(data); push(); }
             return outAt(s, await seatTo(s, data.exit[s], true, true));
         });
@@ -561,15 +620,16 @@ function main() {
             // 0.6.11: just after the car switches on or the head unit wakes there may be no speed reading yet - waited for
             // (STAND_WAIT_MS), not given up at once (the door shut / car on came only once: the seat stayed out). A fresh
             // reading that says moving ends it (review: no seat move at the next stop in traffic)
-            for (const t = Date.now(); !parked() && !fresh(car.speedAt) && !fresh(car.rpmAt) && Date.now() - t <= STAND_WAIT_MS;) {
+            for (const t = Date.now(); !fresh(car.speedAt) && Date.now() - t <= STAND_WAIT_MS;) {
                 if (mover.haltAt >= h0) return 'stopped';
                 await new Promise((r) => setTimeout(r, 500));
             }
             if (mover.haltAt >= h0) return 'stopped';
-            if (!parked()) return 'the car is not standing';
+            if (!stationary()) return 'the car is not standing';
             // still wanted after the waits: the door shut, the car on, no child seat reported meanwhile (review)
             if (!ready[s]) return 'no longer wanted';
             if (!near(await mover.read(s), lastOut(s))) { data.pre[s] = null; save(data); push(); return 'moved since: stays'; }
+            if (shuttingDown || mover.haltAt >= h0 || !ready[s] || !stationary()) return 'stopped';
             const r = await seatTo(s, data.pre[s], false, true);
             if (r === 'done') data.pre[s] = null;
             return outAt(s, r);
@@ -595,7 +655,7 @@ function main() {
     const status = () => ({ state: {
         parked: parked(), carOn: car.on, ambient: { settings: data.ambient, carOn: car.ambientOn, lit, mode: car.mode,
             modules: (mods || []).map((m) => ({ id: amb.key(m), name: m.name, zone: m.zone, fault: m.fault })) },
-        seats: { pos: mover.pos, moving: mover.motion ? { seat: mover.motion.seat, axis: mover.motion.axis } : null, job: busyJob,
+        seats: { seatMemory: true, stationary: stationary(), pos: mover.pos, moving: mover.motion ? { seat: mover.motion.seat, axis: mover.motion.axis } : null, job: busyJob,
             jobSeat, memories: data.memories, roomOut: !!data.room, wheel: mover.hasWheel === true,
             axes: per((s) => mover.axes(s)), hall: per((s) => mover.axes(s).some((a) => mover.hall(s, a))), found: mover.found,
             exit: per((s) => !!data.exit[s]), pre: per((s) => !!data.pre[s]), failed: mover.failed },
@@ -606,6 +666,7 @@ function main() {
         pushTimer = setTimeout(() => { pushTimer = null; const l = JSON.stringify(status()) + '\n'; clients.forEach((c) => c.write(l)); }, 100);
     }
     function request(c, q) {
+        if (q.op === 'get' && !shuttingDown) renewMemory(c);
         if (shuttingDown && q.op !== 'get' && q.op !== 'stop') {
             c.write(JSON.stringify({ error: 'service shutting down' }) + '\n'); return;
         }
@@ -645,7 +706,28 @@ function main() {
         else if (q.op === 'jog' && seatOk && seat.AXES.indexOf(q.axis) >= 0 && (q.dir === 1 || q.dir === -1)) {
             if (!busyJob) mover.jog(q.seat, q.axis, q.dir);
         } else if (q.op === 'stop') mover.halt();
-        else if (q.op === 'memory' && seatOk && [0, 1, 2].indexOf(q.slot) >= 0) {
+        // Separate operation, so older services ignore it instead of also moving
+        // the column. Never modify a shared slot temporarily to perform a recall.
+        else if (q.op === 'seatMemory' && seatOk && [0, 1, 2].includes(q.slot) && typeof q.save === 'boolean') {
+            const slots = data.memories[q.seat], old = slots[q.slot];
+            if (seatWork() || mover.motion || mover.failed) return;
+            if (q.save) {
+                mover.read(q.seat).then((pos) => {
+                    if (shuttingDown || slots[q.slot] !== old || seatWork() || mover.motion || mover.failed) return;
+                    const next = Object.assign({}, pos);
+                    delete next.wheel;
+                    if (!Object.keys(next).length) return;
+                    if (q.seat === 'driver' && old && old.wheel) next.wheel = old.wheel;
+                    slots[q.slot] = next;
+                    save(data); push();
+                }).catch((e) => log('seat memory: ' + e.message));
+            } else if (old) {
+                const target = Object.assign({}, old);
+                delete target.wheel;
+                memoryClient = c; memoryStart = Date.now(); renewMemory(c);
+                job('memory', () => mover.recall(q.seat, target), q.seat);
+            }
+        } else if (q.op === 'memory' && seatOk && [0, 1, 2].indexOf(q.slot) >= 0) {
             const m = data.memories[q.seat];          // the driver's: the column too
             if (q.save) seatPos(q.seat).then((p) => { if (shuttingDown) return; m[q.slot] = p; save(data); push(); }).catch((e) => log('memory: ' + e.message));
             else if (m[q.slot]) job('memory', () => seatTo(q.seat, m[q.slot]), q.seat);
@@ -674,7 +756,7 @@ function main() {
         });
         c.on('error', () => {});
         // the app gone: nothing it started keeps moving (the door's moves run without it)
-        c.on('close', () => { clients.delete(c); if (!clients.size && AUTO.indexOf(busyJob) < 0) mover.halt(); });
+        c.on('close', () => { clients.delete(c); if (memoryClient === c || (!clients.size && AUTO.indexOf(busyJob) < 0)) mover.halt(); });
         c.write(JSON.stringify(status()) + '\n');
         // an app opened with a seat still unknown: asked again (at most every 20 s; issue #29: never asked again before)
         if (!shuttingDown) SEATS.filter((s) => !mover.axes(s).length).forEach((s) => mover.probe(s));
@@ -687,6 +769,7 @@ function main() {
         poll(SPEED_GET, speed);
         if (!fresh(car.speedAt)) poll(RPM_GET, (h) => { rpm(h); SEATS.forEach(back); });
     }, 2000);
+    watchGear();
     setInterval(() => { if (lit && Date.now() - litAt > amb.RENEW_MS) light(true); }, 10000);
     setTimeout(() => {
         if (shuttingDown) return;
@@ -697,6 +780,8 @@ function main() {
     function shutdown() {
         if (shuttingDown) return;
         shuttingDown = true;
+        if (selector) { try { selector.kill(); } catch (_) {} }
+        selectorAt = 0;
         log('shutdown: blocking new work; waiting for motor STOP cleanup');
         SEATS.forEach(s => { want[s] = null; });
         const failures = mover.stopFailures;

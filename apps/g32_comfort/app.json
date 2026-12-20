@@ -1,8 +1,8 @@
 {
   "id": "g32_comfort",
   "title": "Комфорт G32",
-  "description": "Тест на стоянке. Пять регулировок обоих кресел, память и лёгкий выход через Comfort. Подогрев, вентиляция и массаж.",
-  "version": "0.8.0",
+  "description": "Оба кресла, память, климат и массаж без требования P. Руль и лёгкий выход только на стоянке. Нужна Comfort 0.6.14.",
+  "version": "0.8.1",
   "vendor": "custom",
   "loggingId": "G32C",
   "mguHmi": [
@@ -11,7 +11,7 @@
   "requires": {
     "idrive7-renderd": "2.1.18",
     "mgu-inputgate": "1.1.0",
-    "iteriodev-comfort": "0.6.13"
+    "iteriodev-comfort": "0.6.14"
   },
   "signals": {
     "de.bmw.infotainment.climate.Climate": {

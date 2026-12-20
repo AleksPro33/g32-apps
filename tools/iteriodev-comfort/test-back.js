@@ -16,7 +16,7 @@ function fixture(){
  const spawn=()=>{const c=new EE();c.stdin=new EE();c.stdout=new EE();c.stdin.write=()=>{};c.kill=()=>{};return c;};
  const req=id=>{if(id==='fs')return fakefs;if(id==='net')return {createServer:()=>server};if(id==='path')return path;if(id==='child_process')return {spawn};if(id==='./uds')return {Uds};if(id==='./seat')return {Mover,AXES:['SLV','SHV']};if(id==='./ambient')return require('./ambient');throw Error(id);};
  const ctx={module:mod,require:req,__dirname,Buffer,console:{log:()=>{}},Date:class extends Date{static now(){return now;}},process:{argv:[],env:{},on:()=>{},exit:()=>{}},setTimeout:(f,ms)=>{timers.push({f,ms});return timers.length;},clearTimeout:()=>{},setInterval:()=>1};
- const marker='    subscribe();\n    setInterval';assert(source.includes(marker));vm.runInNewContext(source.replace(marker,'    module.exports.h={car,cond,door,occupancy,status};return;\n    setInterval'),ctx,{filename:'fake-back-service.js'});
+ const marker='    subscribe();\n    setInterval';assert(source.includes(marker));vm.runInNewContext(source.replace(marker,'    module.exports.h={car,selectGear,cond,door,occupancy,status};return;\n    setInterval'),ctx,{filename:'fake-back-service.js'});
  // run the waiting timer of this length (the way back's settle / its standing poll)
  const fire=async(ms)=>{const t=timers.find(x=>x.ms===ms&&!x.done);assert(t,`a ${ms} ms timer waits`);t.done=true;t.f();await tick();};
  return {h:mod.exports.h,calls,fire,now:()=>now,pre:()=>mod.exports.h.status().state.seats.pre.driver};
@@ -26,19 +26,19 @@ const ON='0a000112020802', DOORS_SHUT='000800000000000000000000';
  // the car on, then the doors' first state (shut): back to where it sat, after the settle
  const a=fixture();a.h.cond(ON);a.h.car.speed=0;a.h.car.speedAt=a.now();a.h.door(DOORS_SHUT);await tick();
  assert.deepStrictEqual([a.calls,a.pre()],[[],true],'waits ON_SETTLE_MS first');
- await a.fire(2000);
+ a.h.selectGear('P '+a.now());await a.fire(2000);
  assert.deepStrictEqual([a.calls,a.pre()],[['recall driver 33500'],false],'the first door state (shut, car on): back');
  // no speed reading yet when it is due (the head unit just woke): waited for, then back
  const b=fixture();b.h.cond(ON);b.h.door(DOORS_SHUT);await tick();await b.fire(2000);
  assert.deepStrictEqual(b.calls,[],'not standing yet: no move');
- b.h.car.speed=0;b.h.car.speedAt=b.now();await b.fire(500);
+ b.h.car.speed=0;b.h.car.speedAt=b.now();b.h.selectGear('P '+b.now());await b.fire(500);
  assert.deepStrictEqual([b.calls,b.pre()],[['recall driver 33500'],false],'a standing reading came: back');
  // review: a fresh reading that says moving is not waited out (no move at the next stop in traffic)
  const m=fixture();m.h.cond(ON);m.h.car.speed=6400;m.h.car.speedAt=m.now();m.h.door(DOORS_SHUT);await tick();await m.fire(2000);
  assert.deepStrictEqual([m.calls,m.pre()],[[],true],'moving: not waited for, nothing moves');
  // review: a child seat reported while it waits (occupancy comes after the doors at a start): no longer wanted
  const k=fixture();k.h.cond(ON);k.h.car.speed=0;k.h.car.speedAt=k.now();k.h.door(DOORS_SHUT);await tick();
- k.h.occupancy('0000000401010300');await k.fire(2000);
+ k.h.occupancy('0000000401010300');k.h.selectGear('P '+k.now());await k.fire(2000);
  assert.deepStrictEqual([k.calls,k.pre()],[[],true],'a child seat on it: nothing moves');
  // the car off: the first door state moves nothing
  const c=fixture();c.h.door(DOORS_SHUT);await tick();

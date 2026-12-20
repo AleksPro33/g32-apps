@@ -1,5 +1,5 @@
 'use strict';
-// Control socket of iteriodev-comfort 0.6.13. No local copy of saved positions
+// Control socket of iteriodev-comfort 0.6.14. No local copy of saved positions
 // is persisted. Reads never start a job. Only this client's recall can request STOP.
 const net=require('net');
 const {SOCKET,side,AXES}=require('./comfort-probe');
@@ -28,9 +28,9 @@ function read(state,seat){
         !Array.isArray(slots)||slots.length!==3||!slots.every(p=>p===null||object(p))||
         s.moving===undefined||s.job===undefined||s.jobSeat===undefined)throw Error('state');
     const ready=available(s,seat),both=owners.every(k=>available(s,k));
-    return {s,auto,slots,ready,both,parked:state.parked===true};
+    return {s,auto,slots,ready,both,parked:state.parked===true&&s.stationary===true};
 }
-function create(index,guard,changed,lock){
+function create(index,guard,changed,lock,parked){
     const seat=owners[index];
     let sock,timer,closed=false,raw='',sample=null,last=time(),poll=last;
     let slot=-1,arm=null,held=null,pending=null,note='',rev=0;
@@ -55,13 +55,20 @@ function create(index,guard,changed,lock){
         finish('Связь с Comfort потеряна',true);
         if(sock)sock.destroy();
     }
+    // Freeze the scope of each touch. A stop in traffic or a change to P
+    // must never turn a seat-only recall into a column movement.
+    const standing=()=>!!sample&&sample.parked&&parked();
+    function parkingLost(){
+        if((arm&&arm.full)||(held&&held.full))cancel();
+    }
     function reason(){
         if(closed)return note;
         if(!sample||time()-last>550)return 'Ждём ответ Comfort';
-        const {s,parked,ready}=sample;
+        const {s,ready}=sample;
         const why=guard();
         if(why)return why;
-        if(!parked)return 'Comfort не подтвердил стоянку';
+        if((held&&held.full||arm&&arm.full)&&!standing())return 'Нужны P и 0 км/ч';
+        if(s.seatMemory!==true)return 'Обновите Comfort до 0.6.14';
         if(s.failed!==null)return 'Проверьте привод';
         if(s.roomOut||s.pre.driver||s.pre.passenger)return 'Ожидается возврат кресла';
         if(!ready)return 'Нет данных положения';
@@ -82,6 +89,7 @@ function create(index,guard,changed,lock){
         const {auto,slots,s,both}=sample;
         if(kind==='save')return slot>=0;
         if(kind==='recall')return slot>=0&&target(slots[slot],!index,s.wheel);
+        if(!standing())return false;
         if(kind==='exit')return !auto;
         return kind==='auto'&&(auto||(both&&s.exit.driver&&s.exit.passenger));
     }
@@ -89,8 +97,9 @@ function create(index,guard,changed,lock){
         const why=reason(),s=sample&&sample.s;
         const message=held?(held.sent?'Отпустите для остановки':held.kind==='recall'?'Удерживайте для вызова':
             time()-held.start>=1200?'Отпустите для подтверждения':'Удерживайте 1,2 секунды'):'';
-        return {rev,slot,slots:sample?sample.slots.map(Boolean):[null,null,null],
-            wheel:!!(s&&!index&&s.wheel),auto:sample?sample.auto:null,
+        const full=held?held.full:arm?arm.full:standing();
+        return {rev,full,slot,slots:sample?sample.slots.map(Boolean):[null,null,null],
+            wheel:!!(s&&full&&!index&&s.wheel),auto:sample?sample.auto:null,
             exits:owners.map(k=>s?s.exit[k]:null),arm:arm&&arm.kind,
             save:allowed('save'),recall:allowed('recall'),exit:allowed('exit'),toggle:allowed('auto'),
             message:why||message||note||'Проверьте свободное место перед движением'};
@@ -102,14 +111,15 @@ function create(index,guard,changed,lock){
         else{
             const kind=id.slice(7);
             if(['save','exit','auto'].includes(kind)&&allowed(kind))
-                arm={kind,signature:signature(),at:time()};
+                arm={kind,full:standing(),signature:signature(),at:time()};
         }
     }
-    function press(key,revision){
-        if(held||revision!==rev)return false;
+    function press(key,revision,full){
+        if(held||revision!==rev||typeof full!=='boolean'||(full&&!standing())||
+            (arm&&arm.full!==full))return false;
         const kind=key==='hold-recall'&&!arm?'recall':key==='hold-confirm'&&arm?arm.kind:null;
         if(!kind||!allowed(kind)||(arm&&(arm.signature!==signature()||time()-arm.at>15000)))return false;
-        held={kind,start:time(),signature:signature(),sent:0,seen:false};
+        held={kind,full,start:time(),signature:signature(),sent:0,seen:false};
         note='';changed();return true;
     }
     function cancel(){
@@ -125,7 +135,7 @@ function create(index,guard,changed,lock){
             return cancel();
         // Changes to shared slots and door automation require an actual up event.
         const q=kind==='auto'?{op:'set',settings:{easyExit:!sample.auto}}:
-            kind==='exit'?{op:'exit',seat,save:true}:{op:'memory',seat,slot,save:true};
+            kind==='exit'?{op:'exit',seat,save:true}:{op:held.full?'memory':'seatMemory',seat,slot,save:true};
         pending={kind,at:time(),memory:JSON.stringify([slot,sample.slots[slot]]),auto:sample.auto,exit:sample.s.exit[seat]};
         lock.after=time()+2500;
         if(!write(q))return lost();
@@ -142,7 +152,7 @@ function create(index,guard,changed,lock){
             if(!dispatch||age<500||last<held.start+200)return;
             if(!allowed('recall'))return cancel();
             held.sent=time();
-            if(!write({op:'memory',seat,slot,save:false}))return lost();
+            if(!write({op:held.full?'memory':'seatMemory',seat,slot,save:false}))return lost();
             changed();
         }else if(time()-held.sent>=8000||(!held.seen&&time()-held.sent>=1100)){
             finish(held.seen?'Лимит времени · запрошен стоп':'Вызов не подтверждён',true);
@@ -156,6 +166,10 @@ function create(index,guard,changed,lock){
         sample=next;last=time();
         const s=sample.s;
         if(held&&held.sent){
+            if(ours(s)&&s.moving&&s.moving.seat==='wheel'&&(!held.full||!standing())){
+                lock.blocked=true;
+                return finish('Проверьте остановку руля',true);
+            }
             if(ours(s))held.seen=true;
             else if(s.job!==null||s.moving!==null||s.jobSeat!==null){
                 lock.blocked=true;
@@ -202,6 +216,6 @@ function create(index,guard,changed,lock){
         try{sock.end();const t=setTimeout(()=>sock.destroy(),250);sock.once('close',()=>clearTimeout(t));}
         catch(_){sock.destroy();}
     }
-    return {view,press,release,cancel,select,close};
+    return {view,press,release,cancel,select,close,parkingLost};
 }
 module.exports={create};

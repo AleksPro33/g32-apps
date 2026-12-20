@@ -133,7 +133,7 @@ function controlView(cv,text,hit,v){
     cv.sprite(v.index?'R':'L',sx,sy,'#e1ecff',1);
     if(p){
         const m='M'+(p.slot+1),who=v.index?'Пассажир':'Водитель';
-        const scope=p.wheel?'Кресло и рулевая колонка':'Положение кресла';
+        const scope=p.wheel?'Кресло и рулевая колонка':v.index?'Положение кресла':'Только кресло';
         const on=p.auto===null?'—':p.auto?'Вкл.':'Выкл.';
         if(p.arm){
             const save=p.arm==='save',auto=p.arm==='auto';
@@ -171,7 +171,7 @@ function controlView(cv,text,hit,v){
             });
             button('preset-exit',p.exits[v.index]?'Заменить позицию выхода':'Записать позицию выхода',986,226,555,68,p.exit);
             button('preset-auto',(p.auto?'Отключить':'Включить')+' авто для обоих',986,309,555,68,p.toggle);
-            center(p.auto?'Для записи отключите авто':p.exits.every(Boolean)?'Выход при открытии своей двери':'Для авто запишите обе позиции',1260,415,23,muted);
+            center(!p.full?(v.gear===true&&v.speed===true?'Ждём подтверждения P от Comfort':'Для выхода нужны P и 0 км/ч'):p.auto?'Для записи отключите авто':p.exits.every(Boolean)?'Выход при открытии своей двери':'Для авто запишите обе позиции',1260,415,23,muted);
         }
         center(p.message,1260,479,23,blue);
         return;

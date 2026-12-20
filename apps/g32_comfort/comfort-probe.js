@@ -44,7 +44,7 @@ function decode(line) {
     if (!object(msg) || !object(msg.state) || !object(msg.state.seats)) return {state:'invalid'};
     const s = msg.state.seats;
     if (s.moving || s.job) return {state:'busy'};
-    if (msg.state.parked !== true) return {state:'stationary'};
+    if (typeof msg.state.parked !== 'boolean') return {state:'invalid'};
     if (s.moving !== null || s.job !== null || ![s.axes,s.pos,s.hall,s.found].every(object))
         return {state:'invalid'};
     const sides = ['driver','passenger'].map(key => side(s,key));

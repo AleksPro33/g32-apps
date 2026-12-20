@@ -7,18 +7,15 @@ const {inspect}=require('./command-schema');
 // Session local to the current live control page. Discard all selections on exit.
 function create(signals,monitor,active,changed){
     let job=null;
-    const park=parking.monitor(signals,()=>ctl.cancel(),parking.time,true);
     const ctl=commands.create(signals,monitor,i=>!!job&&active(job.page)&&
-        (i%3===2)===(job.page===2)&&park.status().ready);
+        (i%3===2)===(job.page===2));
     function close(){
         job=null;
         ctl.arm(null);
-        park.stop();
     }
     function open(page){
         if(job||!active(page)||monitor.snapshot().checking)return;
         const j=job={page,at:parking.time(),message:'Сверяем каталог BMW',programs:[null,null]};
-        park.start();
         catalog((state,data)=>{
             if(job!==j||!active(page)||j.expired||parking.time()-j.at>8000)return;
             j.message=state==='ok'?'':'Не прочитан каталог MGU';
@@ -49,11 +46,11 @@ function create(signals,monitor,active,changed){
     }
     function view(snap){
         if(!job)return {enabled:false,allowed:[],hints:[],programs:[],options:[]};
-        const v=ctl.view(snap), p=park.status();
+        const v=ctl.view(snap);
         if(!job.profile&&parking.time()-job.at>8000&&job.message==='Сверяем каталог BMW'){
             job.expired=true;job.message='Каталог не ответил';
         }
-        const why=job.message||(!p.ready?(p.gear!==true?'Ожидаем P':p.speed!==true?'Ожидаем 0 км/ч':'Проверяем стоянку'):'');
+        const why=job.message;
         return Object.assign(v,{enabled:true,programs:[0,1].map(s=>program(s,snap)),
             options:[2,5].map(i=>job.profile&&job.profile[i]?job.profile[i].programs:[]),
             hints:[0,1].map(s=>{

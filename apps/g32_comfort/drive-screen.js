@@ -8,7 +8,10 @@ function create(ctx,probe,changed){
     let presets=null;
     const lock={blocked:false,after:0};
     const brake=()=>{contact=null;control.cancel();if(presets)presets.cancel();};
-    const park=parking.monitor(ctx.signals,brake,parking.time,true);
+    const park=parking.monitor(ctx.signals,()=>{
+        if(presets)presets.parkingLost();
+    },parking.time,true);
+    const parked=()=>park.status().ready===true;
     function base(){
         const ui=ctx.ui;
         if(!open||!focused||!ui.isVisible('MAIN')||!ui.hasFocus('MAIN'))return 'Экран не активен';
@@ -16,7 +19,6 @@ function create(ctx,probe,changed){
         if(lock.blocked)return 'Проверьте остановку кресла';
         if(parking.time()<lock.after)return 'Подождите несколько секунд';
         if(ctx.display.sheet||!ctx.display.own()||!ctx.display.active('MAIN'))return 'Нужен сенсорный экран';
-        if(!park.status().ready)return 'Нужны P и нулевая скорость';
         return '';
     }
     function presetGuard(){
@@ -45,14 +47,14 @@ function create(ctx,probe,changed){
     function select(id){
         brake();buttons=[];
         if(open&&id==='preset-open'&&!presets){
-            presets=require('./seat-presets').create(index,presetGuard,changed,lock);
+            presets=require('./seat-presets').create(index,presetGuard,changed,lock,parked);
             return;
         }
         if(presets){
             if(id==='preset-back'){presets.close();presets=null;return;}
             if(/^owner-[01]$/.test(id)){
                 presets.close();index=Number(id.slice(-1));
-                presets=require('./seat-presets').create(index,presetGuard,changed,lock);
+                presets=require('./seat-presets').create(index,presetGuard,changed,lock,parked);
                 return;
             }
             if(id==='manual-back')close();
@@ -84,7 +86,7 @@ function create(ctx,probe,changed){
             const t=buttons.find(inside);
             if(!t)return false;
             if(presets){
-                if(t.index===index&&presets.press(t.key,t.rev))contact=t;
+                if(t.index===index&&presets.press(t.key,t.rev,t.full))contact=t;
             }else if(t.index===index&&t.zone===zone&&view().enabled){
                 contact=t;
                 if(!control.press(index,drive.AXES[zone],t.key==='hold-plus'?1:-1))contact=null;
@@ -102,8 +104,8 @@ function create(ctx,probe,changed){
     }
     function bind(targets){
         const keys=presets?/^hold-(confirm|recall)$/:/^hold-(plus|minus)$/;
-        const rev=presets&&presets.view().rev;
-        buttons=targets.filter(t=>keys.test(t.key)).map(t=>Object.assign({index,zone,rev},t));
+        const p=presets&&presets.view();
+        buttons=targets.filter(t=>keys.test(t.key)).map(t=>Object.assign({index,zone,rev:p&&p.rev,full:p&&p.full},t));
     }
     if(ctx.onPanic)ctx.onPanic(on=>{panic=!!on;if(on)brake();changed();});
     if(ctx.ui.onFocus&&ctx.ui.hasFocus)ctx.ui.onFocus((name,on)=>{

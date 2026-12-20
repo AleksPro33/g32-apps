@@ -88,7 +88,7 @@ function create(options){
             if(!j.sent)return finish('busy',true);
             if(!s.moving||s.moving.seat!==j.seat||s.moving.axis!==j.axis)return finish('changed',true);
         }
-        if(parked!==true)return finish('unsafe');
+        if(typeof parked!=='boolean')return finish('invalid');
         if(s.failed!==null)return finish('fault');
         let values;
         try{values=side(s,j.seat);}catch(_){return finish('invalid');}
