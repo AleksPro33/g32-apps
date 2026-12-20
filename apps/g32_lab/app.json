@@ -1,8 +1,8 @@
 {
   "id": "g32_lab",
   "title": "G32 Lab",
-  "description": "Моя G32 · история двигателя, АКПП, сажевого фильтра, АКБ 12 В, климата и кресел. Локальный сбор по выбору владельца, отдельное чтение DDE и EGS на экране.",
-  "version": "0.4.0",
+  "description": "Подсветка кнопок · поиск сигналов MGU, 58g, цвета и режима климата с QR-отчётом. История шести систем и запись поездок.",
+  "version": "0.5.0",
   "autostart": true,
   "vendor": "custom",
   "loggingId": "G3LB",
@@ -14,6 +14,18 @@
     "mgu-inputgate": "1.1.0"
   },
   "signals": {
+    "de.bmw.infotainment.vehicle.Vehicle": {
+      "_optional": "Общий режим дня и ночи",
+      "statusDayNightChangeOver": "rs"
+    },
+    "de.bmw.infotainment.misc.ComfortFunctionIuK": {
+      "_optional": "Штатная схема подсветки салона",
+      "statusAmbientLightInteriorColour": "rs"
+    },
+    "de.bmw.body.interiorillumination.AmbientLight": {
+      "_optional": "Яркость декоративного освещения",
+      "brightnessAmbientLight": "rs"
+    },
     "de.bmw.infotainment.climate.Climate": {
       "_optional": "Подогрев четырёх мест и вентиляция передних кресел",
       "statusSeatHeatingDR": "rs",
@@ -116,6 +128,10 @@
         [
           "BTN_HEALTH",
           "Состояние"
+        ],
+        [
+          "BTN_LIGHTS",
+          "Подсветка"
         ],
         [
           "BTN_CYCLE",

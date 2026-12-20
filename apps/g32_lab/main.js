@@ -22,6 +22,7 @@ mgu.run({
         s.manualClosing=false;
         const usable=()=>shown&&ui.isVisible('MAIN')&&(!ui.hasFocus||ui.hasFocus('MAIN'))&&!s.panic;
         s.condition=require('./health-screen').create(ctx,trips,()=>s.page===5&&usable(),refresh);
+        s.lights=require('./button-light').create(ctx.signals,()=>s.page===6&&usable(),refresh,redraw);
         const connection=receiver.create(ctx.signals,(i,v,kind)=>{
             if(s.session&&usable())s.session.accept(i,v,kind,now());
         },(i,code)=>{
@@ -64,7 +65,9 @@ mgu.run({
             if(index!==0 && s.session)finish('stopped');
             s.condition.cancel();
             if(index===4)s.suite.start();else s.suite.stop();
+            if(s.page===6&&index!==6)s.lights.stop();
             s.page=index;s.detail=null;s.step=-1;
+            if(index===6)s.lights.start();
             if(index===1&&!s.cat)loadCatalog();
             refresh();
         }
@@ -120,6 +123,8 @@ mgu.run({
                     if(/^row[0-4]$/.test(key))s.detail=rows[s.offset+Number(key.slice(-1))]||null;
                     if(/^move-?\d+$/.test(key))s.offset=Math.max(0,Math.min(5*Math.floor(Math.max(0,rows.length-1)/5),s.offset+Number(key.slice(4))));
                 }
+            }else if(s.page===6){
+                s.lights.act(key);
             }else if(s.page===5){
                 if(key==='record'){s.sub=0;return page(3);}
                 s.condition.act(key);
@@ -161,6 +166,7 @@ mgu.run({
             refresh();
         }
         function suspend(reason){
+            s.lights.stop();
             s.condition.cancel();
             s.suite.stop();
             finish(reason);
@@ -168,7 +174,7 @@ mgu.run({
             revision++;targets=[];focus=-1;dirty=true;
         }
         ctx.onTab(page);
-        ['BTN_FIND','BTN_CATALOG','BTN_RECORDS','BTN_TRIPS','BTN_SUITE','BTN_HEALTH'].forEach((id,i)=>{
+        ['BTN_FIND','BTN_CATALOG','BTN_RECORDS','BTN_TRIPS','BTN_SUITE','BTN_HEALTH','BTN_LIGHTS'].forEach((id,i)=>{
             ui.onClick(id,()=>page(i));ctx.hideButton(id);
         });
         ui.onClick('BTN_CYCLE',()=>{if(targets.length)focus=(focus+1)%targets.length;redraw();});
@@ -189,6 +195,7 @@ mgu.run({
         ctx.onLayout(refresh);
         loop=ctx.loop('MAIN',5,()=>{
             if(!shown)return;
+            if(s.page===6&&usable())s.lights.start();
             const t=now();
             if(s.session){
                 const e=s.session;
@@ -209,7 +216,7 @@ mgu.run({
             targets=cv.own?[]:cv.targets;
             if(focus>=targets.length)focus=-1;
             if(focus>=0){const q=targets[focus];cv.strokeRoundRect(q.x,q.y,q.w,q.h,10,3,'#e1fbff');}
-            frame(cv,ctx.theme(),view.menu,s.page,[{text:'G32 Lab  0.4.0',color:'#60dfd4'},
+            frame(cv,ctx.theme(),view.menu,s.page,[{text:'G32 Lab  0.5.0',color:'#60dfd4'},
                 {text:s.session?'Проверка':trips.running()?'Запись включена':'Только чтение',color:s.session||trips.running()?'#ff9679':'#a2bbcf'}]);
             return ui.image('MAIN_GFX',cv);
         });

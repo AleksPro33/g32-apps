@@ -144,7 +144,7 @@ module.exports={
       "kind": "app",
       "name": "G32 Lab",
       "source": "G32",
-      "version": "0.4.0",
+      "version": "0.5.0",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"

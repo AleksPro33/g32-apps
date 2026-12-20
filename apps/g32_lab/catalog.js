@@ -84,33 +84,39 @@ function reason(err) {
     return 'error';
 }
 
-function load(signals, callback, io = fs) {
+function load(signals, callback, io = fs, parse = inspect) {
     let finished = false;
     function finish(state, text) {
         if (finished) return;
         finished = true;
-        const access = profile(signals);
+        const access = parse === inspect ? profile(signals) : null;
         let result;
         if (state === 'ok') {
-            try { result = inspect(JSON.parse(text), access); }
+            try { result = parse(JSON.parse(text), access); }
             catch (_) { result = {state: 'format'}; }
             state = result.state;
         }
         if (state !== 'ok') result = {state, interfaces: 0,rows:[]};
         callback(result);
     }
+    let stream;
     io.stat(PATH, (err, stat) => {
+        if (finished) return;
         if (err) return finish(reason(err));
         if (!stat.isFile() || stat.size <= 0) return finish('format');
         if (stat.size > MAX_BYTES) return finish('large');
         // Inclusive end permits one overflow byte if the file grows after stat.
-        const stream = io.createReadStream(PATH, {encoding: 'utf8', start: 0, end: MAX_BYTES});
+        stream = io.createReadStream(PATH, {encoding: 'utf8', start: 0, end: MAX_BYTES});
         let text = '';
         stream.on('error', error => finish(reason(error)));
         stream.on('data', chunk => { text += chunk; });
         stream.on('end', () => finish(stream.bytesRead > MAX_BYTES ? 'large' : 'ok', text));
         stream.on('close', () => finish('error'));
     });
+    return () => {
+        finished = true;
+        if (stream && stream.destroy) stream.destroy();
+    };
 }
 
-module.exports = {load};
+module.exports = {load, rights};
