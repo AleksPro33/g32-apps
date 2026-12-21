@@ -7,6 +7,6 @@ try {
     data.zoneHints=zones.filter((_,i)=>data.hints&(1<<i));
     console.log(JSON.stringify(data,null,2));
 } catch (_) {
-    console.error('Ожидается полный текст QR-отчёта Комфорт G32 0.6.0–0.11.0.');
+    console.error('Ожидается полный текст QR-отчёта Комфорт G32 0.6.0–0.11.1.');
     process.exitCode=1;
 }

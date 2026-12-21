@@ -114,18 +114,58 @@ function negative(){
         if(cause==='disconnect')s.destroy();
         if(cause==='malformed')s.emit('data','?\n');
         if(cause==='limit'){
-            for(let i=0;i<6;i++){b.advance(190);s.data(packet);}
-            assert(c.status().running);b.advance(60);assert(!c.status().running);
+            while(b.clock()<24999){b.advance(Math.min(100,24999-b.clock()));s.data(packet);}
+            assert(c.status().running);b.advance(1);assert(!c.status().running);
             assert.strictEqual(c.status().feedback.outcome,'limit');
         }
         b.advance(3000);assert(!c.status().running);assert(s.destroyed);
         const skip=['otherAxis','otherSeat','job','disconnect'].includes(cause);
         const q=jog(0,0,-1),get={op:'get'};
-        if(cause==='limit')assert.deepStrictEqual(s.frames,[q,get,q,get,q,get,q,get,stop]);
+        if(cause==='limit'){
+            const expected=[q];
+            for(let n=0;n<82;n++)expected.push(get,q);
+            assert.deepStrictEqual(s.frames,expected.concat(get,stop));
+        }
         else if(cause==='stale')assert.deepStrictEqual(s.frames,[q,get,stop]);
         else assert.deepStrictEqual(s.frames,skip?[q]:[q,stop],cause);
         assert.strictEqual(b.sockets.length,1);
     }
+}
+function continuousHoldBench(){
+    for(const guarded of [false,true])for(const event of ['up','lostUp','idle','timeout','cancel']){
+        const b=bench(),c=b.control,m=payload(),s=m.state.seats;
+        if(guarded)s.g32Guard=1;
+        assert(c.press(1,'SHV',1));
+        const sock=b.socket;
+        sock.data(m);b.advance(180);
+        s.moving={seat:'passenger',axis:'SHV'};
+        if(guarded)s.moving.phase='accepted';
+        // Release one millisecond before a renewal, or simulate a missing UP.
+        const end=event==='lostUp'?24999:6179;
+        while(b.clock()<end){
+            b.advance(Math.min(100,end-b.clock()));sock.data(m);
+        }
+        assert(c.status().running);
+        const moves=sock.frames.filter(f=>f.op==='jog');
+        assert.strictEqual(moves.length,1+Math.floor((end-180)/300));
+        for(const q of moves)assert.deepStrictEqual(q,jog(1,1,1));
+        if(event==='lostUp')b.advance(1);
+        if(event==='up')c.release();
+        if(event==='idle'){s.moving=null;sock.data(m);}
+        if(event==='timeout')b.advance(421);
+        if(event==='cancel')c.cancel();
+        assert(!c.status().running,event);
+        if(event==='lostUp')assert.strictEqual(c.status().feedback.outcome,'limit');
+        if(event==='timeout')assert(c.status().blocked);
+        const frames=sock.frames.slice();
+        assert.deepStrictEqual(frames[frames.length-1],stop);
+        assert.strictEqual(frames.filter(f=>f.op==='stop').length,1);
+        s.moving={seat:'passenger',axis:'SHV'};sock.data(m);
+        b.advance(32000);c.release();
+        assert.deepStrictEqual(sock.frames,frames);
+        assert.strictEqual(b.sockets.length,1);
+    }
+    console.log('Both protocols: long holds, release boundary, lost UP, idle, silence, cancellation and late packets OK');
 }
 function renewalBench(){
     const get={op:'get'};
@@ -262,7 +302,7 @@ async function uiBench(){
             const cv=new Canvas(1600,520).clear('#070e18');
             play(r.words(),cv);
             cv.fillRect(0,0,1600,36,'#18314f');
-            cv.text('СТЕНД   ·   КОМФОРТ G32   /   0.11.0',62,26,23,'#78caff',{font:'label',literal:true});
+            cv.text('СТЕНД   ·   КОМФОРТ G32   /   0.11.1',62,26,23,'#78caff',{font:'label',literal:true});
             cv.text('Имитатор Comfort    ·    Без автомобиля',1538,26,23,'#ffca87',{font:'label',literal:true,align:'right'});
             fs.writeFileSync(path.join(gallery,file+'.png'),cv.png());
         }
@@ -306,10 +346,15 @@ async function uiBench(){
         assert.deepStrictEqual(sock.frames,[jog(i,a,d)]);
         const active=payload();active.state.parked=msg.state.parked;
         active.state.seats.moving={seat:seats[i],axis:names[a]};
-        sock.data(active);
+        // Keep the original contact across the old 1200 ms limit.
+        for(let period=0;period<10;period++){
+            b.advance(180);sock.data(active);b.advance(120);
+        }
         if(d>0)render('hold-'+i+'-'+a);
         page.touch(3,t.x+20,t.y+20);
-        assert.deepStrictEqual(sock.frames,[jog(i,a,d),stop]);
+        const expectedFrames=[jog(i,a,d)];
+        for(let k=0;k<10;k++)expectedFrames.push({op:'get'},jog(i,a,d));
+        assert.deepStrictEqual(sock.frames,expectedFrames.concat(stop));
         assert(!page.view().enabled);
         n++;
     }
@@ -350,6 +395,7 @@ async function uiBench(){
 }
 if(require.main===module){
     negative();
+    continuousHoldBench();
     renewalBench();
     feedbackBench();
     uiBench().catch(e=>{console.error(e);process.exitCode=1;});

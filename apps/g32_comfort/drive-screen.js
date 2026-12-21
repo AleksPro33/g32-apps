@@ -40,7 +40,8 @@ function create(ctx,probe,changed){
         return base();
     }
     const control=drive.create({
-        guard:(s,a)=>s===index&&drive.AXES[zone]===a&&!reason(),
+        guard:(s,a)=>!!contact&&!presets&&contact.index===s&&contact.zone===zone&&
+            s===index&&drive.AXES[zone]===a&&!reason(),
         changed
     });
     function close(){

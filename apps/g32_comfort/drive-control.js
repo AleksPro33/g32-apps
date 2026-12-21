@@ -8,14 +8,17 @@ const SEATS=['driver','passenger'];
 const AXES=['SLV','SHV','LNV','SNV','KHV'];
 // IterioDev Seats 1.6.10 uses 300 ms jog/refresh intervals. A renewal
 // here also requires new matching evidence since the previous jog.
-const PREHOLD=180, FIRST=350, LIMIT=1200, QUIET=400, COOLDOWN=1500;
+const PREHOLD=180, FIRST=350, QUIET=400, COOLDOWN=1500;
+// Both Comfort versions end a drive after 25 s. Count from touch-down,
+// before the first jog, so a held button cannot renew past that deadline.
+const HOLD_MAX_MS=25000;
 const PERIOD=300, POLL_LEAD=120;
 const note={
     returning:'Ожидается возврат кресла',
     unsafe:'Проверка условий не пройдена', lost:'Нет связи с Comfort', busy:'Кресло занято',
     invalid:'Нет данных привода', fault:'Ошибка привода', changed:'Другая регулировка',
     timeout:'Нет ответа Comfort', stop:'Запрошена остановка', uncertain:'Остановка не подтверждена',
-    released:'Касание отменено', limit:'Лимит удержания', idle:'', wait:'Удерживайте кнопку',
+    released:'Касание отменено', limit:'Отпустите стрелку', idle:'', wait:'Удерживайте кнопку',
     sent:'Команда отправлена', active:'Команда принята блоком', waiting:'Ждём ответ блока кресла', legacy:'Команда в Comfort'
 };
 function create(options){
@@ -46,6 +49,7 @@ function create(options){
         if(!j)return;
         current=null;
         clearTimeout(j.timer);
+        clearTimeout(j.deadline);
         message=reason||'released';
         if(j.sent){
             after=clock()+COOLDOWN;
@@ -77,7 +81,7 @@ function create(options){
         try{safe=guard(j.index,j.axis)===true;}catch(_){/* guard unavailable */}
         if(!safe||now<j.start){finish('unsafe');return false;}
         if(!j.sent&&now-j.start>=FIRST){finish('timeout');return false;}
-        if(j.sent&&now-j.when>=LIMIT){finish('limit');return false;}
+        if(now-j.start>=HOLD_MAX_MS){finish('limit');return false;}
         if(j.sent&&now-j.last>=QUIET){finish('timeout');return false;}
         return true;
     }
@@ -95,7 +99,7 @@ function create(options){
         const t=clock();
         if(!j.sent&&t-j.start>=PREHOLD&&j.valid){
             if(!j.sock.writable||j.sock.destroyed)return finish('lost');
-            j.sent=true;j.when=t;j.last=t;j.renew=t+PERIOD;message='sent';
+            j.sent=true;j.last=t;j.renew=t+PERIOD;message='sent';
             j.payload={op:'jog',seat:j.seat,axis:j.axis,dir:j.dir};
             if(!send(j,j.payload))return;
             changed();
@@ -162,6 +166,8 @@ function create(options){
         if(![1,-1].includes(sign))return false;
         try{if(guard(index,axis)!==true)return false;}catch(_){return false;}
         const j=current={seat,index,axis,direction,dir:sign*direction,start:clock(),sent:false,valid:false};
+        // Independent of the repeat timer. Status packets cannot extend this gesture.
+        j.deadline=setTimeout(()=>{if(current===j)finish('limit');},HOLD_MAX_MS);
         feedback=null;message='wait';
         try{
             const socket=j.sock=open(SOCKET);
