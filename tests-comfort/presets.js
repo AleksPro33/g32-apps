@@ -193,3 +193,67 @@ const lost=bench();lost.click('preset-slot-0');lost.down('hold-recall');lost.adv
 lost.s.stationary=false;lost.reply();assert.deepStrictEqual(lost.logs.map(q=>q.op),['memory','stop']);lost.close();
 console.log('Road memory scope frozen, stale service, selector loss and door gates OK');
 console.log('Comfort presets: two seats, all slots, wheel, door modes, 26 interruptions OK');
+function modes(i,kind,back){
+    const b=bench(i),s=b.s;
+    Object.assign(s,{g32Room:1,roomRevision:5,roomOwned:false,passengerEmpty:true,
+        g32Exit:1,exitRevision:7,exitOwned:false,exitReady:{driver:true,passenger:true}});
+    if(kind==='room')s.roomOut=back;
+    else s.pre[b.key]=back;
+    b.reply();
+    return b;
+}
+for(const [i,kind] of [[0,'ride'],[1,'ride'],[1,'room']]){
+    const room=kind==='room',key='preset-'+kind,op=room?'roomG32':'exitG32',stop=room?'stopRoomG32':'stopExitG32';
+    const old=bench(i);
+    assert(!old.frame().some(t=>t.key===key));old.close();
+    for(const back of [false,true]){
+        const b=modes(i,kind,back);
+        b.frame(kind+'-'+i+(back?'-return':''));
+        b.click(key);b.frame(kind+'-'+i+(back?'-return':'')+'-hold');
+        const up=b.down('hold-confirm');b.advance(1120);assert(!b.logs.length);b.advance(120);
+        const expected={op,returning:back,revision:room?5:7};
+        if(!room)expected.seat=b.key;
+        assert.deepStrictEqual(b.logs,[expected]);
+        b.s.job=room?'gentleman':back?'back':'exit';b.s.jobSeat=b.key;
+        if(room){b.s.roomOwned=true;b.s.roomRevision++;b.s.roomOut=true;}
+        else{b.s.exitOwned=true;b.s.exitRevision++;b.s.pre[b.key]=true;b.s.exitReady[b.key]=false;}
+        b.s.moving={seat:i?b.key:'wheel',axis:i?'SLV':'LEN'};
+        b.reply();b.advance(1400);assert.deepStrictEqual(b.logs,[expected]);
+        up();b.advance(800);assert.deepStrictEqual(b.logs,[expected,{op:stop}]);b.close();
+    }
+    for(const cause of ['legacy','short','auto','busy','revision','direction','speed','blocked','stale','panic','slide','focus','invalid']){
+        const b=modes(i,kind,false);b.click(key);const up=b.down('hold-confirm');b.advance(520);
+        if(cause==='legacy')delete b.s.g32Guard;
+        if(cause==='auto')b.state.settings.easyExit=true;
+        if(cause==='busy')b.s.job='memory';
+        if(cause==='revision')b.s[room?'roomRevision':'exitRevision']++;
+        if(cause==='direction'){if(room)b.s.roomOut=true;else b.s.pre[b.key]=true;}
+        if(cause==='speed')b.s.stationary=false;
+        if(cause==='blocked'){if(room)b.s.passengerEmpty=null;else b.s.exitReady[b.key]=false;}
+        if(cause==='slide')b.page.touch(2,0,0);
+        if(typeof b[cause]==='function')b[cause]();
+        if(cause!=='short')b.advance(1400,cause!=='stale');
+        up();assert(!b.logs.length,cause);b.close();
+    }
+    for(const cause of ['fail','focus','panic','slide','stale','limit','foreign','close','fault','done','noAck','lose','speed','auto']){
+        const b=modes(i,kind,false);b.click(key);const up=b.down('hold-confirm');b.advance(1240);
+        if(cause!=='noAck'){
+            b.s.job=room?'gentleman':'exit';b.s.jobSeat=b.key;
+            b.s[room?'roomOwned':'exitOwned']=cause!=='foreign';b.reply();
+        }
+        if(cause==='done'){b.s.job=b.s.jobSeat=null;b.s[room?'roomOwned':'exitOwned']=false;b.reply();}
+        if(cause==='slide')b.page.touch(2,0,0);
+        if(cause==='fault'){b.s.stopUnconfirmed=true;b.reply();}
+        if(cause==='speed'){b.state.parked=false;b.reply();}
+        if(cause==='auto'){b.state.settings.easyExit=true;b.reply();}
+        if(typeof b[cause]==='function')b[cause]();
+        b.advance(cause==='limit'?8400:1600,cause!=='stale');up();
+        assert.deepStrictEqual(b.logs.map(q=>q.op),cause==='done'?[op]:[op,stop],cause);
+        b.close();
+    }
+}
+for(const empty of [null,false,1,undefined]){
+    const b=modes(1,'room',false);b.s.passengerEmpty=empty;b.reply();
+    assert(!b.frame(empty===null?'no-occupancy':null).some(t=>t.key==='preset-room'));b.close();
+}
+console.log('Held manual exit, return and passenger room: directions, ownership, stale/foreign replies and stops OK');

@@ -1,11 +1,13 @@
 'use strict';
 // Older services can show slots and disable automation. No local copy of saved positions
-// is persisted. Reads never start a job. Only this client's recall can request STOP.
+// is persisted. Reads never start a job. New moves have owner-specific stops.
 const net=require('net');
 const {SOCKET,side,AXES}=require('./comfort-probe');
 const {time}=require('./parking');
 const owners=['driver','passenger'];
 const primary=['SLV','SHV','LNV','SNV','KHV'];
+const guarded=kind=>kind==='room'||kind==='ride';
+const revisionOk=n=>Number.isSafeInteger(n)&&n>=0;
 const validCounter=n=>Number.isInteger(n)&&n>=8192&&n<=57344;
 const object=o=>!!o&&typeof o==='object'&&!Array.isArray(o);
 function available(s,key){
@@ -45,10 +47,11 @@ function create(index,guard,changed,lock,parked){
     }
     function finish(msg,stop){
         const running=held&&held.sent;
+        const op=held&&held.kind==='room'?'stopRoomG32':held&&held.kind==='ride'?'stopExitG32':'stop';
         arm=held=null;rev++;
         if(running){
             lock.after=time()+1500;
-            if(stop&&!write({op:'stop'})){lock.blocked=true;msg='Проверьте остановку кресла';}
+            if(stop&&!write({op})){lock.blocked=true;msg='Проверьте остановку кресла';}
         }
         note=msg;changed();
     }
@@ -66,6 +69,29 @@ function create(index,guard,changed,lock,parked){
     function parkingLost(){
         if((arm&&arm.full)||(held&&held.full))cancel();
     }
+    // Neither a delayed touch nor an unsolicited status change may turn an
+    // outbound request into a return. Only the server can accept a revision.
+    function moveReason(kind,s){
+        const room=kind==='room',active=held&&held.sent&&held.kind===kind;
+        const version=room?s.roomRevision:s.exitRevision;
+        if(!standing())return 'Нужны P и 0 км/ч';
+        if(sample.legacy||(room?s.g32Room:s.g32Exit)!==1||!revisionOk(version)||
+            typeof (room?s.roomOwned:s.exitOwned)!=='boolean')return 'Нужна служба Comfort 0.6.17';
+        if(sample.auto)return 'Сначала отключите автовыход';
+        if(!active&&(room?s.roomOwned:s.exitOwned))return 'Дождитесь остановки';
+        if(room){
+            if(!index||s.pre.driver||s.pre.passenger)return 'Сначала верните кресло';
+            if(s.occupancySchema===false)return 'MGU не подтвердил тип датчика';
+            if(s.passengerEmpty!==true)return s.passengerEmpty===false?'Кресло занято':'Нет свежих данных о занятости';
+        }else{
+            if(s.roomOut)return 'Сначала верните кресло пассажира';
+            if(!active){
+                if(!s.pre[seat]&&!s.exit[seat])return 'Сначала запишите позицию выхода';
+                if(!s.exitReady||s.exitReady[seat]!==true)return s.pre[seat]?'Проверьте дверь, зажигание и посадку':'Служба не готова к перемещению';
+            }
+        }
+        return '';
+    }
     function reason(kind){
         kind=kind||(held||arm||{}).kind;
         if(closed)return note;
@@ -77,7 +103,10 @@ function create(index,guard,changed,lock,parked){
         if((held&&held.full||arm&&arm.full)&&!standing())return 'Нужны P и 0 км/ч';
         if(s.stopUnconfirmed)return 'Остановка не подтверждена';
         if(s.failed!==null)return 'Проверьте привод';
-        if(s.roomOut||s.pre.driver||s.pre.passenger)return 'Ожидается возврат кресла';
+        if(guarded(kind)){
+            const denied=moveReason(kind,s);
+            if(denied)return denied;
+        }else if(s.roomOut||s.pre.driver||s.pre.passenger)return 'Ожидается возврат кресла';
         if(!ready)return 'Нет данных положения';
         if(s.job!==null||s.moving!==null||s.jobSeat!==null){
             if(!(held&&held.sent&&ours(s)))return 'Занято другой регулировкой';
@@ -85,11 +114,26 @@ function create(index,guard,changed,lock,parked){
         return '';
     }
     function ours(s){
+        if(held.kind==='room')return s.roomOwned===true&&s.job==='gentleman'&&s.jobSeat==='passenger'&&
+            (s.moving===null||s.moving.seat==='passenger');
+        if(held.kind==='ride')return s.exitOwned===true&&s.job===(held.returning?'back':'exit')&&
+            s.jobSeat===seat&&(s.moving===null||s.moving.seat===seat||(!index&&s.moving.seat==='wheel'));
         return s.job==='memory'&&s.jobSeat===seat&&
             (!s.moving||s.moving.seat===seat||(index===0&&s.moving.seat==='wheel'));
     }
     function signature(){
-        return JSON.stringify([slot,sample.slots[slot],sample.s.exit,sample.auto,sample.s.wheel]);
+        return JSON.stringify([slot,sample.slots[slot],sample.s.exit,sample.s.exitPositions,sample.auto,sample.s.wheel]);
+    }
+    function direction(kind){
+        const s=sample.s;
+        return kind==='room'?s.roomOut:s.pre[seat];
+    }
+    function unchanged(action){
+        if(action.signature!==signature())return false;
+        if(!guarded(action.kind)||action.sent)return true;
+        const s=sample.s;
+        return action.returning===direction(action.kind)&&
+            action.revision===(action.kind==='room'?s.roomRevision:s.exitRevision);
     }
     function memoryOp(full){
         if(!sample)return null;
@@ -107,19 +151,23 @@ function create(index,guard,changed,lock,parked){
         // Old services do not protect all automatic moves.
         // Leave existing settings alone unless the user explicitly turns auto off.
         if(sample.legacy)return kind==='auto'&&auto;
+        if(guarded(kind))return true;
         if(kind==='exit')return !auto;
         return kind==='auto'&&(auto||(both&&s.exit.driver&&s.exit.passenger));
     }
     function view(){
         const why=reason(),s=sample&&sample.s;
-        const message=held?(held.sent?'Отпустите для остановки':held.kind==='recall'?'Удерживайте для вызова':
+        const message=held?(held.sent?'Отпустите для остановки':held.kind==='recall'||guarded(held.kind)?'Удерживайте для вызова':
             time()-held.start>=1200?'Отпустите для подтверждения':'Удерживайте 1,2 секунды'):'';
         const full=held?held.full:arm?arm.full:standing();
         return {rev,full,legacy:!!(sample&&sample.legacy),slot,slots:sample?sample.slots.map(Boolean):[null,null,null],
             wheel:!!(s&&full&&!index&&s.wheel),auto:sample?sample.auto:null,
             exits:owners.map(k=>s?s.exit[k]:null),arm:arm&&arm.kind,
+            room:allowed('room'),ride:allowed('ride'),roomOut:!!(s&&s.roomOut),away:!!(s&&s.pre[seat]),
+            returning:arm&&arm.returning,roomHint:index?reason('room'):'',
+            moveHint:reason('ride'),
             save:allowed('save'),recall:allowed('recall'),exit:allowed('exit'),toggle:allowed('auto'),
-            message:why||message||note||(sample&&sample.legacy?'Для автоматики нужен Comfort 0.6.15':
+            message:why||message||note||(sample&&sample.legacy?'Память и авто — с Comfort 0.6.15':
                 !full?'Нужны P и 0 км/ч':'Проверьте свободное место перед движением')};
     }
     function select(id){
@@ -128,8 +176,13 @@ function create(index,guard,changed,lock,parked){
         if(/^preset-slot-[012]$/.test(id))slot=Number(id.slice(-1));
         else{
             const kind=id.slice(7);
-            if(['save','exit','auto'].includes(kind)&&allowed(kind))
+            if(['save','exit','auto','room','ride'].includes(kind)&&allowed(kind)){
                 arm={kind,full:standing(),signature:signature(),at:time()};
+                if(guarded(kind)){
+                    arm.returning=direction(kind);
+                    arm.revision=kind==='room'?sample.s.roomRevision:sample.s.exitRevision;
+                }
+            }
         }
     }
     function press(key,revision,full){
@@ -137,36 +190,56 @@ function create(index,guard,changed,lock,parked){
             (arm&&arm.full!==full))return false;
         const kind=key==='hold-recall'&&!arm?'recall':key==='hold-confirm'&&arm?arm.kind:null;
         if((kind==='save'||kind==='recall')&&!memoryOp(full))return false;
-        if(!kind||!allowed(kind)||(arm&&(arm.signature!==signature()||time()-arm.at>15000)))return false;
+        if(!kind||!allowed(kind)||(arm&&(!unchanged(arm)||time()-arm.at>15000)))return false;
         held={kind,full,start:time(),signature:signature(),sent:0,seen:false};
+        if(guarded(kind)){
+            held.returning=arm.returning;
+            held.revision=arm.revision;
+        }
         note='';changed();return true;
     }
     function cancel(){
         if(arm||held)finish(held&&held.sent?'Запрошена остановка':'Отменено',true);
     }
     function valid(){
-        return !reason()&&held.signature===signature()&&time()>=held.start;
+        return !reason()&&unchanged(held)&&time()>=held.start;
     }
     function release(){
         if(!held)return;
         const kind=held.kind,age=time()-held.start;
-        if(kind==='recall'||!arm||time()-arm.at>15000||age<1200||age>5000||!valid()||!allowed(kind)||last<held.start+500)
+        if(guarded(kind)||kind==='recall'||!arm||time()-arm.at>15000||age<1200||age>5000||!valid()||!allowed(kind)||last<held.start+500)
             return cancel();
         // Changes to shared slots and door automation require an actual up event.
         const op=memoryOp(held.full);
         if(kind==='save'&&!op)return cancel();
         const q=kind==='auto'?{op:'set',settings:{easyExit:!sample.auto}}:
             kind==='exit'?{op:'exit',seat,save:true}:{op,seat,slot,save:true};
-        pending={kind,at:time(),memory:JSON.stringify([slot,sample.slots[slot]]),auto:sample.auto,exit:sample.s.exit[seat]};
+        pending={kind,at:time(),memory:JSON.stringify([slot,sample.slots[slot]]),auto:sample.auto,exit:sample.s.exit[seat],
+            position:JSON.stringify(sample.s.exitPositions&&sample.s.exitPositions[seat])};
         lock.after=time()+2500;
         if(!write(q))return lost();
         finish('Запрос отправлен',false);
     }
     function check(dispatch){
-        if(arm&&(time()-arm.at>15000||reason()||arm.signature!==signature()))return cancel();
+        if(arm&&!(held&&held.sent)&&(time()-arm.at>15000||reason()||!unchanged(arm)))return cancel();
         if(!held)return;
         if(!valid())return cancel();
         const age=time()-held.start;
+        if(guarded(held.kind)){
+            if(!held.sent){
+                if(age>1800)return cancel();
+                if(!dispatch||age<1200||last<held.start+800)return;
+                if(!allowed(held.kind))return cancel();
+                const q={op:held.kind==='room'?'roomG32':'exitG32',returning:held.returning,revision:held.revision};
+                if(held.kind==='ride')q.seat=seat;
+                held.sent=time();
+                if(!write(q))return lost();
+                changed();
+            }else if(time()-held.sent>=8000||(!held.seen&&time()-held.sent>=1100)){
+                finish('Проверьте положение кресла',true);
+            }
+            return;
+        }
         if(held.kind!=='recall'){if(age>5000)cancel();return;}
         if(!held.sent){
             if(age>1000)return cancel();
@@ -185,10 +258,14 @@ function create(index,guard,changed,lock,parked){
         try{next=read(JSON.parse(line).state,seat);}catch(_){return lost();}
         if(sample&&sample.legacy!==next.legacy)return lost();
         if(sample&&(JSON.stringify(sample.slots)!==JSON.stringify(next.slots)||
-            sample.auto!==next.auto||JSON.stringify(sample.s.exit)!==JSON.stringify(next.s.exit)))rev++;
+            sample.auto!==next.auto||JSON.stringify(sample.s.exit)!==JSON.stringify(next.s.exit)||
+            sample.s.roomOut!==next.s.roomOut||sample.s.pre[seat]!==next.s.pre[seat]||
+            sample.s.roomRevision!==next.s.roomRevision||sample.s.exitRevision!==next.s.exitRevision))rev++;
         sample=next;last=time();
         const s=sample.s;
         if(held&&held.sent){
+            if(guarded(held.kind)&&(s.failed!==null||s.stopUnconfirmed||!standing()||sample.auto||
+                (held.kind==='room'&&s.passengerEmpty!==true)))return finish('Проверьте остановку кресла',true);
             if(ours(s)&&s.moving&&s.moving.seat==='wheel'&&(!held.full||!standing())){
                 lock.blocked=true;
                 return finish('Проверьте остановку руля',true);
@@ -196,12 +273,13 @@ function create(index,guard,changed,lock,parked){
             if(ours(s))held.seen=true;
             else if(s.job!==null||s.moving!==null||s.jobSeat!==null){
                 lock.blocked=true;
-                return finish('Другая регулировка',false);
+                return finish('Другая регулировка',guarded(held.kind));
             }else if(held.seen)return finish('Проверьте положение',false);
         }
         if(pending){
             const ok=pending.kind==='auto'?sample.auto!==pending.auto:
-                pending.kind==='exit'?!pending.exit&&s.exit[seat]:
+                pending.kind==='exit'?s.exit[seat]&&(!pending.exit||(s.exitPositions&&target(s.exitPositions[seat],!index,s.wheel)&&
+                    JSON.stringify(s.exitPositions[seat])!==pending.position)):
                 target(sample.slots[slot],!index,s.wheel)&&
                 JSON.stringify([slot,sample.slots[slot]])!==pending.memory;
             if(ok){note='Данные Comfort обновлены';pending=null;}

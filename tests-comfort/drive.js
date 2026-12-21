@@ -302,7 +302,7 @@ async function uiBench(){
             const cv=new Canvas(1600,520).clear('#070e18');
             play(r.words(),cv);
             cv.fillRect(0,0,1600,36,'#18314f');
-            cv.text('СТЕНД   ·   КОМФОРТ G32   /   0.11.2',62,26,23,'#78caff',{font:'label',literal:true});
+            cv.text('СТЕНД   ·   КОМФОРТ G32   /   0.12.0',62,26,23,'#78caff',{font:'label',literal:true});
             cv.text('Имитатор Comfort    ·    Без автомобиля',1538,26,23,'#ffca87',{font:'label',literal:true,align:'right'});
             fs.writeFileSync(path.join(gallery,file+'.png'),cv.png());
         }

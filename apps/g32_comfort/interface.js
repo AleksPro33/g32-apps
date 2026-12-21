@@ -9,6 +9,35 @@ pages.forEach((f,i)=>{
     f.cacheKey='g32-native-020';
     f.id=atlasId(f,f.family);
 });
+// Use the original texture for graphite trim and metal. The upholstery pass
+// shares its UVs so the stitching follows the seat through every demo pose.
+function leatherLayer(source){
+    const [left,top,w,h]=source.glyphs[76], right=source.glyphs[82][0];
+    const atlasW=right+w+2,atlasH=top+h+2;
+    const layer={atlasW,atlasH,size:source.size,alpha:Buffer.alloc(atlasW*atlasH),
+        family:'g32-leather',cacheKey:'beige-1'};
+    // Lower seam of the cushion in the 318 x 424 driver projection.
+    const seam=[[0,300],[29,299],[36,296],[43,298],[55,308],[62,329],
+        [68,335],[118,363],[128,373],[135,388],[142,399],[150,403],
+        [167,405],[187,403],[215,398],[245,391],[269,385],[289,377],[318,355]];
+    const tone=[];
+    for(let i=0;i<256;i++)tone.push(Math.round(244*(1-Math.exp(-i/70))));
+    for(let x=0,j=1;x<w;x++){
+        if(x>seam[j][0])j++;
+        const [u,v]=seam[j-1],[a,b]=seam[j];
+        const limit=v+(b-v)*(x-u)/(a-u);
+        for(let y=0;y<limit;y++){
+            if((x>=56&&x<=64&&y>=82&&y<=92)||(x>=109&&x<=116&&y>=85&&y<=93))continue;
+            const light=source.alpha[(top+y)*source.atlasW+left+x];
+            const opacity=Math.round(tone[light]*Math.min(1,limit-y));
+            const row=(top+y)*atlasW;
+            layer.alpha[row+left+x]=layer.alpha[row+right+w-1-x]=opacity;
+        }
+    }
+    layer.id=atlasId(layer,layer.family);
+    return layer;
+}
+const leather=leatherLayer(pages[0]);
 function fit(cv,s,size,w){
     const len=v=>cv.textWidth(v,size,{font:'label',literal:true});
     if(len(s)<=w)return s;
@@ -19,9 +48,10 @@ function fit(cv,s,size,w){
 // Both drawing and focus rectangles use the same transform.
 function surface(r,time){
     const k=.915, X=x=>68+k*x,Y=y=>40+k*y;
-    function sprite(key,x,y,color,scale,side,patches){
-        const f=pages[side===undefined?0:1+side];
-        const g=f.glyphs[side===undefined?key.charCodeAt(0):key];
+    function sprite(key,x,y,color,scale,side,patches,overlay){
+        const page=pages[side===undefined?0:1+side];
+        const f=overlay||page;
+        const g=page.glyphs[side===undefined?key.charCodeAt(0):key];
         const d=side===undefined?1:2;
         const count=patches?patches.length:1;
         r._grow(4+8*count);
@@ -36,6 +66,8 @@ function surface(r,time){
         if(!patches)quad(0,0,g[2]*scale*d,g[3]*scale*d,0,0,g[2]*d,g[3]*d);
         else for(const p of patches)quad(...p);
         r.n=i;
+        if(!overlay&&side===undefined&&(key==='L'||key==='R'))
+            sprite(key,x,y,'#ffe0b6',scale,side,patches,leather);
     }
     return {
         sprite,time,
@@ -135,7 +167,21 @@ function controlView(cv,text,hit,v){
         const m='M'+(p.slot+1),who=v.index?'Пассажир':'Водитель';
         const scope=p.legacy&&!v.index&&!p.full?'Нужны P и 0 км/ч':p.wheel?'Кресло и рулевая колонка':v.index?'Положение кресла':'Только кресло';
         const on=p.auto===null?'—':p.auto?'Вкл.':'Выкл.';
-        if(p.arm){
+        if(p.arm==='room'||p.arm==='ride'){
+            const room=p.arm==='room', returning=p.returning;
+            const action=returning?'Вернуть кресло':room?'Освободить место':'В позицию выхода';
+            center(room?'Джентльмен':'Лёгкий выход',280,128,34,white);
+            center(who,280,174,27,blue);
+            center(room?'Кресло пассажира должно быть пустым':scope,280,238,23,amber);
+            center('Проверьте пространство перед креслом',280,288,23,white);
+            center('и за ним по всей длине хода.',280,322,23,white);
+            center('Не оставляйте детей рядом.',280,378,23,amber);
+            center(action,1260,122,32,white);
+            center('Удерживайте пальцем. Старт через 1,2 с.',1260,164,23,muted);
+            center('Для остановки отпустите кнопку.',1260,199,23,white);
+            button('hold-confirm',action,985,228,555,91,room?p.room:p.ride,true);
+            button('preset-cancel','Отменить',985,342,555,68,true);
+        }else if(p.arm){
             const save=p.arm==='save',auto=p.arm==='auto';
             const occupied=save?p.slots[p.slot]:p.exits[v.index];
             const action=auto?(p.auto?'Отключить':'Включить')+' авто для обоих':
@@ -143,7 +189,7 @@ function controlView(cv,text,hit,v){
             center(auto?'Оба кресла':who,280,136,35,white);
             center(auto?'Лёгкий выход':scope,280,185,28,blue);
             center(auto?'При открытии своей двери':occupied?'Старая позиция будет потеряна':'Запись текущей позиции',280,252,25,amber);
-            center(auto?(p.auto?'Начатый возврат может продолжиться':'Возможно движение кресел и руля'):'Общая память с «Сиденьями»',280,293,23,muted);
+            center(auto?(p.auto?'Начатый возврат может продолжиться':'Возможно движение кресел и руля'):'Позицию хранит служба Comfort',280,293,23,muted);
             center('Подтверждение',1260,140,34,white);
             center('Удерживайте 1,2 с и отпустите',1260,192,25,muted);
             button('hold-confirm',action,985,228,555,91,auto?p.toggle:save?p.save:p.exit,true);
@@ -159,9 +205,15 @@ function controlView(cv,text,hit,v){
                 center(used===null?'—':used?'Занято':'Свободно',x+78,219,22,used?green:muted);
                 hit('preset-slot-'+i,'M'+(i+1),x,143,156,98,sel);
             });
-            button('hold-recall',p.slot<0?'Вызвать · удерживать':'Вызвать '+m+' · удерживать',40,268,496,74,p.recall);
-            button('preset-save',p.slot<0?'Записать позицию':p.slots[p.slot]?'Заменить '+m:'Записать в '+m,40,360,496,65,p.save);
-            center('Память общая с «Сиденьями»',288,481,22,muted);
+            button('hold-recall',p.slot<0?'Вызвать · удерживать':'Вызвать '+m+' · удерживать',40,255,496,60,p.recall);
+            button('preset-save',p.slot<0?'Записать позицию':p.slots[p.slot]?'Заменить '+m:'Записать в '+m,40,325,496,59,p.save);
+            if(v.index){
+                button('preset-room',p.roomOut?'Джентльмен · вернуть':'Джентльмен',40,394,496,59,p.room);
+                center(p.roomHint||'Только для пустого кресла',288,488,22,p.room?muted:amber);
+            }else{
+                center('Позиции хранит служба Comfort',288,434,22,muted);
+                center('«Джентльмен» на вкладке пассажира',288,473,22,muted);
+            }
             text('Лёгкий выход',990,117,32,white);
             text('Авто · '+on,1537,116,26,p.auto?green:muted,'right');
             p.exits.forEach((stored,i)=>{
@@ -169,12 +221,12 @@ function controlView(cv,text,hit,v){
                 text(i?'Пассажир':'Водитель',991,y,25,i===v.index?white:muted);
                 text(stored===null?'—':stored?'Сохранено':'Нет позиции',1537,y,24,stored?green:muted,'right');
             });
-            button('preset-exit',p.exits[v.index]?'Заменить позицию выхода':'Записать позицию выхода',986,226,555,68,p.exit);
-            button('preset-auto',(p.auto?'Отключить':'Включить')+' авто для обоих',986,309,555,68,p.toggle);
-            if(p.legacy)center(p.auto?'Автоматика службы «Сиденья»':'Настройка выхода недоступна',1260,415,23,muted);
-            else center(!p.full?(v.gear===true&&v.speed===true?'Ждём подтверждения P от Comfort':'Для выхода нужны P и 0 км/ч'):p.auto?'Для записи отключите авто':p.exits.every(Boolean)?'Выход при открытии своей двери':'Для авто запишите обе позиции',1260,415,23,muted);
+            button('preset-exit',p.exits[v.index]?'Заменить позицию выхода':'Записать позицию выхода',986,216,555,58,p.exit);
+            button('preset-auto',(p.auto?'Отключить':'Включить')+' авто для обоих',986,283,555,58,p.toggle);
+            button('preset-ride',p.away?'Вернуть кресло':'В позицию выхода',986,350,555,58,p.ride);
+            center(p.moveHint||'Ручной вызов при удержании',1260,441,22,p.ride?muted:amber);
         }
-        center(p.message,1260,479,23,blue);
+        center(p.message,1260,486,22,blue);
         return;
     }
     cv.sprite(items[v.zone][1],sx,sy,'#33bcff',1,v.index);

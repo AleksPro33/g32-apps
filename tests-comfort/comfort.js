@@ -47,6 +47,16 @@ function verify(){
     now+=59999;assert.strictEqual(client.snapshot().age,59);
     now++;assert.strictEqual(client.snapshot().state,'expired');
     assert(!client.snapshot().sides);
+    assert.strictEqual(a.support,'basic');
+    for(const [empty,result] of [[true,'empty'],[false,'occupied'],[null,'unknown'],[1,'unknown']]){
+        const v=sample();
+        Object.assign(v.state.seats,{g32Guard:1,seatMemory:true,stationary:true,stopUnconfirmed:false});
+        assert.strictEqual(reply(v).support,'memory');
+        Object.assign(v.state.seats,{g32Exit:1,g32Room:1,passengerEmpty:empty});
+        assert.strictEqual(reply(v).support,result);
+        v.state.seats.occupancySchema=false;
+        assert.strictEqual(reply(v).support,'schema');
+    }
     for(const text of ['?','{}','null','x'.repeat(65537),'{"state":{"seats":[]}}']){
         assert.strictEqual(reply(text).state,'invalid');
     }

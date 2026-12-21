@@ -58,7 +58,10 @@ function decode(line) {
     const sides = ['driver','passenger'].map(key => side(s,key));
     if (sides.every(d => d.state === 'invalid')) return {state:'invalid'};
     const inhibit=s.failed||s.stopUnconfirmed?'fault':s.roomOut||(s.pre&&(s.pre.driver||s.pre.passenger))?'returning':null;
-    return {state:'snapshot',sides,inhibit,wheel:s.wheel === true,
+    const memory=s.g32Guard===1&&s.seatMemory===true&&typeof s.stationary==='boolean'&&typeof s.stopUnconfirmed==='boolean';
+    const support=!memory?'basic':s.g32Exit!==1||s.g32Room!==1?'memory':
+        s.occupancySchema===false?'schema':typeof s.passengerEmpty!=='boolean'?'unknown':s.passengerEmpty?'empty':'occupied';
+    return {state:'snapshot',sides,inhibit,support,wheel:s.wheel === true,
         exitInfo:!!s.exit && (typeof s.exit.driver === 'boolean' || typeof s.exit.passenger === 'boolean')};
 }
 function failure(e) {
