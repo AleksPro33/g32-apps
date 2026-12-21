@@ -19,7 +19,7 @@ module.exports={
       "kind": "app",
       "name": "Ошибки",
       "source": "G32",
-      "version": "2.15.12",
+      "version": "2.15.13",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"
@@ -30,7 +30,7 @@ module.exports={
       "kind": "app",
       "name": "Параметры",
       "source": "G32",
-      "version": "1.2.23",
+      "version": "1.2.24",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"
@@ -52,7 +52,7 @@ module.exports={
       "kind": "app",
       "name": "Прогрев",
       "source": "G32",
-      "version": "1.12.15",
+      "version": "1.12.16",
       "requires": {
         "idrive7-renderd": "2.1.15"
       }
@@ -73,7 +73,7 @@ module.exports={
       "kind": "app",
       "name": "Сажевый фильтр",
       "source": "G32",
-      "version": "0.1.80",
+      "version": "0.1.81",
       "requires": {
         "idrive7-renderd": "2.1.19",
         "mgu-inputgate": "1.2.1",
@@ -144,7 +144,7 @@ module.exports={
       "kind": "app",
       "name": "G32 Lab",
       "source": "G32",
-      "version": "0.6.2",
+      "version": "0.6.3",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"
@@ -155,7 +155,7 @@ module.exports={
       "kind": "app",
       "name": "Комфорт G32",
       "source": "G32",
-      "version": "0.11.1",
+      "version": "0.11.2",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"
