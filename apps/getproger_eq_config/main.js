@@ -11,6 +11,7 @@ const Pictures = require('./pictures');
 const Observed = require('./observed-controls');
 const Studio = require('./studio');
 const {Diagnostic} = require('./debug');
+const BMW = require('./bmw');
 const EQ = M.controls, ALL = Studio.keys;
 const REFRESH = 5000, EXPIRE = 15000;
 const mode = (v) => v === 'stereo' ? 'stereo' : 'extended';
@@ -19,29 +20,37 @@ mgu.run({ start(ctx) {
     const {ui, settings, log} = ctx;
     if (ctx.display) ctx.display.theme=()=>view.palette(ctx.theme());
     const audio = new Audio(ctx.signals, log), legacy = new Storage(ctx.dataDir, log);
-    let profiles, memory, toneMemory;
+    let profiles, memory, toneMemory, history;
+    try { history = new BMW.History(ctx.dataDir); } catch (e) { log.warn(String(e)); }
     try { toneMemory = new Studio.Memory(ctx.dataDir, true); } catch (e) { log.warn(String(e)); }
     try { memory = new Studio.Memory(ctx.dataDir); } catch (e) { log.warn(String(e)); }
     try { profiles = new ProfileStore(ctx.dataDir); } catch (e) { log.warn(String(e)); }
     const bindings = Object.assign({}, Observed.bindings(), legacy.state.bindings);
+    // A previous manual EQ mapping must never send a normalized value to the profile selector.
+    const conflict = Object.keys(bindings).some(id=>bindings[id].id==='sink:1:37');
     const names = M.names.filter((n) => n !== 'Settings');
     const s = {audioType: mode(settings.get('audioType')), names, profiles: !!profiles,
         tab: 'Studio', voiced: false, page: 0, arm: null, slots: memory && memory.slots, editing: null, targets: [],
         toneSlots: toneMemory && toneMemory.slots, surroundReason: '', current: {}, ticks: {}, draft: {}, base: {}, errors: 0, age: null, writing: false,
-        reading: false, note: '', error: false, blocking: !!legacy.error};
+        bmw:null, choice:null, previous:null, history:!!history,
+        reading: false, note: '', error: false, blocking: !!legacy.error || conflict};
     if (s.audioType === 'stereo') s.tab = 'Scene';
     let loop, stamp = null, last = null, serial = 0, drag = null, eventTimer, panic = false;
     const visible = () => ui.isVisible('MAIN') && (!ui.hasFocus || ui.hasFocus('MAIN')) &&
         !panic && !(ctx.display && ctx.display.sheet);
     const kick = () => { if (loop) loop.kick(); };
-    const note = (text, error) => { s.note = text; s.error = !!error; kick(); };
+    const note = (text, error, confirmed) => {
+        s.note = text; s.error = !!error; s.confirmed=confirmed; kick();
+    };
     const age = () => stamp === null ? Infinity : Date.now() - stamp;
     const fresh = () => age() >= 0 && age() < EXPIRE;
     const editable = () => !s.diag && visible() && fresh() && !s.writing && !s.blocking;
     function discard() {
+        s.choice=null;
         s.draft = {}; s.base = {}; s.arm = null; s.editing = null; drag = null;
     }
     function invalidate() {
+        s.bmw=null; s.previous=null;
         stamp = null; s.current = {}; s.ticks = {}; s.surroundReason = ''; discard();
     }
     function accept(shot, started) {
@@ -75,6 +84,9 @@ mgu.run({ start(ctx) {
             throw Object.assign(Error('Нет свежих данных аудиосистемы'), {surroundReason:s.surroundReason});
         if (Date.now() < started || Date.now() - started >= EXPIRE)
             throw Error('Нет свежих данных аудиосистемы');
+        s.bmw=BMW.inspect(points);
+        if(BMW.valid(s.confirmed) && (!s.bmw || s.bmw.id!==s.confirmed))note('');
+        s.previous=s.bmw && history ? history.previous(s.bmw.id) : null;
         stamp = started; s.current = current; s.ticks = ticks;
     }
     async function read(epoch) {
@@ -91,7 +103,8 @@ mgu.run({ start(ctx) {
             const started = Date.now(), shot = await audio.snapshot();
             if (epoch !== serial || !visible()) return;
             accept(shot, started);
-            if (Object.keys(s.base).some((k) => s.current[k] !== s.base[k])) {
+            if ((s.choice && !BMW.same(s.choice.base,s.bmw)) ||
+                Object.keys(s.base).some((k) => s.current[k] !== s.base[k])) {
                 discard(); note('Настройки BMW изменились. Черновик отменён', true);
             } else if (manual || s.note === 'Нет свежих данных аудиосистемы' || s.note === 'Показания устарели') note('');
         } catch (e) {
@@ -103,7 +116,7 @@ mgu.run({ start(ctx) {
         } finally { s.reading = false; kick(); }
     }
     function setValue(id, value) {
-        if (!editable() || !(id in s.ticks)) return;
+        if (s.choice || !editable() || !(id in s.ticks)) return;
         if (!(id in s.base)) s.base[id] = s.current[id];
         s.draft[id] = id === 'surround' ? !!value : id === 'surroundLevel' ?
             Math.max(-2, Math.min(2, Math.round(value))) : M.tick(value);
@@ -138,7 +151,7 @@ mgu.run({ start(ctx) {
         } catch(e) { log.warn(String(e)); note('Ошибка сохранения M'+key,true); }
     }
     async function apply(profile, mode, restoreTone) {
-        if (!editable() || s.reading || drag) return;
+        if (s.choice || !editable() || s.reading || drag) return;
         const pending = Object.keys(s.draft).length;
         const quick = !!profile || restoreTone;
         if (quick && (pending || !memory || mode !== Studio.quickMode(s.ticks))) return;
@@ -197,6 +210,39 @@ mgu.run({ start(ctx) {
             last = null;
         } finally { discard(); s.writing = false; kick(); }
     }
+    const canChoose=()=>editable() && !s.reading && !drag && history && s.bmw && s.bmw.guard &&
+        s.tab==='Studio' && s.audioType==='extended' && !Object.keys(s.draft).length;
+    function chooseProfile(target,base) {
+        if(!canChoose() || !BMW.valid(target) || !BMW.same(base,s.bmw))return;
+        s.choice=target===base.id?null:{base,target};
+        note('');
+    }
+    async function applyProfile(choice) {
+        if(!choice || choice!==s.choice || !canChoose() || !BMW.same(choice.base,s.bmw))return;
+        const epoch=serial, start=Date.now();
+        const allowed=()=>epoch===serial && visible() && s.tab==='Studio' &&
+            Date.now()>=start && Date.now()-start<EXPIRE;
+        s.writing=true; s.choice=null;
+        note('Проверяем профиль BMW');
+        let message, error=false;
+        try {
+            await BMW.change(audio,history,choice.base,choice.target,allowed);
+            message='BMW подтвердил профиль «'+BMW.names[choice.target]+'»';
+        } catch(e) {
+            error=true;
+            message=({
+                storage:'Нет копии для возврата. Профиль не переключён',
+                external:'Настройки BMW изменились. Выбор отменён',
+                original:'Смена не удалась. Исходный профиль подтверждён'
+            })[e.message] || 'Смена не подтверждена. Проверьте профиль в BMW';
+            log.warn(String(e));
+        } finally {
+            invalidate(); s.writing=false; last=null;
+            const active=allowed();
+            note(active?message:'Проверьте текущий профиль в BMW',error || !active,
+                active&&!error?choice.target:undefined);
+        }
+    }
     function clear() { if (!s.writing) { discard(); note(''); } }
     function closeDiag() {
         if (!s.diag) return;
@@ -228,6 +274,7 @@ mgu.run({ start(ctx) {
         if (!Tabs.entries(s.audioType).includes(s.tab)) s.tab = 'Scene';
     }
     const actions = {
+        chooseProfile,applyProfile,
         openDiag() {
             if (s.tab!=='Settings' || s.diag || !visible() || s.writing || Object.keys(s.draft).length) return;
             serial++; clearTimeout(eventTimer); invalidate();
@@ -250,6 +297,7 @@ mgu.run({ start(ctx) {
         },
         tab(i) {
             const target = Tabs.entries(s.audioType)[i];
+            if (target && s.tab!==target && !s.writing) s.choice=null;
             if (target && s.diag) closeDiag();
             if (target && s.tab !== target && !s.writing) { s.tab = target; drag = null; s.editing = null; if(s.arm) note(''); s.arm=null; kick(); }
         },

@@ -29,10 +29,10 @@ const display=Object.create(Display.prototype);
 Object.assign(display,{gpu,place,spec,screen:spec.screens[0],theme:()=>view.palette(theme()),
     own:()=>true,buttons:()=>[],barH:()=>0,_reach(){},pressedT:0,headMax:0,barOff:0});
 assert(P.prepare(display));const wrapped=gpu.frame;assert(P.prepare(display));assert.strictEqual(gpu.frame,wrapped);
-function make(tab,photos){
+function make(tab,photos,bmw){
     const r=new Recorder(1600,520);
     r.chrome={};r.own=true;
-    const s={tab, ticks, current:{},draft:{},page:0,audioType:'extended',profiles:true,names:[],enabled:true,
+    const s={tab, ticks, bmw,history:true,current:{},draft:{},page:0,audioType:'extended',profiles:true,names:[],enabled:true,
              slots:{1:ticks,2:ticks,3:ticks,before:ticks},age:0,photos};
     view.draw(r,theme(),s,{});
     display.pageTargets=r.targets;
@@ -65,6 +65,9 @@ let r=make('Studio',true);transmit(r,6);transmit(r,0);
 gpu.claim([{x:35,y:139,w:240,h:258}]);assert.strictEqual(type(sent[sent.length-1]),9);
 gpu.place(Object.assign({},place,{w:1919}));transmit(r,6);
 gpu._reset();transmit(r,6);
+const native=make('Studio',true,{id:0,guard:'values'});
+assert.strictEqual(native.images.size,5);transmit(native,0);
+assert.strictEqual(display.pageTargets.filter(q=>q.key.indexOf('bmw-')===0).length,4);
 const soft=new Canvas(1600,520);play(r.words(),soft);assert(soft.png().length>100000);
 transmit(make('Scene',true),1);transmit(make('Memory',true),0);
 transmit(make('Surround',true),1);transmit(make('Settings',true),0);transmit(make('Profiles',true),0);

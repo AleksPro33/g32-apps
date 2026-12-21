@@ -13,6 +13,9 @@ for app in sys_monitor getproger_eq_config; do
 done
 node tests-monitor/check.js
 node tests-sound/check.js
+node tests-sound/bmw.js
+node tests-sound/transaction.js
+node tests-sound/pictures.js
 node <<'JS'
 const fs = require('fs'), assert = require('assert');
 const catalog = require('./mgu-repo.json').components;
@@ -20,7 +23,7 @@ const expected = {
     iteriodev_seats:['1.6.10','Сиденья',114],
     bimmervision:['0.2.153','Регистратор',512],
     sys_monitor:['1.0.11','Сила ГУ',140],
-    getproger_eq_config:['0.1.6','Звук',140]
+    getproger_eq_config:['0.1.7','Звук',140]
 };
 Object.keys(expected).forEach(id => {
     const matches = catalog.filter(c => c.id === id);
