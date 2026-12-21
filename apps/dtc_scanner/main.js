@@ -151,7 +151,7 @@ mgu.run({
         // another app), and a scan left half way stops after the request under way
         let diag = null, diagReady = null, away = true;
         const timing = new CTX.Timing();
-        const getDiag = () => diagReady || (diagReady = new Diag(ctx.signals, log).init().then((d) => { diag = timing.watch(d); changed(); return d; }));
+        const getDiag = () => diagReady || (diagReady = new Diag(ctx.signals, log).init().then((d) => { d.interactive = true; diag = timing.watch(d); changed(); return d; }));
 
         /* ---------- state ---------- */
         const FILE = path.join(ctx.dataDir, 'last_scan.json');

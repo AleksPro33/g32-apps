@@ -109,7 +109,7 @@ async function run(){
     await hu.ctx.background.ready;hu.start();await draw();eq(opens,0);
     const {header}=require(path.join(js,'kit/gauges'));
     const tabs=require(path.join(js,'screen')).menu;
-    header(cv,hu.ctx.theme(),0,0,1256,76,'G32 Lab',tabs,6,[{text:'G32 Lab  0.6.0'},{text:'Запись включена'}],true,true);
+    header(cv,hu.ctx.theme(),0,0,1256,76,'G32 Lab',tabs,6,[{text:'G32 Lab  0.7.0'},{text:'Запись включена'}],true,true);
     eq(cv.tabRects.map(r=>r.i),[0,1,2,3,4,5,6]);
     await press('BTN_LIGHTS');
     eq(opens,3);

@@ -23,6 +23,7 @@ function Perception(options){
  var o=options||{};this.mirrorOnly=o.mirrorOnly===true;this.cameraOnly=o.cameraOnly===true;if(this.cameraOnly&&this.mirrorOnly)throw Error('Separate camera and mirror sessions required');this.binary=o.binary||path.join(o.root||__dirname,'perception-receiver');this.spawn=o.spawn||cp.spawn;this.nowUs=o.nowUs||require('./recorder').nowUs;this.nowMs=o.nowMs||Date.now;this.onEvent=o.onEvent||function(){};
  this.child=null;this.starting=false;this.closed=false;this.wanted=false;this.epoch=0;this.nextAttempt=0;this.buffer='';this.bufferedBytes=0;this.discardLine=false;this.seen=Object.create(null);this.stopping=null;
  this.stats={notifications:0,payloadBytes:0,malformedLines:0};
+ this.queue=o.queue;this.diagnostic=null;this.retryDiagnosticAt=0;
  var self=this;this.mirrorTimer=null;this.blindSpot=new blindSpot.BlindSpot({nowMs:this.nowMs,nowUs:this.nowUs,onEvent:function(e,t){self.emit(e,t);if(e.requiresTransportRestart&&self.child){try{self.child.kill('SIGTERM');}catch(ignore){}}}});
  this.horn=new horn.Horn({nowMs:this.nowMs,nowUs:this.nowUs,onEvent:function(e,t){self.emit(e,t);if(e.requiresTransportRestart&&self.child){try{self.child.kill('SIGTERM');}catch(ignore){}}}});
  if(this.cameraOnly){
@@ -42,7 +43,15 @@ Perception.prototype.line=function(line){
  var match=/^ev (0x[0-9a-f]+) (0x[0-9a-f]+) ([0-9a-f]*)\s*$/i.exec(line);
  if(!match)return;
  var serviceId=parseInt(match[1],16),eventId=parseInt(match[2],16);
- if(serviceId===0xf8a6&&eventId===0x8001){if(match[3].length%2===0&&match[3].length<=4096){var reply=Buffer.from(match[3],'hex');if(this.blindSpot.pending!=null)this.blindSpot.receiveProxy(reply);else if(this.horn.pending!=null)this.horn.receiveProxy(reply);}return;}
+ if(serviceId===0xf8a6&&eventId===0x8001){
+  var job=this.diagnostic;
+  if(job&&job.lease&&job.lease.valid()&&match[3].length%2===0&&match[3].length<=4096){
+   job.reader.receiveProxy(Buffer.from(match[3],'hex'));
+   // Foreign frames and NRC 78 leave the original reader pending.
+   if(job.reader.pending==null)this.finishDiagnostic(job);
+  }
+  return;
+ }
  var key=serviceId+':'+eventId,s=streams[key];if(!s)return;
  var data=match[3];if(data.length%2||data.length>131072){this.stats.malformedLines++;return;}
  var payload=Buffer.from(data,'hex'),atUs=this.nowUs();
@@ -52,10 +61,51 @@ Perception.prototype.line=function(line){
 };
 // One diagnostic request at a time: replies without a DID (negative responses)
 // must belong to exactly one pending reader. Mirror polling retains priority.
-Perception.prototype.tickDiagnostics=function(){
- if(this.blindSpot.pending!=null){this.blindSpot.tick();return;}
- if(this.horn.pending!=null){this.horn.tick();return;}
- if(this.blindSpot.send&&this.nowMs()>=this.blindSpot.nextAt)this.blindSpot.tick();else this.horn.tick();
+Perception.prototype.finishDiagnostic=function(job,interrupted){
+ if(!job||this.diagnostic!==job)return;
+ this.diagnostic=null;
+ // Keep late broadcast replies away from the next owner after a forced stop.
+ if(interrupted&&job.sent)setTimeout(function(){job.lease.release();},250);
+ else if(job.lease)job.lease.release();
+ else if(job.ticket&&job.ticket.cancel)job.ticket.cancel();
+};
+Perception.prototype.tickDiagnostics=async function(){
+ var self=this,job=this.diagnostic;
+ if(job){
+  if(job.lease&&job.reader.pending!=null){
+   job.reader.tick(); // existing 2 s response timeout, never a second send
+   if(job.reader.pending==null)this.finishDiagnostic(job);
+  }
+  return;
+ }
+ var now=this.nowMs();
+ if(now<this.retryDiagnosticAt)return;
+ var reader=this.blindSpot.send&&now>=this.blindSpot.nextAt?this.blindSpot:this.horn;
+ if(!reader.send||now<reader.nextAt)return;
+ // Drop busy samples. Video and passive subscriptions never wait on TASU.
+ this.diagnostic=job={reader:reader};
+ try{
+  job.ticket=(this.queue||require('./g32-queue')).take({priority:'recorder',wait:80,ttl:3000});
+  var lease=await job.ticket;
+  if(this.diagnostic!==job){lease.release();return;}
+  job.lease=lease;
+  lease.onRevoke(function(){
+   if(self.diagnostic!==job)return;
+   self.retryDiagnosticAt=self.nowMs()+500;
+   self.finishDiagnostic(job,true);
+   if(reader.pending!=null)reader.unavailable('G32_QUEUE_REVOKED',null,false);
+  });
+  if(this.diagnostic!==job||!lease.valid())throw Error('G32_QUEUE_REVOKED');
+  reader.tick();
+  job.sent=reader.pending!=null;
+  if(reader.pending==null)this.finishDiagnostic(job);
+ }catch(e){
+  if(this.diagnostic!==job)return;
+  this.retryDiagnosticAt=this.nowMs()+500;
+  job.ticket=null;
+  this.finishDiagnostic(job);
+  this.health('unavailable',e.message);
+ }
 };
 Perception.prototype.feed=function(chunk){
  if(this.closed)return;var parts=chunk.toString('ascii').split('\n');
@@ -80,7 +130,7 @@ Perception.prototype.start=async function(){
   function live(){return !self.closed&&self.wanted&&self.epoch===epoch&&self.child===child;}
   child.stdout.on('data',function(b){if(live())self.feed(b);});
   child.stderr.on('data',function(b){if(live())stderr=(stderr+b.toString('utf8')).slice(-2048);});
-  function stopMirror(){if(self.mirrorTimer){clearInterval(self.mirrorTimer);self.mirrorTimer=null;}self.blindSpot.stop();self.horn.stop();if(self.cameraTimer){clearInterval(self.cameraTimer);self.cameraTimer=null;}if(self.watch)self.watch.stop(self.nowUs());self.camera.stop(false);}
+  function stopMirror(){if(self.mirrorTimer){clearInterval(self.mirrorTimer);self.mirrorTimer=null;}self.finishDiagnostic(self.diagnostic,true);self.blindSpot.stop();self.horn.stop();if(self.cameraTimer){clearInterval(self.cameraTimer);self.cameraTimer=null;}if(self.watch)self.watch.stop(self.nowUs());self.camera.stop(false);}
   child.on('error',function(e){if(live()){if(self.mirrorOnly)self.blindSpot.unavailable(e.message);stopMirror();self.nextAttempt=self.nowMs()+30000;self.health('unavailable',e.message);}});
   child.on('exit',function(code,signal){var unexpected=live();if(self.child===child)self.child=null;if(unexpected){if(self.mirrorOnly)self.blindSpot.unavailable('Mirror transport exited');stopMirror();self.nextAttempt=self.nowMs()+30000;self.health('unavailable','Perception transport exited: '+code+' '+(signal||'')+' '+stderr.slice(-160));}});
   child.stdin.on('error',function(e){if(live()){self.health('transport-error',e.message);try{child.kill('SIGTERM');}catch(ignore){}}});
@@ -109,7 +159,7 @@ Perception.prototype.start=async function(){
 Perception.prototype.stop=function(release){
  if(this.watch&&release!==false)this.watch.stop(this.nowUs());
  var released=this.cameraOnly&&this.camera.stop(release);if(this.cameraTimer){clearInterval(this.cameraTimer);this.cameraTimer=null;}
- if(this.mirrorTimer){clearInterval(this.mirrorTimer);this.mirrorTimer=null;}this.blindSpot.stop();this.horn.stop();
+ if(this.mirrorTimer){clearInterval(this.mirrorTimer);this.mirrorTimer=null;}this.finishDiagnostic(this.diagnostic,true);this.blindSpot.stop();this.horn.stop();
  this.wanted=false;++this.epoch;this.buffer='';this.bufferedBytes=0;this.discardLine=false;
  if(this.stopping)return this.stopping;
  var child=this.child,self=this;if(!child)return Promise.resolve();

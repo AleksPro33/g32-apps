@@ -14,7 +14,7 @@ node <<'JS'
 const fs=require('fs'),assert=require('assert');
 const components=require('./mgu-repo.json').components;
 const releases={g32_maps:'0.2.2',iteriodev_tailscale:'1.2.4',jap_ridetube:'0.7.7',
-    ambient_config:'2.10.4',zf8hp:'1.5.23',brake_test:'1.5.36'};
+    ambient_config:'2.10.5',zf8hp:'1.5.24',brake_test:'1.5.36'};
 const icons=new Set();
 for (const id of Object.keys(releases)) {
     const matches=components.filter(c=>c.id===id);

@@ -60,7 +60,12 @@ function serve(link,socketPath,options) {
     // Keep retrying failed VO reads centrally; checks remain cache-only.
     if(!equipment.codes)autoRead();
   });
-  function close(){closed=true;stopRetry();server.close();try{fs.unlinkSync(target);}catch(e){}}
+  function close(){
+    if(closed)return;
+    closed=true;stopRetry();server.close();
+    if(link.close)link.close();
+    try{fs.unlinkSync(target);}catch(e){}
+  }
   process.on('SIGTERM',close);process.on('SIGINT',close);
   return {server,equipment,close};
 }
@@ -68,17 +73,20 @@ function serve(link,socketPath,options) {
 // The helper is needed only for the first uncached read or an explicit reload.
 // A missing helper results in unknown equipment, NOT a crashing systemd service.
 function deferredLink(factory) {
-  let provider=null;
+  let provider=null,closed=false;
   return {
     get ready(){return !!(provider&&provider.ready);},
     async init(){
+      if(closed)throw new Error('VO service closed');
       if(!provider)provider=factory();
       if(!provider.ready)await provider.init();
     },
     async read(target,did,timeout){
+      if(closed)throw new Error('VO service closed');
       if(!provider)await this.init();
       return provider.read(target,did,timeout);
-    }
+    },
+    close(){closed=true;if(provider&&provider.close)provider.close();}
   };
 }
 if(require.main===module){

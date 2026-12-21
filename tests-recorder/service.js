@@ -7,9 +7,9 @@ const {Tailnet,describeNode}=require(path.join(base,'files/tailscale-access'));
 const {Watchdog}=require(path.join(base,'files/camera-watchdog'));
 const {Bootstrap}=require(path.join(base,'files/bootstrap'));
 const sha=data=>require('crypto').createHash('sha256').update(data).digest('hex');
-assert.strictEqual(spec.version,'0.2.131');
+assert.strictEqual(spec.version,'0.2.132');
 assert.strictEqual(require(path.join(base,'files/version.json')).version,spec.version);
-assert.strictEqual(require('../apps/bimmervision/app.json').requires[spec.id],spec.version);
+assert.strictEqual(require('../apps/bimmervision/app.json').requires[spec.id],'0.2.131'); // bundled UI minimum
 for (const item of spec.files) {
   const data=fs.readFileSync(path.join(base,item.from));
   assert.strictEqual(sha(data),item.sha256,item.from);

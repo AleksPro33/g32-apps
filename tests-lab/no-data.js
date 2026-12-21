@@ -61,7 +61,13 @@ async function test(){
     assert(!labels.includes('statusCarSpeed2'));await press('record');
     capture='events';await press('sub3');shows('Пока нет изменений');await press('knob');shows('iDrive');
     await press('record');await press('mode24');await press('enable');
-    shows('Ждём данные');await press('rejoin');await trips.settled();
+    shows('Ждём данные');shows('Включить опрос в поездке');
+    capture='lab-background';await press('automatic');shows('Отключить опрос в поездке');
+    assert(trips.background().automatic);
+    capture='lab-paused';await press('external');shows('Снять паузу Lab');
+    assert(trips.recording()&&trips.background().external);
+    await press('external');await press('automatic');assert(!trips.background().automatic);
+    await press('rejoin');await trips.settled();
     assert(!hit('rejoin'));await draw(11000);assert(hit('rejoin'));
     await press('sub1');await press('speed');shows('Нет подписки');await press('openCatalog');
     assert.strictEqual(queries,3);await press('BTN_TRIPS');await press('sub0');await press('disable');

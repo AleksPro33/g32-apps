@@ -169,7 +169,11 @@ class Strobe extends EventEmitter {
             const did = sid === 0x10 || sid === 0x3E ? null : sid === 0x31 ? data.slice(0, 3) : data.slice(0, 2);
             const ok = (u) => (u[0] === sid + 0x40 && (!did || did.every((b, i) => u[i + 1] === b))) || (u[0] === 0x7F && u[1] === sid);
             this.failed = null;
-            return await this.diag.physical(target, sid, data, timeoutMs || 1500, ok, { retryBaseMs: 20, maxRetries: 6 });
+            // A stop while waiting cancels that pending operation. Subsequent
+            // cleanup requests take their own snapshot and remain eligible.
+            const stopping = this._stop;
+            return await this.diag.physical(target, sid, data, timeoutMs || 1500, ok,
+                { retryBaseMs: 20, maxRetries: 6, current: () => stopping === this._stop });
         } catch (e) { this.failed = String(e && e.message || e); return null; }
     }
 

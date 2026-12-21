@@ -1,7 +1,7 @@
 {
   "id": "bimmervision-recorder",
   "kind": "tool",
-  "version": "0.2.131",
+  "version": "0.2.132",
   "title": "BimmerVision Recorder",
   "description": "Required recorder service for BimmerVision. Sets up this car automatically; never includes another car’s credentials.",
   "optional": true,
@@ -734,7 +734,7 @@
     {
       "path": "perception.js",
       "mode": "0644",
-      "sha256": "61dcb3db1bd2d2e8ccc2e7f80a9aca929569e5d59a1383fcec077cb41ac29bc2",
+      "sha256": "fa7e869a67daecf9f76f5a6c5a285a97bec584458c51398dc6c0642849e8277e",
       "from": "files/perception.js"
     },
     {
@@ -884,8 +884,14 @@
     {
       "path": "version.json",
       "mode": "0644",
-      "sha256": "731b9d6e912f1014772403028c04afee3998ad32b53c7b879087f9be87cfa53a",
+      "sha256": "ebd4cbf28cfb20867b777919b3cd1a371fe30038fa625afe0a71a5ac5ab15350",
       "from": "files/version.json"
+    },
+    {
+      "path": "g32-queue.js",
+      "from": "files/g32-queue.js",
+      "mode": "0644",
+      "sha256": "3d44b89f5374b2eca2d91f202ca3674142e355fc377aa3918528e7267d075f53"
     }
   ],
   "units": [

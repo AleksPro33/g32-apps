@@ -82,7 +82,7 @@ function create(bg,clock=now,wall=Date.now,source=passive){
     const filename=i=>path.join(bg.dataDir,'lab-drive-'+i+'.json');
     const config=path.join(bg.dataDir,'lab-mode.json');
     const health=require('./health').create(bg.dataDir,clock,wall);
-    let extended=false,hints=null;
+    let extended=false,hints=null,automatic=false,external=false,collector=null;
     let mode=0, since=0, started=0, running=false, blocked=false, locked=false;
     let active=null,metric=null,base=0,last=0,point=-Infinity,dirty=false,seq=0;
     let lastFlush=0,timer=null,error='',loaded=false,skipped=0,closing=Promise.resolve(),speedAt=null;
@@ -100,9 +100,10 @@ function create(bg,clock=now,wall=Date.now,source=passive){
         if(reset){epoch++;retrying=false;paused=false;retryAt=0;}
     }
     clear(true);
-    function pref(next,t){
+    function pref(next,t,enabled=false,hold=external){
         try{
-            write(config,{mode:next,since:t,health:!!next},512);
+            write(config,{mode:next,since:t,health:!!next,automatic:enabled,external:hold},512);
+            automatic=enabled;external=hold;
             extended=!!next;
             mode=next;since=t;
             return true;
@@ -124,13 +125,14 @@ function create(bg,clock=now,wall=Date.now,source=passive){
     }
     function stop(keep){
         running=false;
+        if(collector)collector.stop();
         if(timer){clearInterval(timer);timer=null;}
         closing=Promise.resolve(rx.stop()).catch(()=>{});
         const saved=health.close(),ok=flush();
         if(ok)active=null;
         if(!keep||!ok||!saved){
             if(!pref(0,0))error='Остановлено. После перезапуска проверьте режим.';
-            mode=0;
+            mode=0;automatic=false;
         }
         clear(true);
         return closing;
@@ -212,6 +214,7 @@ function create(bg,clock=now,wall=Date.now,source=passive){
     function retry(){
         const t=clock();
         if(!check(t)||!canRetry(t))return false;
+        if(collector)collector.stop();
         if(!health.close()){stop(false);return false;}
         const ticket=epoch;
         retryAt=t+RETRY_MS;
@@ -222,6 +225,7 @@ function create(bg,clock=now,wall=Date.now,source=passive){
         closing=Promise.resolve(rx.stop()).then(()=>{
             if(ticket!==epoch||!check(clock()))return;
             paused=false;
+            resume();
             return rx.start();
         }).catch(()=>{
             if(ticket===epoch)channels.forEach(c=>{states[c.key]='error';});
@@ -234,12 +238,42 @@ function create(bg,clock=now,wall=Date.now,source=passive){
         const t=clock();
         if(check(t)&&extended&&!health.tick(t)){stop(false);return;}
         if(check(t)&&dirty&&(t-lastFlush>=60000||t-last>=10000)&&!flush())stop(false);
+        if(collector&&recording())collector.tick(t);
+    }
+    function resume(){
+        if(!automatic||external||!recording())return;
+        if(!collector)collector=require('./background').create(bg,clock,{
+            valid:()=>automatic&&!external&&recording(),diagnostic,
+            refreshBrakes:visible=>rx.refreshBrakes&&rx.refreshBrakes(visible),
+            age:()=>health.age(),
+            reset(){if(!health.close())stop(false);}
+        });
+        collector.start();
+    }
+    function configure(key){
+        if(!recording()||!['automatic','external'].includes(key))return false;
+        const enabled=key==='automatic'?!automatic:automatic;
+        const hold=key==='external'?!external:external;
+        const ok=pref(mode,since,enabled,hold);
+        if(!ok){
+            // A failed write must never start or resume diagnostic traffic.
+            external=true;
+            error='Пауза до перезапуска. Не удалось сохранить настройки.';
+        }else error='';
+        if(collector)collector.stop();
+        if(ok)resume();
+        return ok;
+    }
+    function background(){
+        return {automatic,external,note:external?'Диагностика на паузе':!automatic?'Фоновая диагностика выключена':
+            paused?'Переподключение':collector?collector.note():'Ждём запуск'};
     }
     function run(){
         if(!mode||!loaded||blocked||running||locked)return;
         started=clock();running=true;clear(true);
         if(!check(started))return;
         rx.start();
+        resume();
         timer=setInterval(tick,10000);
         if(timer.unref)timer.unref();
     }
@@ -260,6 +294,8 @@ function create(bg,clock=now,wall=Date.now,source=passive){
         if(p){
             if(![0,24,48,-1].includes(p.mode)||!number(p.since))throw Error('mode');
             mode=p.mode;since=p.since;extended=p.health===true;
+            external=p.external===true;
+            automatic=!!mode&&extended&&p.automatic===true&&typeof p.external==='boolean';
         }
     }catch(e){locked=true;error='Файл режима повреждён. Сбор заблокирован.';}
     if(bg.onPanic)bg.onPanic(panic);
@@ -300,9 +336,10 @@ function create(bg,clock=now,wall=Date.now,source=passive){
         if(health.diagnostic(result))return true;
         stop(false);return false;
     }
-    const refreshBrakes=visible=>rx.refreshBrakes&&rx.refreshBrakes(()=>recording()&&visible());
+    const refreshBrakes=visible=>rx.refreshBrakes&&rx.refreshBrakes(()=>recording()&&!automatic&&!external&&visible());
     const batteryHints=()=>recording()&&hints&&clock()>=hints.at&&clock()-hints.at<=60000?hints.items:null;
     return {ready,enable,off,retry,tick,snapshot,diagnostic,recording,refreshBrakes,batteryHints,health:health.snapshot,
+        configure,background,
         running:()=>running,busy:()=>running||!loaded,settled:()=>closing};
 }
 module.exports={create,channels,SLOTS,pairings,valid,MAX};

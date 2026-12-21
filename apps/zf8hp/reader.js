@@ -167,7 +167,8 @@ class Reader {
         let uds;
         try {
             uds = await this.diag.physical(0x18, 0x22, [id >> 8, id & 255], 1800, accept,
-            { maxRetries: 0, callTimeoutMs: 2500, hardTimeoutMs: 6500, pendingTimeoutMs: 2500 });
+                { current: () => this.visible && epoch === this.epoch && this.ctx.settings.get('simulation') !== 'on',
+                    maxRetries: 0, callTimeoutMs: 2500, hardTimeoutMs: 6500, pendingTimeoutMs: 2500 });
         } catch (e) { uds = null; }
         if (epoch !== this.epoch || this.ctx.settings.get('simulation') === 'on') return;
         const got = E.decode(did, uds, v && v.layouts && v.layouts[did], did === 'F150' ? C : this.catalog);
@@ -224,7 +225,8 @@ class Reader {
         try {
             b = await this.diag.physical(0x18, 0x19, [0x02, 0x0C], 1800,
                 r => r && ((r[0] === 0x59 && r[1] === 0x02) || (r[0] === 0x7F && r[1] === 0x19)),
-                { maxRetries: 0, callTimeoutMs: 2500, hardTimeoutMs: 6500 });
+                { current: () => this.visible && epoch === this.epoch && this.ctx.settings.get('simulation') !== 'on',
+                    maxRetries: 0, callTimeoutMs: 2500, hardTimeoutMs: 6500 });
         } catch (e) { b = null; }
         if (epoch !== this.epoch || this.ctx.settings.get('simulation') === 'on') return;
         this.readingFaults = false;

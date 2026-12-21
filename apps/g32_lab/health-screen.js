@@ -11,7 +11,7 @@ function format(f,n){
     const digits=f.unit==='В'?3:f.unit==='г'?2:f.unit==='км'&&f.manual?1:f.step<1?2:0;
     return String(+n.toFixed(digits)).replace('.',',')+(f.unit?' '+f.unit:'');
 }
-const errors={unknown:'Другой профиль',error:'Ошибка чтения',offline:'Нет связи',timeout:'Нет ответа',
+const errors={unknown:'Другой профиль',error:'Ошибка чтения',offline:'Нет связи',timeout:'Нет ответа',busy:'Занято',queue:'Нет очереди',
     missing:'Нет подписки',invalid:'Не распознано',partial:'Нет значения',ok:'Нет значения'};
 function create(ctx,trips,usable,redraw){
     const s={group:'engine',page:0,key:null,offset:0};
@@ -112,10 +112,11 @@ function draw(c,app,u){
     const list=fields.filter(f=>f.group===s.group);
     const battery=s.group==='battery',brakes=s.group==='brakes',climate=s.group==='climate';
     const manual=s.group==='gear'||s.group==='dpf'||battery;
+    const bg=app.trips.background?app.trips.background():{};
     for(const a of [['Показатель',378],['Последнее',771],['Время замера',1006],['Состояние',1315]])txt(a[0],a[1],142,21,muted);
     list.slice(s.page*5,s.page*5+5).forEach((f,i)=>{
         const y=154+i*56,b=d.recent[f.key],r=b&&b.values[f.key],age=d.age[f.key];
-        const fresh=recording&&age!==undefined&&age<=(f.key==='rpm'?3000:f.manual&&h.poll.auto?65000:15000);
+        const fresh=recording&&age!==undefined&&age<=(f.key==='rpm'?3000:f.manual&&(h.poll.auto||bg.automatic&&!bg.external)?65000:15000);
         const state=d.state[f.key];
         const info=brakes?'CBS':battery&&f.manual?'OBD':f.manual?(f.group==='gear'?'EGS':'DDE'):'BMW';
         const label=!recording?(r?'Архив':'Нет данных'):fresh?info+'   '+Math.floor(age/1000)+' с назад':
@@ -149,7 +150,9 @@ function draw(c,app,u){
     button('record','К записи',360,446,215,61);
     const guide=!recording?(app.trips.running()?'Перезапустите запись':'Начните сбор в «Поездках»'):
         manual?(h.busy()?'Читаем блоки…':h.poll.note||'Авто до выхода с экрана'):'Нажмите на показатель для просмотра истории';
-    if(manual){
+    if(manual&&recording&&(bg.automatic||bg.external)){
+        txt(bg.note,600,485,22,bg.external?orange:aqua,910);
+    }else if(manual){
         txt(guide,593,485,21,muted,350);
         button('auto',h.poll.auto?'Стоп  ·  '+(h.busy()?'опрос':h.poll.next+' с'):'Авто  ·  60 с',964,446,223,61,
             h.poll.auto?'stop':'',!recording||h.busy()&&!h.poll.auto);

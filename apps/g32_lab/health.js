@@ -88,7 +88,7 @@ function create(dir,clock,wall){
         if(code!=='listening')delete live[k];
         if(!live[k])state[k]=code;
     }
-    function put(k,n,t,stamp){
+    function put(k,n,t,stamp,measured=t){
         const f=byKey[k];
         if(!good(f,n)){status(k,'invalid');return true;}
         if(!loaded||!integer(stamp)||stamp>8640000000000000-HOUR)return true;
@@ -101,12 +101,20 @@ function create(dir,clock,wall){
             active={id,at:stamp,ms:0,values:{}};
             pages[i].push(active);base=t;flushed=t;
         }
+        // A shared reply may predate the first passive event of this bucket.
+        // Keep the actual sample time, without rolling the recorder clock back.
+        if(measured<base){
+            const delta=base-measured;
+            if(t-measured>=HOUR||active.at<delta)return true;
+            for(const key of Object.keys(active.values))active.values[key][3]+=delta;
+            active.at-=delta;base=measured;
+        }
         last=t;dirty=true;active.ms=Math.floor(t-base);
         const row=active.values[k]||(active.values[k]=[n,n,n,0,0,0]);
         if(live[k]&&row[0]!==n)row[5]++;
         row[0]=n;row[1]=Math.min(row[1],n);row[2]=Math.max(row[2],n);
-        row[3]=active.ms;row[4]++;
-        live[k]={t,n};state[k]='seen';
+        row[3]=Math.floor(measured-base);row[4]++;
+        live[k]={t:measured,n};state[k]='seen';
         return true;
     }
     function receive(k,n){return !byKey[k]||byKey[k].manual||put(k,n,clock(),wall());}
@@ -123,11 +131,15 @@ function create(dir,clock,wall){
             active=null;
         }
         for(const f of fields)if(f.manual){
+            if(result.skipped&&result.skipped.includes(f.key))continue;
             const code=result[f.group==='gear'?'egs':f.group==='battery'?'battery':'dde'];
             if(code===undefined)continue;
-            const n=result.values[f.key==='atfEgs'?'atf':f.key];
+            const key=f.key==='atfEgs'?'atf':f.key,n=result.values[key];
             if(!good(f,n)){status(f.key,code);continue;}
-            if(!put(f.key,n,t,stamp))return false;
+            const measured=result.measured&&result.measured[key];
+            if(measured!==undefined&&(!integer(measured)||measured>t||t-measured>16000||
+                live[f.key]&&measured<=live[f.key].t))continue;
+            if(!put(f.key,n,t,stamp,measured))return false;
         }
         return flush();
     }
@@ -135,13 +147,17 @@ function create(dir,clock,wall){
         if(active&&(t<last||t-last>GAP))return close();
         return !dirty||(t-flushed<60000&&t-last<10000)||flush();
     }
+    function age(){
+        const t=clock(),ages={};
+        for(const f of fields)if(live[f.key]&&t>=live[f.key].t)ages[f.key]=Math.floor(t-live[f.key].t);
+        return ages;
+    }
     function snapshot(){
         const rows=[].concat(...pages.filter(Boolean)).sort((a,b)=>b.id-a.id);
-        const t=clock(),age={},recent=Object.create(null);
-        for(const f of fields)if(live[f.key]&&t>=live[f.key].t)age[f.key]=Math.floor(t-live[f.key].t);
+        const recent=Object.create(null);
         for(const row of rows)for(const k of Object.keys(row.values))if(!recent[k])recent[k]=row;
-        return {rows,age,recent,state,skipped,loaded,error};
+        return {rows,age:age(),recent,state,skipped,loaded,error};
     }
-    return {ready,receive,status,close,tick,diagnostic,snapshot,error:()=>error};
+    return {ready,receive,status,close,tick,diagnostic,snapshot,age,error:()=>error};
 }
 module.exports={fields,groups,byKey,create,load,valid,good,PAGES,SIZE,MAX};

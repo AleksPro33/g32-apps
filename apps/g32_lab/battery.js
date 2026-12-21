@@ -3,6 +3,7 @@
 // not terminal voltage, battery current or a measure of battery health.
 const {ReadOnlyDiag}=require('./kit/readonly-diag');
 const condition=require('./kit/condition');
+const {now}=require('./experiment');
 const DDE=0x12, PIDS=[0x00,0x20,0x40,0x42], LIMIT=15000;
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 function close(h){
@@ -22,7 +23,11 @@ function create(ctx,usable,onResult){
         clearInterval(s.guard);
         if(s.link)s.link.cancel();
         s.handles.forEach(close);
-        if(battery&&enabled())onResult({battery,values:battery==='ok'?{voltage}:{}});
+        if(battery&&enabled()){
+            const result={battery,values:battery==='ok'?{voltage}:{}};
+            if(battery==='ok'&&ctx.g32Background===true)result.measured={voltage:now()-(s.age||0)};
+            onResult(result);
+        }
     }
     function valid(s){
         if(active!==s)return false;
@@ -39,6 +44,7 @@ function create(ctx,usable,onResult){
             return handle;
         }
         return {
+            g32Background:ctx.g32Background===true,
             async watch(iface,id,handlers,log){
                 if(!valid(s))return null;
                 const vehicle=iface===condition.IFACE,flag=vehicle?'awake':'power',wrapped={};
@@ -48,7 +54,7 @@ function create(ctx,usable,onResult){
                     wrapped[key]=v=>{
                         if(active!==s||blocked)return;
                         const n=vehicle?condition.fromValue(v,true):null;
-                        s[flag]=vehicle?(n===7||n===10):condition.powerOn(v)===true;
+                        s[flag]=vehicle?(n===10||ctx.g32Background!==true&&n===7):condition.powerOn(v)===true;
                         handlers[key](v);
                         valid(s);
                     };
@@ -109,6 +115,7 @@ function create(ctx,usable,onResult){
             if(u[0]!==0x41||u[1]!==pid||u.length!==(pid===0x42?4:6))return finish(s,'error');
             for(const b of u)if(!Number.isInteger(b)||b<0||b>255)return finish(s,'error');
             if(pid===0x42){
+                s.age=u.g32Age;
                 const mv=u[2]*256+u[3];
                 // Plausibility filter for this 12 V installation, not fault thresholds.
                 return mv>=5000&&mv<=20000?finish(s,'ok',mv/1000):finish(s,'error');
@@ -122,7 +129,7 @@ function create(ctx,usable,onResult){
         const s=active={start:Date.now(),handles:[]};
         s.limit=setTimeout(()=>finish(s,'timeout'),LIMIT);
         s.guard=setInterval(()=>valid(s),120);
-        run(s).catch(()=>finish(s,'error'));
+        run(s).catch(e=>finish(s,require('./poll').failure(e)));
         return true;
     }
     return {start,cancel(){if(active)finish(active);},busy:()=>!!active};

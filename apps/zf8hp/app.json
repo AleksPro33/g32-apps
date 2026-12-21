@@ -12,7 +12,7 @@
       "description": "Монитор ZF 8HP: температуры, адаптации сцеплений и карты переключений"
     }
   },
-  "version": "1.5.23",
+  "version": "1.5.24",
   "vendor": "custom",
   "loggingId": "OAA2",
   "iconGlyph": "8HP",

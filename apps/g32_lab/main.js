@@ -147,6 +147,10 @@ mgu.run({
                 if(/^sub[0-3]$/.test(key)){s.sub=Number(key.slice(-1));s.eventPage=0;}
                 if(['mode24','mode48','mode-1'].includes(key))s.duration=Number(key.slice(4));
                 if(key==='enable'&&!s.manualClosing&&!s.session)trips.enable(s.duration);
+                if(s.sub===0&&(key==='automatic'||key==='external')){
+                    s.condition.cancel();
+                    trips.configure(key);
+                }
                 if(key==='disable')trips.off();
                 if(key==='before'||key==='after')s.map=Math.max(0,Math.min(recorder.channels.length-1,s.map+(key==='before'?-1:1)));
                 if(key==='recent'||key==='past')s.eventPage=Math.max(0,s.eventPage+(key==='recent'?-1:1));
@@ -217,7 +221,7 @@ mgu.run({
             targets=cv.own?[]:cv.targets;
             if(focus>=targets.length)focus=-1;
             if(focus>=0){const q=targets[focus];cv.strokeRoundRect(q.x,q.y,q.w,q.h,10,3,'#e1fbff');}
-            frame(cv,ctx.theme(),view.menu,s.page,[{text:'G32 Lab  0.6.3',color:'#60dfd4'},
+            frame(cv,ctx.theme(),view.menu,s.page,[{text:'G32 Lab  0.7.0',color:'#60dfd4'},
                 {text:s.session?'Проверка':trips.running()?'Запись включена':'Только чтение',color:s.session||trips.running()?'#ff9679':'#a2bbcf'}]);
             return ui.image('MAIN_GFX',cv);
         });

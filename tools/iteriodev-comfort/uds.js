@@ -45,6 +45,15 @@ function isStop(target, sid, d) {
 class Uds {
     constructor(hmi, log) { this.hmi = hmi; this.log = log || (() => {}); this.q = []; this.cur = null; }
 
+    share(path, busy, moving) {
+        this.moving = moving;
+        this.arbiter = require('./arbiter').create({
+            busy: () => this.shuttingDown || this.cur || this.q.length || moving() || busy(),
+            wake: () => this.pump(), log: this.log
+        });
+        return this.arbiter.listen(path);
+    }
+
     /** ms: how long to wait for the answer (a probe of a unit the car may lack: shorter, the queue waits behind it);
      * low: another tool's read (the ctl.sock relay) - after our own queued work;
      * gate (0.6.13, the cluster reset): () => '' | why not, asked when the request leaves the queue - why not: rejected
@@ -70,6 +79,7 @@ class Uds {
      * cleanup=true in send() is reserved for the service's final ambient release. */
     beginShutdown() {
         this.shuttingDown = true;
+        if (this.arbiter) this.arbiter.close();
         const waiting = this.q.splice(0);
         waiting.forEach(c => {
             if (isStop(c.target, c.sid, c.data) || c.cleanup) this.q.push(c);
@@ -80,6 +90,21 @@ class Uds {
 
     pump() {
         if (this.cur || !this.q.length) return;
+        if (this.arbiter && this.arbiter.active()) {
+            // Ordinary reads, including the ctl relay, wait for the lease. A
+            // motor job, STOP or cleanup must never wait for an external peer.
+            const urgent = x => {
+                if (x.cleanup || isStop(x.target, x.sid, x.data)) return true;
+                if (x.low) return false;
+                const motor = x.target === 0x6d || x.target === 0x6e ||
+                    (x.target === 0x40 && (x.sid === 0x10 || x.data[0] === 0xd0));
+                return motor && (this.moving() || x.sid === 0x2e || x.sid === 0x10);
+            };
+            const i = this.q.findIndex(urgent);
+            if (i < 0) return;
+            if (i) this.q.unshift(this.q.splice(i, 1)[0]);
+            this.arbiter.interrupt();
+        }
         const c = this.q.shift(), why = c.gate ? c.gate() : '';
         if (why) { c.rej(new Error(why)); this.pump(); return; }
         this.cur = c;

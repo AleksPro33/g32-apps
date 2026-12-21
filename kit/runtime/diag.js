@@ -21,6 +21,7 @@
  * going to sleep keep it awake (the body module's sleep errors, the standby current over its limit), so this holds
  * for every app, whatever its own checks; the grace lets an app hand back what it holds (lights) as the car parks.
  */
+const queue = require('./g32-transaction');
 const EventEmitter = require('events');
 const { watchCondition, isParked, watchPower } = require('./condition');
 const PARKED_GRACE_MS = 60000;
@@ -130,7 +131,7 @@ class Diag extends EventEmitter {
         const retryBaseMs = opts && opts.retryBaseMs || this.busyMs;
         if (!this.quiet) this.log.info('UDS -> ' + hex(target) + ': ' + hex(sid) + ' ' + d.map((x) => hex(x)).join(' '));
         for (let attempt = 0; ; attempt++) {
-            const r = await this.signals.call(this.p, 'sendTasuRequest', {
+            const r = await this.signals.call(queue.endpoint(this, opts), 'sendTasuRequest', {
                 sourceAddress: TESTER, targetAddress: target, serviceID: sid, subroutineID: 0,
                 udsDataLength: d.length, udsData: Buffer.from(d), deadlockTime: 0,
             }, callTimeoutMs);
@@ -151,7 +152,12 @@ class Diag extends EventEmitter {
      * Functional request to all ECUs. Resolves with Map(ecu -> final UDS reply)
      * once no reply arrived for idleMs (BMW waits up to 10 s per reply).
      */
-    async functional(sid, data, opts) {
+    functional(sid, data, opts) {
+        const bytes = data && data.slice();
+        return queue.transaction(this, ALL, sid, bytes, opts, null, o => this._functional(sid, bytes, o));
+    }
+
+    async _functional(sid, data, opts) {
         if (this.parked() && this._held()) return new Map();
         const idleMs = (opts && opts.idleMs) || 4000, maxMs = (opts && opts.maxMs) || 25000;
         const replies = new Map();
@@ -175,7 +181,7 @@ class Diag extends EventEmitter {
             onErr = (e) => this.log.warn('TASU error during scan: ' + e);
             this.on('frame', onFrame); this.on('tasError', onErr);
         });
-        try { this._check(await this.send(ALL, sid, data)); } catch (e) { finish(); throw e; }
+        try { this._check(await this.send(ALL, sid, data, opts)); } catch (e) { finish(); throw e; }
         // timers from when the transport took the request (send() may have waited for it)
         if (!idle) kick(idleMs + 2000);          // first replies can take a moment
         hard = setTimeout(finish, maxMs);
@@ -187,7 +193,13 @@ class Diag extends EventEmitter {
      * accept(uds) (optional) skips replies that aren't ours - another app may be
      * talking to the same ECU at the same time.
      */
-    async physical(target, sid, data, timeoutMs, accept, opts) {
+    physical(target, sid, data, timeoutMs, accept, opts) {
+        const bytes = data && data.slice();
+        return queue.transaction(this, target, sid, bytes, opts, accept,
+            o => this._physical(target, sid, bytes, timeoutMs, accept, o));
+    }
+
+    async _physical(target, sid, data, timeoutMs, accept, opts) {
         if (this.parked() && this._held()) return null;
         let t, hardTimer, onFrame, finish, done = false;
         const got = new Promise((resolve) => {

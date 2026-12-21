@@ -2,13 +2,20 @@
 // A single foreground lease. No background timer survives navigation or focus loss.
 const {now}=require('./experiment');
 const PERIOD=60000;
+function failure(e){
+    if(!e||!/^G32_QUEUE_/.test(e.message))return 'error';
+    return /^G32_QUEUE_(BUSY|TIMEOUT|REVOKED|FULL)$/.test(e.message)?'busy':'queue';
+}
 function create(ctx,trips,usable,redraw,clock=now,factories,panel=()=>require('./suite').dpfPanel(require('fs'))){
     const drivers=factories||[require('./health-diag'),require('./battery')];
     const state={auto:false,note:'',next:0};
     let allowed,owner=null,due=0;
-    const valid=()=>usable()&&trips.recording();
+    const valid=()=>{
+        const bg=trips.background&&trips.background();
+        return usable()&&trips.recording()&&!(bg&&(bg.automatic||bg.external));
+    };
     const label=code=>({ok:'получено',partial:'частично',offline:'нет связи',error:'ошибка',
-        timeout:'нет ответа',unknown:'нет профиля'}[code]||'—');
+        timeout:'нет ответа',unknown:'нет профиля',busy:'занято',queue:'нет очереди'}[code]||'—');
     function end(){
         state.auto=false;state.next=0;owner=null;
         for(const reader of readers)reader.cancel();
@@ -67,4 +74,4 @@ function create(ctx,trips,usable,redraw,clock=now,factories,panel=()=>require('.
     }
     return {press,cancel,tick,state,busy:()=>owner!==null};
 }
-module.exports={create};
+module.exports={create,failure};

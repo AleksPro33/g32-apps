@@ -3,6 +3,7 @@
 // apps/zf8hp/{reader,catalog}.js. No scanning, no write, no simulated fallback.
 const {ReadOnlyDiag}=require('./kit/readonly-diag');
 const condition=require('./kit/condition');
+const {now}=require('./experiment');
 const DDE=0x12, EGS=0x18, ID=0xF150;
 const profile=[
     ['soot',0x44BE,2,0.01525902],['ash',0x44BD,2,0.01525902],
@@ -22,8 +23,17 @@ function parse(u,did,len){
 function close(item){
     if(item&&item.shutdown)Promise.resolve().then(()=>item.shutdown()).catch(()=>{});
 }
+function trackAverage(state,frame){
+    if(!state)return;
+    const nrc=frame&&frame[0]===0x7f&&frame[1]===0x22?frame[2]:null;
+    if(!nrc||nrc===0x21||nrc===0x78){state.count=0;return;}
+    state.count=state.code===nrc?state.count+1:1;
+    state.code=nrc;
+    if(nrc===0x31||state.count>=3)state.unsupported=true;
+}
 function create(ctx,usable,onResult){
     const signals=ctx.signals;
+    const background=ctx.g32Background===true;
     let current=null;
     const visible=()=>{
         try{return !!usable()&&!(ctx.settings&&ctx.settings.get&&ctx.settings.get('simulation')==='on');}
@@ -51,7 +61,7 @@ function create(ctx,usable,onResult){
         return true;
     }
     // The kit owns pacing and the UDS allowlist. Add an immediate guard for this
-    // foreground session, including calls still queued inside signals.nativeTick.
+    // session, including calls still queued inside signals.nativeTick.
     function guarded(s){
         function retain(handle){
             if(current===s)s.handles.push(handle);
@@ -59,6 +69,7 @@ function create(ctx,usable,onResult){
             return handle;
         }
         return {
+            g32Background:background,
             async watch(iface,instance,handlers,log){
                 if(!check(s))return null;
                 const vehicle=iface===condition.IFACE,flag=vehicle?'awake':'power',wrapped={};
@@ -68,7 +79,7 @@ function create(ctx,usable,onResult){
                     wrapped[key]=v=>{
                         if(current!==s||blocked)return;
                         const n=vehicle?condition.fromValue(v,true):null;
-                        s[flag]=vehicle?(n===7||n===10):condition.powerOn(v)===true;
+                        s[flag]=vehicle?(n===10||!background&&n===7):condition.powerOn(v)===true;
                         handlers[key](v);
                         check(s);
                     };
@@ -118,27 +129,40 @@ function create(ctx,usable,onResult){
         if(id===null)return 'error';
         if(id!==(dde?0x0F1FE8:0x0F25D0))return 'unknown';
         const out=s.result.values;
+        function put(key,n,frame){
+            out[key]=n;
+            if(background)s.result.measured[key]=now()-(frame.g32Age||0);
+        }
         if(!dde){
             const r=await read(s,ecu,0x6000),raw=parse(r,0x6000,1);
             if(raw===null||raw>200)return r?'error':'timeout';
-            out.atf=raw-40;
+            put('atf',raw-40,r);
             return 'ok';
         }
         const data={};
         let timedOut=false;
         for(const [name,did,len,factor] of profile){
+            if((name==='ash'||name==='average')&&s.plan.slow===false){
+                if(!s.result.skipped)s.result.skipped=[];
+                s.result.skipped.push(name);
+                continue;
+            }
+            if(name==='average'&&s.plan.average&&s.plan.average.unsupported)continue;
             const frame=await read(s,ecu,did);
+            if(name==='average')trackAverage(s.plan.average,frame);
             if(!frame){timedOut=true;break;}
             const raw=parse(frame,did,len);
-            if(raw!==null&&raw!==Math.pow(256,len)-1)data[name]=raw*factor;
-        }
-        for(const key of ['soot','ash','since','average'])if(Number.isFinite(data[key]))out[key]=data[key];
-        if(data.mode!==undefined){
-            if(data.mode&2)out.regen=2;
-            else if(data.request!==undefined&&data.request<=6)out.regen=data.request>=4?1:0;
+            if(raw!==null&&raw!==Math.pow(256,len)-1){
+                data[name]=raw*factor;
+                // Keep completed measurements even if the queue yields midway.
+                if(name==='mode'&&(data.mode&2))put('regen',2,frame);
+                else if(name==='request'){
+                    if(data.mode!==undefined&&!(data.mode&2)&&data.request<=6)put('regen',data.request>=4?1:0,frame);
+                }else if(name!=='mode')put(name,data[name],frame);
+            }
         }
         const count=Object.keys(out).length;
-        return count===5?'ok':count?'partial':timedOut?'timeout':'error';
+        return count===(s.plan.slow===false?3:5)?'ok':count?'partial':timedOut?'timeout':'error';
     }
     async function run(s){
         if(!signals||!signals.hasNative||!signals.hasNative())return finish(s,'offline');
@@ -160,11 +184,12 @@ function create(ctx,usable,onResult){
     function start(plan={}){
         if(current||!visible()||(plan.egs===false&&plan.dde===false))return false;
         const s=current={plan,handles:[],start:Date.now(),result:{values:{}}};
+        if(background)s.result.measured={};
         s.timer=setTimeout(()=>finish(s,'timeout'),15000);
         s.guard=setInterval(()=>check(s),120);
-        run(s).catch(()=>finish(s,'error'));
+        run(s).catch(e=>finish(s,require('./poll').failure(e)));
         return true;
     }
     return {start,cancel(){if(current)finish(current);},busy:()=>!!current};
 }
-module.exports={create};
+module.exports={create,trackAverage};

@@ -616,7 +616,7 @@ class Lights extends EventEmitter {
                 if (!finishingPair && this._cmds.length) {
                     const c = this._cmds.shift();
                     let r = null;
-                    try { r = await this.diag.physical(this.bdc, 0x2e, c.data, 1500, echo(0x2e, c.data), { retryBaseMs: 20, maxRetries: 10 }); } catch (e) { r = null; }
+                    try { r = await this.diag.physical(this.bdc, 0x2e, c.data, 1500, echo(0x2e, c.data), { current: () => !this._stopped && !this._holds.size, retryBaseMs: 20, maxRetries: 10 }); } catch (e) { r = null; }
                     c.res(r);
                     continue;
                 }
@@ -644,7 +644,7 @@ class Lights extends EventEmitter {
                 // Retry a busy colour at the queue boundary, where an intervening
                 // change of colour, turn phase or cancellation can replace it.
                 let failure = null;
-                try { reply = await this.diag.physical(this.bdc, 0x2e, w.frame, 1500, echo(0x2e, w.frame), { maxRetries: 0 }); }
+                try { reply = await this.diag.physical(this.bdc, 0x2e, w.frame, 1500, echo(0x2e, w.frame), { current: () => !this._stopped && !this._holds.size && releases === this._release, maxRetries: 0 }); }
                 catch (e) { failure = String(e && e.message || e); }
                 if (this._trace > 0) {
                     this._trace--;

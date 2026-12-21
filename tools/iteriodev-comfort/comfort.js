@@ -287,17 +287,22 @@ function main() {
     let emptyAt = 0, emptyValue = null;
     const passengerEmpty = () => fresh(emptyAt) ? emptyValue : null;
     let speedVersion = 0;
-    function resetStanding() { speedVersion++; emptyAt = 0; car.speedAt = car.rpmAt = car.zeroSince = 0; guardMotion(); }
+    function resetStanding() {
+        speedVersion++; emptyAt = 0; car.speedAt = car.rpmAt = car.zeroSince = 0; guardMotion();
+        if (diag.arbiter) diag.arbiter.invalidate();
+    }
     const inCar = () => car.cond === null || IN_CAR.indexOf(car.cond) >= 0;
     const cond = (hex) => {
         const v = parseInt((hex || '').slice(10, 12), 16);
         if (COND[v] && v !== car.cond) {
             const was = inCar();
             car.cond = v; log(`car ${COND[v]} (${hex})`);
+            if (!inCar() && diag.arbiter) diag.arbiter.invalidate();
             if (inCar() !== was) { light(true); push(); }
         }
         const on = carOn(hex);
         if (on === car.on) return;
+        if (!on && diag.arbiter) diag.arbiter.invalidate();
         car.on = on; log(`car ${on ? 'on' : 'off'} (${hex})`); push(); SEATS.forEach((s) => back(s, true));
         if (on) SEATS.filter((s) => !mover.axes(s).length).forEach((s) => mover.probe(s, true));   // a seat asleep at the start
     };
@@ -1031,6 +1036,10 @@ function main() {
         pollSpeed();
         if (!fresh(car.speedAt)) poll(RPM_GET, (h) => { rpm(h); SEATS.forEach(back); });
     }, 2000);
+    // A separate lease socket has no seat-probe or status-subscription side effects.
+    diag.share(path.join(path.dirname(CTL), 'g32-diag.sock'),
+        () => shuttingDown || !child || !inCar() || writing || snapshotReads,
+        () => seatWork() || mover.motion || mover.stopUnconfirmed);
     watchGear();
     setInterval(() => { if (lit && Date.now() - litAt > amb.RENEW_MS) light(true); }, 10000);
     setTimeout(() => {

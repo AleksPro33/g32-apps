@@ -8,7 +8,7 @@ module.exports={
       "kind": "app",
       "name": "G32 Light",
       "source": "G32",
-      "version": "2.10.4",
+      "version": "2.10.5",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"
@@ -19,7 +19,7 @@ module.exports={
       "kind": "app",
       "name": "Ошибки",
       "source": "G32",
-      "version": "2.15.13",
+      "version": "2.15.14",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"
@@ -30,7 +30,7 @@ module.exports={
       "kind": "app",
       "name": "Параметры",
       "source": "G32",
-      "version": "1.2.24",
+      "version": "1.2.25",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"
@@ -52,7 +52,7 @@ module.exports={
       "kind": "app",
       "name": "Прогрев",
       "source": "G32",
-      "version": "1.12.16",
+      "version": "1.12.17",
       "requires": {
         "idrive7-renderd": "2.1.15"
       }
@@ -62,7 +62,7 @@ module.exports={
       "kind": "app",
       "name": "АКПП",
       "source": "G32",
-      "version": "1.5.23",
+      "version": "1.5.24",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"
@@ -73,7 +73,7 @@ module.exports={
       "kind": "app",
       "name": "Сажевый фильтр",
       "source": "G32",
-      "version": "0.1.81",
+      "version": "0.1.82",
       "requires": {
         "idrive7-renderd": "2.1.19",
         "mgu-inputgate": "1.2.1",
@@ -144,7 +144,7 @@ module.exports={
       "kind": "app",
       "name": "G32 Lab",
       "source": "G32",
-      "version": "0.6.3",
+      "version": "0.7.0",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"
@@ -190,7 +190,7 @@ module.exports={
       "kind": "tool",
       "name": "Car Equipment",
       "source": "G32",
-      "version": "0.1.6",
+      "version": "0.1.7",
       "requires": {
         "iteriodev-comfort": "0.6.3",
         "mgu-deploy": "0.7.11"
@@ -212,7 +212,7 @@ module.exports={
       "kind": "tool",
       "name": "Comfort",
       "source": "G32",
-      "version": "0.6.17",
+      "version": "0.7.0",
       "requires": {
         "mgu-deploy": "0.7.11"
       }
@@ -232,7 +232,7 @@ module.exports={
       "kind": "tool",
       "name": "BimmerVision",
       "source": "G32",
-      "version": "0.2.131",
+      "version": "0.2.132",
       "requires": {
         "mgu-deploy": "0.8.18",
         "mgu-updater": "0.8.45",

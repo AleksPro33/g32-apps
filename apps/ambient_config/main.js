@@ -89,6 +89,7 @@ async function background(bg) {
     ambient.on('lightSample',value=>scan.observe(5,value,Date.now()));
     await ambient.start();
     const diag = await new Diag(signals, log).init();
+    diag.interactive = true;
     diag.quiet = true; diag.busyLog = false;
     // the lights found at an earlier start: the colour goes out at once, and the buses are read again after it
     S.setDecor(settings.get('decorWith'));

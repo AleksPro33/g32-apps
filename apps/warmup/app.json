@@ -12,7 +12,7 @@
       "description": "Прогрев масла, антифриза и АКПП, охлаждение турбины и история поездок"
     }
   },
-  "version": "1.12.16",
+  "version": "1.12.17",
   "vendor": "custom",
   "loggingId": "OA9A",
   "iconGlyph": "temp",

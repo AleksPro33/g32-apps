@@ -163,9 +163,9 @@ function create(signals,onValue,onState,extra) {
                 const field='cbsDataServiceList';
                 if(cbs&&handlers[field]&&fields[field].getter&&sub.proxy){
                     // The list may not change all trip. Read once on entering
-                    // Brakes. Never let a slow getter replace a newer notification.
+                    // Brakes or after wake. Never replace a newer notification.
                     s.refresh=async visible=>{
-                        if(blocked||!visible()||current!==s||sub.available===false)return;
+                        if(blocked||!visible()||current!==s||sub.available===false)return false;
                         const token=++revision;
                         try{
                             const value=await sub.proxy.getValue(field,3000);
@@ -173,6 +173,7 @@ function create(signals,onValue,onState,extra) {
                         }catch(_){
                             if(token===revision&&current===s&&visible())for(const row of rows[field])state(row,'error');
                         }
+                        return true;
                     };
                 }
             }

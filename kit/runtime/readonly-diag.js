@@ -86,7 +86,11 @@ class ReadOnlyDiag {
     wake(target) { if (target === undefined) this.misses = {}; else delete this.misses[target]; }
 
     /** Drop every request still waiting in the queue: they resolve with undefined (not sent), not null. */
-    cancel() { this.gen++; }
+    cancel() {
+        this.gen++;
+        const ticket = LINKS.get(this).pendingTicket;
+        if (ticket && ticket.cancel) ticket.cancel();
+    }
 
     /** Physical request (kit/dids.js calls this): the unit's reply bytes, or null. */
     physical(target, sid, data, timeoutMs, accept) {
@@ -96,7 +100,8 @@ class ReadOnlyDiag {
         return this.queue(async () => {
             this.stats.sent++;
             const t0 = Date.now();
-            const uds = await LINKS.get(this).physical(target, sid, d, timeoutMs || 1500, accept);
+            const gen = this.gen;
+            const uds = await LINKS.get(this).physical(target, sid, d, timeoutMs || 1500, accept, {current: () => this.gen === gen});
             if (uds) { this.stats.ms += Date.now() - t0; this.stats.timed++; }
             if (!uds) {
                 this.stats.missed++;
@@ -136,7 +141,8 @@ class ReadOnlyDiag {
         try { check(ALL, 0x22, d, true); } catch (e) { return this.blocked(e); }
         return this.queue(async () => {
             this.stats.sent++;
-            const replies = await LINKS.get(this).functional(0x22, d, Object.assign({ idleMs: 3000, maxMs: 15000 }, opts));
+            const gen = this.gen;
+            const replies = await LINKS.get(this).functional(0x22, d, Object.assign({ idleMs: 3000, maxMs: 15000 }, opts, {current: () => this.gen === gen}));
             const out = new Map();
             replies.forEach((u, addr) => {
                 out.set(addr, u[0] === 0x62 && u[1] === 0xF1 && u[2] === 0x50 && u.length >= 6 ? hex(((u[3] << 16) | (u[4] << 8) | u[5]) >>> 0, 6) : '');
@@ -160,7 +166,11 @@ class ReadOnlyDiag {
             const wait = Math.max(0, this.next - Date.now());
             if (wait) await sleep(wait);
             if (gen !== this.gen) return undefined;
-            try { return await fn(); } finally { this.next = Math.max(this.next, Date.now() + this.gapMs); }
+            try { return await fn(); }
+            catch (e) {
+                if (gen !== this.gen && e.message === 'G32_QUEUE_CANCELLED') return undefined;
+                throw e;
+            } finally { this.next = Math.max(this.next, Date.now() + this.gapMs); }
         };
         const p = this.chain.then(run, run);
         this.chain = p.catch(() => {});
