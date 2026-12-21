@@ -26,7 +26,7 @@ function draw(r,t,s,a){
     const tabs=Tabs.entries(s.audioType), targets=[], mix=Object.assign({},s.ticks,s.draft);
     const field=id=>id in s.ticks, draft=id=>id in s.draft, enabled=s.enabled;
     const pending=Object.keys(s.draft).length, count=Object.keys(s.ticks).length;
-    const native=s.tab==='Studio' && s.bmw, choice=s.choice;
+    const native=s.tab==='Studio' && s.bmw;
     const pick=!!(native&&native.guard&&enabled&&s.history&&!s.reading&&!pending);
     const complete=M.controls.every(field), axes=field('balance')&&field('fader');
     const ready=p=>enabled&&S.available(p,s.ticks);
@@ -184,7 +184,7 @@ function draw(r,t,s,a){
         if(s.tab==='Settings')Pictures.paint(r,7,87,105,218,218);
     }
     if(s.tab==='Studio'){
-        const quick=enabled&&!s.reading&&!pending&&!choice&&mode&&!!s.slots&&(mode!=='tone'||!!s.toneSlots);
+        const quick=enabled&&!s.reading&&!pending&&mode&&!!s.slots&&(mode!=='tone'||!!s.toneSlots);
         text(native?'Тембр · EQ':mode==='tone'?'Только тембр':'Профили звука',35,79,27,gold);
         text(pending?'Есть черновик':!mode?'Мало данных':!s.slots||mode==='tone'&&!s.toneSlots?'Нет памяти':mode==='tone'&&!native?'9 регуляторов':'В одно касание',36,108,20,dim);
         S.hk.forEach((p,i)=>{
@@ -203,16 +203,16 @@ function draw(r,t,s,a){
         line(1040,62,1040,113,'#514639');
         if(native){
             const prev=s.previous;
-            keycap('bmw-undo',BMW.valid(prev)?'Вернуть «'+BMW.names[prev]+'»':'Нет предыдущего профиля',
-                1064,54,501,pick&&BMW.valid(prev)&&!choice,()=>a.chooseProfile(prev,native),'',67);
+            keycap('bmw-undo-'+native.id+'-'+prev,BMW.valid(prev)?'Вернуть «'+BMW.names[prev]+'»':'Нет предыдущего профиля',
+                1064,54,501,pick&&BMW.valid(prev)&&!(Date.now()<s.undoUntil),()=>a.chooseProfile(prev,native,true),'',67);
             BMW.names.forEach((name,i)=>{
-                const x=bmwX(i),on=native.id===i,selected=choice&&choice.target===i;
+                const x=bmwX(i),on=native.id===i,selected=s.switching===i;
                 if(!photos)wave(x+20,221,250,18+i*6,10);
                 r.gradientRect(x,139,290,258,[[0,'#080a0b45'],[.36,'#080a0b00'],[.77,'#080a0bdc'],[1,'#080a0bff']]);
                 border(x,139,290,258,on?gold:selected?cool:'#ffffff37',on||selected?3:1,5);
                 if(on){r.circle(x+255,172,17,pale);check(x+255,172,bg);}
                 text(name,x+17,343,30,on?pale:selected?cool:ink);
-                text(on?'Активен в BMW':selected?'К применению':'Профиль BMW',
+                text(on?'Активен в BMW':selected?'Переключаем…':'Профиль BMW',
                     x+18,377,21,on?gold:selected?cool:dim);
                 if(pick && !on)hit('bmw-'+i,x,139,290,258,()=>a.chooseProfile(i,native));
             });
@@ -362,8 +362,7 @@ function draw(r,t,s,a){
         s.reading?'Чтение BMW':'Нет показаний BMW';
     const hint=native&&(!native.guard?'Неполные данные. Смена профиля недоступна':
         !s.history?'Память возврата недоступна':pending?'Завершите или отмените настройку тембра':
-        choice?'Выбран профиль «'+BMW.names[choice.target]+'». Нажмите «Применить»':
-        'Выберите профиль BMW и нажмите «Применить»');
+        'Коснитесь карточки, чтобы сменить профиль BMW');
     const note=s.blocking?'Проверьте привязки':s.note||hint||(!s.slots?'Память недоступна':
         !count?'Проверьте соединение с аудиосистемой':mode==='tone'&&s.tab==='Studio'?'Профили меняют только тембр. Сцена и фокус сохраняются.':count<13?'Часть функций недоступна':
         !complete?seat:genre+'   /   '+scene+'   /   '+seat);
@@ -382,10 +381,11 @@ function draw(r,t,s,a){
         mid(labels[id]+'  '+sign(mix[id]),782,478,22,ink);
         keycap('plus','',896,441,76,enabled,()=>a.step(id,1));
     }
-    keycap('refresh','Обновить',1000,438,174,!s.reading&&!s.writing,a.refresh,'',63);
-    keycap('cancel','Отмена',1187,438,149,!!(pending||choice)&&!s.writing,a.clear,'',63);
-    keycap('apply','Применить',1349,438,216,choice?pick:enabled&&pending&&!s.reading,
-        choice?()=>a.applyProfile(choice):a.apply,'primary',63);
+    keycap('refresh','Обновить',native&&!pending?1391:1000,438,174,!s.reading&&!s.writing,a.refresh,'',63);
+    if(!native || pending){
+        keycap('cancel','Отмена',1187,438,149,!!pending&&!s.writing,a.clear,'',63);
+        keycap('apply','Применить',1349,438,216,enabled&&pending&&!s.reading,a.apply,'primary',63);
+    }
     r.targets=targets;s.targets=targets;
     G.frame(r,palette(t),tabs.map(k=>title[k]),tabs.indexOf(s.tab),[]);
 }

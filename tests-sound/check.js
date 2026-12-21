@@ -6,7 +6,7 @@ let storageFault=false;
 const app = process.env.SOUND_STAGE || path.resolve(__dirname, '../dist/getproger_eq_config/source/javascript');
 const runtime = path.join(app, 'kit');
 const out = process.env.G32_PREVIEW;
-assert.strictEqual(require(path.join(runtime, 'app-spec.json')).version,'0.1.7');
+assert.strictEqual(require(path.join(runtime, 'app-spec.json')).version,'0.1.8');
 const files = {}, fake = {
     readFileSync(name) { if (files[name]) return files[name]; throw Object.assign(Error(), {code:'ENOENT'}); },
     openSync(name){return name;}, writeFileSync(name,data){files[name]=data;},
@@ -165,27 +165,40 @@ async function tap(id){await run(id);await draw();}
     await tab(0);await tap('refresh');png('bmw');
     for(const name of ['Студия','Концертный зал','Сцена','Кинотеатр','Лаундж'])eq(has(name),true);
     eq(has('В BMW  ·  Концертный зал'),true);eq(!!target('bmw-1'),false);
-    eq(!!target('bmw-undo'),false);eq(!!target('scene-0'),false);
-    await tap('bmw-0');eq(!!target('hk-0'),false);eq(has('К применению'),true);
-    const stale=target('apply').run;
-    await tap('cancel');await stale();eq(writes.length,oldWrites);
-    await tap('bmw-4');await tab(2);eq(!!target('apply'),false);
-    await tab(0);await tap('bmw-2');level[37]=3;await tap('refresh');
-    eq(!!target('apply'),false);eq(has('Выбор отменён')||has('Черновик отменён'),true);
-    level[37]=1;await tap('refresh');await tap('bmw-3');
-    level[37]=4;await tap('apply');eq(writes.length,oldWrites);eq(level[37],4);
-    level[37]=1;await tap('refresh');storageFault=true;await tap('bmw-2');await tap('apply');
+    const undo=()=>frame.targets.find(t=>t.key.startsWith('bmw-undo-'));
+    // Use the display's touch path, retaining the promise only so the test can wait for it.
+    function touchOnce(t){
+        const run=t.run, x=t.x+t.w/2, y=t.y+t.h/2;
+        let job;
+        t.run=()=>{job=run();return job;};
+        display._touch(1,x,y);eq(!!job,false);
+        display._touch(3,x,y);eq(!!job,true);
+        t.run=run;
+        return job;
+    }
+    eq(!!undo(),false);eq(!!target('scene-0'),false);
+    eq(has('Применить'),false);eq(has('Отмена'),false);
+    const stale=target('bmw-2').run;
+    await tab(2);await tab(0);await stale();eq(writes.length,oldWrites);
+    await tab(1);await tap(frame.targets.find(t=>t.key.startsWith('profile-')).key);await tab(0);
+    eq(!!target('bmw-2'),false);eq(!!target('cancel'),true);await tap('cancel');
+    level[37]=4;await tap('bmw-3');eq(writes.length,oldWrites);eq(level[37],4);
+    eq(has('Выбор отменён'),true);
+    level[37]=1;await tap('refresh');storageFault=true;await tap('bmw-2');
     storageFault=false;eq(writes.length,oldWrites);eq(has('Нет копии'),true);
-    await tap('bmw-2');delay=true;const cancelled=run('apply');
+    delay=true;const cancelled=run('bmw-2');
     focus=false;onFocus('MAIN',false);release();await cancelled;focus=true;onFocus('MAIN',true);await draw();
     eq(writes.length,oldWrites);eq(!!target('apply'),false);
     for(const k of [2,3,4,0]){
         const start=writes.length;
-        await tap('bmw-'+k);eq(writes.length,start);eq(level[37],1);
-        if(k===2)png('bmw-choice');
-        await tap('apply');eq(level[37],k);eq(writes.length,start+1);
+        const select=target('bmw-'+k).run;
+        delay=true;const switching=touchOnce(target('bmw-'+k));await select();await run('bmw-4');await draw();
+        eq(writes.length,start);eq(level[37],1);eq(has('Переключаем…'),true);
+        eq(!!target('hk-0'),false);eq(!!target('apply'),false);eq(!!undo(),false);
+        if(k===2)png('bmw-switching');
+        release();await switching;await draw();eq(level[37],k);eq(writes.length,start+1);
         eq(has('BMW подтвердил профиль'),true);eq(!!target('bmw-'+k),false);
-        eq(!!target('bmw-undo'),true);eq(!!target('apply'),false);
+        eq(undo().key,'bmw-undo-'+k+'-1');eq(!!target('apply'),false);
         if(k===2){
             png('bmw-changed');
             const now=Date.now;
@@ -193,8 +206,15 @@ async function tap(id){await run(id);await draw();}
             eq(has('BMW подтвердил профиль'),false);eq(has('В BMW  ·  Лаундж'),true);
             level[37]=2;impl.start(ctx);await draw();
         }
-        await tap('bmw-undo');eq(writes.length,start+1);eq(level[37],k);
-        await tap('apply');eq(level[37],1);eq(writes.length,start+2);
+        const restore=undo().run;
+        const restoring=touchOnce(undo());await restore();await restoring;await draw();
+        eq(level[37],1);eq(writes.length,start+2);eq(!!undo(),false);
+        await select();await restore();eq(writes.length,start+2);
+        if(k===0){
+            await new Promise(resolve=>setTimeout(resolve,550));await draw();
+            eq(undo().key,'bmw-undo-1-0');await tap('bmw-undo-1-0');
+            eq(level[37],0);await tap('bmw-1');eq(level[37],1);
+        }
         eq(files['/virtual/studio-v1.json'],fullMemory);
         eq(files['/virtual/tone-before-v1.json'],savedTone);
     }

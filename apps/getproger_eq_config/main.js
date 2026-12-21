@@ -32,7 +32,7 @@ mgu.run({ start(ctx) {
     const s = {audioType: mode(settings.get('audioType')), names, profiles: !!profiles,
         tab: 'Studio', voiced: false, page: 0, arm: null, slots: memory && memory.slots, editing: null, targets: [],
         toneSlots: toneMemory && toneMemory.slots, surroundReason: '', current: {}, ticks: {}, draft: {}, base: {}, errors: 0, age: null, writing: false,
-        bmw:null, choice:null, previous:null, history:!!history,
+        bmw:null, switching:null, previous:null, history:!!history, undoUntil:0,
         reading: false, note: '', error: false, blocking: !!legacy.error || conflict};
     if (s.audioType === 'stereo') s.tab = 'Scene';
     let loop, stamp = null, last = null, serial = 0, drag = null, eventTimer, panic = false;
@@ -46,7 +46,6 @@ mgu.run({ start(ctx) {
     const fresh = () => age() >= 0 && age() < EXPIRE;
     const editable = () => !s.diag && visible() && fresh() && !s.writing && !s.blocking;
     function discard() {
-        s.choice=null;
         s.draft = {}; s.base = {}; s.arm = null; s.editing = null; drag = null;
     }
     function invalidate() {
@@ -103,8 +102,7 @@ mgu.run({ start(ctx) {
             const started = Date.now(), shot = await audio.snapshot();
             if (epoch !== serial || !visible()) return;
             accept(shot, started);
-            if ((s.choice && !BMW.same(s.choice.base,s.bmw)) ||
-                Object.keys(s.base).some((k) => s.current[k] !== s.base[k])) {
+            if (Object.keys(s.base).some((k) => s.current[k] !== s.base[k])) {
                 discard(); note('Настройки BMW изменились. Черновик отменён', true);
             } else if (manual || s.note === 'Нет свежих данных аудиосистемы' || s.note === 'Показания устарели') note('');
         } catch (e) {
@@ -116,7 +114,7 @@ mgu.run({ start(ctx) {
         } finally { s.reading = false; kick(); }
     }
     function setValue(id, value) {
-        if (s.choice || !editable() || !(id in s.ticks)) return;
+        if (!editable() || !(id in s.ticks)) return;
         if (!(id in s.base)) s.base[id] = s.current[id];
         s.draft[id] = id === 'surround' ? !!value : id === 'surroundLevel' ?
             Math.max(-2, Math.min(2, Math.round(value))) : M.tick(value);
@@ -151,7 +149,7 @@ mgu.run({ start(ctx) {
         } catch(e) { log.warn(String(e)); note('Ошибка сохранения M'+key,true); }
     }
     async function apply(profile, mode, restoreTone) {
-        if (s.choice || !editable() || s.reading || drag) return;
+        if (!editable() || s.reading || drag) return;
         const pending = Object.keys(s.draft).length;
         const quick = !!profile || restoreTone;
         if (quick && (pending || !memory || mode !== Studio.quickMode(s.ticks))) return;
@@ -212,22 +210,19 @@ mgu.run({ start(ctx) {
     }
     const canChoose=()=>editable() && !s.reading && !drag && history && s.bmw && s.bmw.guard &&
         s.tab==='Studio' && s.audioType==='extended' && !Object.keys(s.draft).length;
-    function chooseProfile(target,base) {
-        if(!canChoose() || !BMW.valid(target) || !BMW.same(base,s.bmw))return;
-        s.choice=target===base.id?null:{base,target};
-        note('');
-    }
-    async function applyProfile(choice) {
-        if(!choice || choice!==s.choice || !canChoose() || !BMW.same(choice.base,s.bmw))return;
+    async function chooseProfile(target,base,undo) {
+        // Only accept a tap from the current snapshot, including after an A → B → A cycle.
+        if(!canChoose() || !BMW.valid(target) || base!==s.bmw || target===base.id)return;
+        if(undo && (target!==s.previous || Date.now()<s.undoUntil))return;
         const epoch=serial, start=Date.now();
         const allowed=()=>epoch===serial && visible() && s.tab==='Studio' &&
             Date.now()>=start && Date.now()-start<EXPIRE;
-        s.writing=true; s.choice=null;
-        note('Проверяем профиль BMW');
+        s.writing=true; s.switching=target;
+        note('Включаем профиль «'+BMW.names[target]+'»');
         let message, error=false;
         try {
-            await BMW.change(audio,history,choice.base,choice.target,allowed);
-            message='BMW подтвердил профиль «'+BMW.names[choice.target]+'»';
+            await BMW.change(audio,history,base,target,allowed);
+            message='BMW подтвердил профиль «'+BMW.names[target]+'»';
         } catch(e) {
             error=true;
             message=({
@@ -237,10 +232,13 @@ mgu.run({ start(ctx) {
             })[e.message] || 'Смена не подтверждена. Проверьте профиль в BMW';
             log.warn(String(e));
         } finally {
-            invalidate(); s.writing=false; last=null;
+            // Undo changes its destination in place. Ignore a second tap on the same button.
+            if(undo)s.undoUntil=Date.now()+500;
+            else if(!error)s.undoUntil=0;
+            invalidate(); s.switching=null; s.writing=false; last=null;
             const active=allowed();
             note(active?message:'Проверьте текущий профиль в BMW',error || !active,
-                active&&!error?choice.target:undefined);
+                active&&!error?target:undefined);
         }
     }
     function clear() { if (!s.writing) { discard(); note(''); } }
@@ -274,7 +272,7 @@ mgu.run({ start(ctx) {
         if (!Tabs.entries(s.audioType).includes(s.tab)) s.tab = 'Scene';
     }
     const actions = {
-        chooseProfile,applyProfile,
+        chooseProfile,
         openDiag() {
             if (s.tab!=='Settings' || s.diag || !visible() || s.writing || Object.keys(s.draft).length) return;
             serial++; clearTimeout(eventTimer); invalidate();
@@ -297,7 +295,7 @@ mgu.run({ start(ctx) {
         },
         tab(i) {
             const target = Tabs.entries(s.audioType)[i];
-            if (target && s.tab!==target && !s.writing) s.choice=null;
+            if (target && s.tab!==target && !s.writing && s.bmw) s.bmw=Object.assign({},s.bmw);
             if (target && s.diag) closeDiag();
             if (target && s.tab !== target && !s.writing) { s.tab = target; drag = null; s.editing = null; if(s.arm) note(''); s.arm=null; kick(); }
         },
