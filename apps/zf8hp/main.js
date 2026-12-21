@@ -8,6 +8,7 @@ const { t: translate, getLanguage, plural } = require('./kit/i18n');
 const C = require('./catalog');
 const E = require('./egs');
 const Reader = require('./reader');
+const B1 = require('./kit/gszfb1');
 const DEMO = require('./demo');
 
 const PAGES = ['Обзор', 'Пакеты', 'Карты', 'Ячейки', 'Нагрев', 'Данные', 'Схема', 'История'];
@@ -93,7 +94,7 @@ mgu.run({
             reader.setWanted(ds);
         }
 
-        ui.onClick('BTN_PAGE', () => { page = (page + 1) % PAGES.length; wanted(); });
+        ui.onClick('BTN_PAGE', () => { page = (page + 1) % (reader.comparing ? 2 : PAGES.length); wanted(); });
         // a finger dragged on a Details list, or the controller turned on it (cv.scroll): that list moves
         ctx.onScroll((dy) => {
             const s = page !== 5 ? null : detailMode === 1 ? scroll.faults : detailMode === 2 ? scroll.records : null;
@@ -118,6 +119,7 @@ mgu.run({
             wanted();
         });
         ui.onClick('BTN_ACTION', () => {
+            if (reader.comparing) { reader.refresh(); return; }
             if (page === 2) { page = 3; wanted(); return; }
             if (page === 3) {
                 const options = ['1', '2', 'cold1', 'cold2'];
@@ -497,9 +499,52 @@ mgu.run({
             lines.forEach((s, i) => cv.text(s, 859, 128 + i * (358 + ex) / 7, 23, i === 2 ? BLUE : t.text));
         }
 
+        function comparison(cv,t) {
+            if (page > 1) page = 0;
+            const rows = B1.ids.map(k => reader.records[k]);
+            const complete = rows.every(Boolean);
+            const online = reader.diag && reader.diag.available;
+            const count = rows.filter(r => r && r.ok).length;
+            const label = !online ? 'Нет связи' : complete ? 'Прочитано ' + count + ' из 3' : 'Читаем EGS';
+            G.frame(cv,t,['Сверка A–E','Ответы EGS'],page,[{text:'GSZFB1   ·   0F21D0',color:BLUE},{text:label,color:t.warn}]);
+            const stamp = reader.records.F150;
+            subtitle(cv,t,'Снимок для сверки с BimmerLink', stamp ? 'Начало чтения   ·   '+age(stamp) : '');
+            const txt = (s,x,y,size,color,align) => cv.text(s,x,y,size,color||t.text,{align:align||'left'});
+            const error = r => r ? r.error : 'Ожидание';
+            if (!page) {
+                const oil = rows[0];
+                G.panel(cv,t,24,99,360,301,'Масло АКПП');
+                txt(oil && oil.ok ? tN(oil.values[0])+' '+tU() : '—',204,266,61,TEAL,'center');
+                txt(oil && oil.ok ? 'DA12' : error(oil),204,343,23,t.dim,'center');
+                G.panel(cv,t,401,99,1175,301,'Поправки наполнения');
+                PACKS.forEach((s,i)=>txt(s,850+i*157,201,25,BLUE,'center'));
+                ['Давление, мбар','Быстрое наполнение, мс'].forEach((s,i)=>{
+                    const r=rows[i+1], y=267+i*77;
+                    txt(s,426,y,24,t.dim);
+                    if (r && r.ok) r.values.forEach((v,j)=>txt(signed(v),850+j*157,y,34,t.text,'center'));
+                    else txt(error(r),850,y,25,t.warn);
+                });
+            } else {
+                G.panel(cv,t,24,99,1552,301,'Данные после заголовка ответа 62');
+                ['DA12   Масло','413A   Давление','4140   Время'].forEach((s,i)=>{
+                    const r=rows[i],y=209+i*66;
+                    txt(s,50,y,25,BLUE);
+                    txt(r && r.raw ? r.raw.match(/../g).slice(0,12).join(' ') + (r.bytes>12?' …':'') : '—',409,y,25);
+                    txt(r && r.ok ? r.bytes+(r.bytes===2?' байта':' байт') : error(r),1536,y,23,r&&r.ok?TEAL:t.warn,'right');
+                });
+            }
+            txt('Показания пока не проверены на автомобиле. Снимок не сохраняется в истории.',34,451+ex,23,t.warn);
+            txt('На стоянке сфотографируйте оба экрана. Перед запуском BimmerLink закройте «АКПП».',34,489+ex,21,t.dim);
+            if (complete) G.button(cv,t,1210,428+ex,346,64,'Повторить чтение',()=>reader.refresh(),{key:'b1-refresh',primary:true});
+        }
+
         ctx.loop('MAIN', 5, () => {
             const t = ctx.theme(), cv = ctx.canvas(1600, 520).clear(t.bg);
             ex = G.pageBottom(cv) - G.BOTTOM;
+            if (!demo() && reader.comparing) {
+                comparison(cv,t);
+                return ui.image('MAIN_GFX',cv);
+            }
             const state = demo() ? 'DEMO' : reader.status();
             frameRecords = {};
             if (!demo()) Object.keys(reader.records).forEach(d => {

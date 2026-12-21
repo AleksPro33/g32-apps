@@ -39,8 +39,11 @@ function bench(mode){
                 if(mode==='busy')return 'BUSY';
                 if(mode==='stale')return 'NO_ERROR';
                 const variants=ecu===18?[15,31,232,0]:[15,37,208];
+                if(mode.startsWith('b1')&&ecu===24)variants[1]=33;
+                if(mode==='b1suffix'&&ecu===24)variants.push(0);
                 if(mode==='other')variants[1]=0;
                 let data=did===0xf150?variants:expect[did];
+                if(did===0xda12)data=mode==='b1short'?[119]:[0,119];
                 if(mode==='active'&&did===0x467e)data=[0,0,0,2];
                 if(mode==='bad'&&did===0x44be)data=[1];
                 if(mode==='bad'&&did===0x44bb)data=[255];
@@ -90,6 +93,31 @@ async function run(mode){
     eq(v.since,0x06e078*0.001);eq(v.average,0x08cde8*0.001);
 }
 async function test(){
+    for(const mode of ['b1','b1short','b1suffix','b1auto']){
+        const b=bench(mode);
+        assert(b.api.start({dde:false,egs:true,compareB1:mode!=='b1auto'}));
+        while(b.api.busy())await wait(25);
+        const r=b.results[0];
+        assert.deepStrictEqual(r.values,{});
+        if(mode==='b1suffix'||mode==='b1auto'){
+            assert.deepStrictEqual(b.reads,[[24,0xf150]]);
+            eq(r.egs,mode==='b1auto'?'manual':'error');
+        }else{
+            assert.deepStrictEqual(b.reads,[[24,0xf150],[24,0xda12]]);
+            eq(r.egs,'compare');
+            if(mode==='b1short')assert(r.b1.error&&!r.b1.oil);
+            else eq(r.b1.oil,71);
+        }
+    }
+    const verify=bench('b1'),saved=[];
+    const check=require('../dist/g32_lab/source/javascript/poll').create(
+        {signals:verify.signals,log:{info(){},warn(){}}},{recording:()=>true,
+            diagnostic:r=>saved.push(r)},()=>true,()=>{});
+    check.press(false,false);while(check.busy())await wait(25);
+    eq(check.state.b1.oil,71);eq(saved.length,1);
+    assert(!saved[0].b1&&!('atf' in saved[0].values));
+    check.cancel();assert(!check.state.b1);
+    console.log('GSZFB1 Lab: manual DA12, no automatic polling or archive, bad length and F150 suffix rejected.');
     const car=bench('normal'),results=[];
     let ms=0,visible=true;
     const auto=require('../dist/g32_lab/source/javascript/poll').create(

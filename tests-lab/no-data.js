@@ -8,6 +8,7 @@ for(const f of ['car.js','sim.js'])assert(!fs.existsSync(path.join(js,'kit',f)))
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'g32-lab-empty-'));
 let capture;
 const hu=headUnit(stage,{fresh:true,dataDir:dir,image(name,image){
+    if(capture==='lab-gszfb1')image.text('СТЕНД',1100,25,18,'#ffc177');
     if(capture&&process.argv[2])fs.writeFileSync(path.join(process.argv[2],capture+'.png'),image.png());
     capture=null;
 }});
@@ -42,6 +43,13 @@ async function press(id){
     await draw();
 }
 async function test(){
+    require(path.join(js,'health-diag')).create=(ctx,usable,finish)=>({
+        start(plan){
+            assert(plan.compareB1 && usable());
+            finish({egs:'compare',b1:{oil:71},values:{}});
+            return true;
+        },cancel(){}
+    });
     await trips.ready;hu.start();capture='record';await draw();shows('Начать сбор данных');
     capture='health-empty';await press('BTN_HEALTH');shows('Двигатель');
     await press('section-dpf');shows('Сажевый фильтр');assert(!hit('measure')&&!hit('metric-soot'));
@@ -67,6 +75,17 @@ async function test(){
     capture='lab-paused';await press('external');shows('Снять паузу Lab');
     assert(trips.recording()&&trips.background().external);
     await press('external');await press('automatic');assert(!trips.background().automatic);
+    // The existing controller owns its poller. Inject a transient check through
+    // the same health status path and verify it never appears as an archived value.
+    assert(trips.diagnostic({egs:'manual',values:{}}));
+    await press('BTN_HEALTH');await press('section-gear');
+    shows('GSZFB1');shows('Вручную');assert(!hit('metric-atfEgs'));
+    capture='lab-gszfb1';await press('measure');
+    shows('71 °C');shows('Для сверки');assert(!hit('metric-atfEgs'));
+    assert(!trips.health().recent.atfEgs);
+    await press('section-dpf');await press('section-gear');
+    assert(!labels.includes('71 °C'));
+    await press('BTN_TRIPS');await press('sub0');
     await press('rejoin');await trips.settled();
     assert(!hit('rejoin'));await draw(11000);assert(hit('rejoin'));
     await press('sub1');await press('speed');shows('Нет подписки');await press('openCatalog');

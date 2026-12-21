@@ -3,6 +3,7 @@
 // apps/zf8hp/{reader,catalog}.js. No scanning, no write, no simulated fallback.
 const {ReadOnlyDiag}=require('./kit/readonly-diag');
 const condition=require('./kit/condition');
+const B1=require('./kit/gszfb1');
 const {now}=require('./experiment');
 const DDE=0x12, EGS=0x18, ID=0xF150;
 const profile=[
@@ -127,6 +128,15 @@ function create(ctx,usable,onResult){
         if(!u)return 'timeout';
         const id=parse(dde?u.slice(0,6):u,ID,3);
         if(id===null)return 'error';
+        if(!dde && id===parseInt(B1.index,16)){
+            if(background||s.plan.compareB1!==true)return 'manual';
+            const data=await read(s,EGS,0xDA12);
+            if(!check(s))return 'offline';
+            const sample=B1.decode('DA12',data);
+            // Never put this in result.values, which feeds the recorder and export.
+            s.result.b1=sample.ok?{oil:sample.values[0]}:{error:sample.error};
+            return 'compare';
+        }
         if(id!==(dde?0x0F1FE8:0x0F25D0))return 'unknown';
         const out=s.result.values;
         function put(key,n,frame){

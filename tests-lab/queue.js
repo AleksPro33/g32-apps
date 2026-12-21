@@ -45,13 +45,20 @@ function inventory(){
         return {isFile:()=>true,size:100};
     },readFileSync:p=>JSON.stringify(files[p])};
     const c='/var/opt/iteriodev-comfort/current/component.json',root='/var/opt/public/oap/oap_';
-    for(const id of Object.keys(compat.minimum))eq(catalog.rows.find(r=>r.id===id).version,compat.minimum[id]);
+    // The GSZFB1 comparison adds no IPC changes. Keep the existing queue floor.
+    for(const id of Object.keys(compat.minimum))eq(catalog.rows.find(r=>r.id===id).version,
+        id==='zf8hp'?'1.6.0':compat.minimum[id]);
+    eq(compat.minimum.zf8hp,'1.5.24');
     assert(compat.check(io).includes('Lab'));
     files[root+'12201/data/apps/g32_lab.json']={userId:123};
     files[root+'123/source/package.json']={name:'g32_lab',version:'0.8.0'};
     assert(compat.check(io));files[c]={id:'iteriodev-comfort',version:'0.6.16'};
     assert(compat.check(io).includes('0.7.0'));
     files[c].version='0.7.0';eq(compat.check(io),'');
+    files[root+'12201/data/apps/zf8hp.json']={userId:112};
+    const zf=files[root+'112/source/package.json']={name:'zf8hp',version:'1.5.23'};
+    assert(compat.check(io).includes('1.5.24'));
+    for(const v of ['1.5.24','1.6.0']){zf.version=v;eq(compat.check(io),'');}
     const record=root+'12201/data/apps/dpf.json',pkg=root+'111/source/package.json';
     files[record]='denied';assert(compat.check(io));
     files[record]={userId:111};assert(compat.check(io));

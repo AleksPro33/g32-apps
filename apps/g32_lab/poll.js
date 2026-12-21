@@ -14,7 +14,7 @@ function create(ctx,trips,usable,redraw,clock=now,factories,panel=()=>require('.
         const bg=trips.background&&trips.background();
         return usable()&&trips.recording()&&!(bg&&(bg.automatic||bg.external));
     };
-    const label=code=>({ok:'получено',partial:'частично',offline:'нет связи',error:'ошибка',
+    const label=code=>({manual:'вручную',compare:'сверка',ok:'получено',partial:'частично',offline:'нет связи',error:'ошибка',
         timeout:'нет ответа',unknown:'нет профиля',busy:'занято',queue:'нет очереди'}[code]||'—');
     function end(){
         state.auto=false;state.next=0;owner=null;
@@ -24,6 +24,10 @@ function create(ctx,trips,usable,redraw,clock=now,factories,panel=()=>require('.
         if(owner!==id||!valid())return end();
         owner=null;
         const keys=Object.keys(allowed).filter(k=>r[k]!==undefined);
+        if(r.b1&&!state.auto){
+            state.b1=Object.assign({at:Date.now()},r.b1);
+            delete r.b1;
+        }
         if(!trips.diagnostic(Object.assign({},r,{auto:state.auto}))){
             end();state.note='Запись остановлена';
         }else{
@@ -48,6 +52,8 @@ function create(ctx,trips,usable,redraw,clock=now,factories,panel=()=>require('.
             state.reader=id;
         }
         const t=clock(),plan=Object.assign({},allowed);
+        delete state.b1;
+        if(!auto&&!id)plan.compareB1=true;
         if(repeat&&id===0){
             const age=trips.health().age.atf;
             if(age!==undefined&&age<PERIOD)plan.egs=false;
@@ -67,7 +73,7 @@ function create(ctx,trips,usable,redraw,clock=now,factories,panel=()=>require('.
         state.next=Math.max(0,Math.ceil((due-t)/1000));
         if(state.auto&&owner===null&&t>=due)start(state.reader,true);
     }
-    function cancel(){end();state.note='';}
+    function cancel(){end();delete state.b1;state.note='';}
     function press(battery,auto){
         if(state.auto||owner!==null){cancel();state.note='Чтение остановлено';return;}
         start(battery?1:0,auto);

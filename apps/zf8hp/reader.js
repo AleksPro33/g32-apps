@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const C = require('./catalog');
 const E = require('./egs');
+const B1 = require('./kit/gszfb1');
 const { Diag, parseDtcReply } = require('./kit/diag');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Only observed layouts are allowed, even with a legacy "any" preference.
@@ -126,6 +127,7 @@ class Reader {
     }
     setWanted(ids) { const cat = this.catalog; this.wanted = Array.from(new Set(ids.filter((d) => d !== 'F150' && cat.records[d]))); }
     refresh() {
+        if (this.comparing && this.busy) return;
         if (!this.supported) this.reset();
         this.wanted.forEach(d => { delete this.attempts[d]; });
         this.faultAttempt = 0;
@@ -137,6 +139,7 @@ class Reader {
     }
     nextDue(now) {
         if (!this.checked) return 'F150';
+        if (this.comparing) return B1.ids.find(k => !Object.prototype.hasOwnProperty.call(this.attempts,k)) || null;
         if (!this.supported) return null;
         const auto = this.ctx.settings.get('autoRefresh') !== false;
         // Select the oldest pending deadline. Even a slow first DID cannot starve the rest.
@@ -152,8 +155,11 @@ class Reader {
     }
 
     async read(did) {
-        if (!(did === 'F150' ? C : this.catalog).records[did] || !/^[0-9A-F]{4}$/.test(did)) throw new Error('Not an allowed read identifier');
-        if (did !== 'F150' && !this.supported) return;
+        const comparison = this.comparing && did !== 'F150';
+        if (comparison ? !B1.ids.includes(did) :
+            (!(did === 'F150' ? C : this.catalog).records[did] || !/^[0-9A-F]{4}$/.test(did)))
+            throw new Error('Not an allowed read identifier');
+        if (did !== 'F150' && !this.supported && !comparison) return;
         const id = parseInt(did, 16), time = Date.now(), v = this.variant;
         this.attempts[did] = time;
         if (did !== 'F150' && v && (v.absent || []).indexOf(did) >= 0) {
@@ -171,6 +177,11 @@ class Reader {
                     maxRetries: 0, callTimeoutMs: 2500, hardTimeoutMs: 6500, pendingTimeoutMs: 2500 });
         } catch (e) { uds = null; }
         if (epoch !== this.epoch || this.ctx.settings.get('simulation') === 'on') return;
+        if (comparison) {
+            this.records[did] = Object.assign(B1.decode(did, uds), {at:Date.now()});
+            this.current = '';
+            return; // A comparison snapshot is never a live reading or an archive entry.
+        }
         const got = E.decode(did, uds, v && v.layouts && v.layouts[did], did === 'F150' ? C : this.catalog);
         if (did === 'F150') {
             if (!got.ok || got.bytes !== 3) {
@@ -186,8 +197,8 @@ class Reader {
             if (did !== 'F150') this.lastGood = Date.now();
             this.lastError = '';
             if (did === 'F150') {
-                if (!this.supported) this.lastError = 'Unsupported EGS variant: ' + got.raw;
-                this.ctx.log.info('EGS identification ' + got.raw + ', verified=' + this.verified + ', read=' + this.supported);
+                if (!this.supported && !this.comparing) this.lastError = 'Unsupported EGS variant: ' + got.raw;
+                this.ctx.log.info('EGS identification ' + got.raw + ', verified=' + this.verified + ', compare=' + this.comparing + ', read=' + (this.supported || this.comparing));
             }
             if (!this.logged) this.logged = {};
             if (!this.logged[did]) {
@@ -280,10 +291,12 @@ class Reader {
     /** Its records, gear names and maps: the variant's own catalog, else GSZFBCE's. */
     get catalog() { return catalogOf(this.sgbd); }
     get supported() { return this.checked && this.verified; }
+    get comparing() { return this.checked && this.sgbd === B1.index; }
 
     status() {
         if (!this.diag || !this.diag.available) return 'NO LINK';
         if (!this.checked) return 'IDENTIFYING';
+        if (this.comparing) return 'COMPARE';
         if (!this.supported) return 'OTHER EGS';
         return !this.lastGood || Date.now() < this.lastGood || Date.now() - this.lastGood > 12000 ? 'LINK STALE' : 'LIVE';
     }

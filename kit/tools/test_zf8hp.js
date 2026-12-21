@@ -13,7 +13,7 @@ fs.mkdirSync(path.join(testSource, 'kit'));
 for (const name of ['reader', 'catalog', 'egs']) {
     fs.copyFileSync(path.join(root, 'apps/zf8hp', name + '.js'), path.join(testSource, name + '.js'));
 }
-for (const name of ['diag.js','g32-transaction.js','g32-queue.js']) {
+for (const name of ['diag.js','g32-transaction.js','g32-queue.js','gszfb1.js']) {
     fs.copyFileSync(path.join(root, 'kit/runtime', name), path.join(testSource, 'kit', name));
 }
 fs.copyFileSync(path.join(root, 'kit/runtime/condition.js'), path.join(testSource, 'kit/condition.js'));

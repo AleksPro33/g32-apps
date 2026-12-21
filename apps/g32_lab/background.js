@@ -3,7 +3,7 @@
 const condition=require('./kit/condition');
 const POWER='de.bmw.infotainment.lifecycle.lifecycle.Lifecycle';
 const PERIOD=60000, WARMUP=20000, OFFSET=30000;
-const labels={ok:'получено',partial:'частично',offline:'нет связи',error:'ошибка',
+const labels={manual:'вручную',ok:'получено',partial:'частично',offline:'нет связи',error:'ошибка',
     timeout:'нет ответа',unknown:'нет профиля',queue:'нет очереди',busy:'занято'};
 function close(h){
     if(h&&h.shutdown)Promise.resolve().then(()=>h.shutdown()).catch(()=>{});
@@ -118,7 +118,7 @@ function create(bg,clock,trips,drivers=[require('./health-diag'),require('./batt
             s.reader=null;
             if(!trips.diagnostic(Object.assign({},r,{auto:true})))return;
             const keys=['dde','egs','battery'].filter(k=>r[k]);
-            for(const k of keys)if(['unknown','error','timeout'].includes(r[k]))skip[k]=true;
+            for(const k of keys)if(['manual','unknown','error','timeout'].includes(r[k]))skip[k]=true;
             if(!id&&plan.slow&&['ok','partial'].includes(r.dde))cycle.slow=t+300000;
             note=keys.map(k=>(k==='battery'?'OBD':k.toUpperCase())+' · '+labels[r[k]]).join('     ');
             if(panel)note+='     DPF на приборке';

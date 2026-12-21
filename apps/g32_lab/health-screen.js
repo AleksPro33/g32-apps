@@ -118,6 +118,15 @@ function draw(c,app,u){
         const y=154+i*56,b=d.recent[f.key],r=b&&b.values[f.key],age=d.age[f.key];
         const fresh=recording&&age!==undefined&&age<=(f.key==='rpm'?3000:f.manual&&(h.poll.auto||bg.automatic&&!bg.external)?65000:15000);
         const state=d.state[f.key];
+        if(recording&&f.key==='atfEgs'&&(state==='manual'||state==='compare')){
+            const v=h.poll.b1;
+            box(x,y,1200,51,'#102337');
+            txt('GSZFB1  ·  DA12',378,y+34,24,ink,370);
+            txt(v&&!v.error?v.oil+' °C':'—',771,y+34,25,orange,220);
+            txt(v?date(v.at):'—',1006,y+34,22,muted,293);
+            txt(v?v.error||'Для сверки':'Вручную',1315,y+34,21,orange,230);
+            return;
+        }
         const info=brakes?'CBS':battery&&f.manual?'OBD':f.manual?(f.group==='gear'?'EGS':'DDE'):'BMW';
         const label=!recording?(r?'Архив':'Нет данных'):fresh?info+'   '+Math.floor(age/1000)+' с назад':
             brakes&&state==='invalid'&&f.unit==='км'?'Нет пробега':
