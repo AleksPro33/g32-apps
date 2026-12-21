@@ -54,4 +54,28 @@ async function exercise() {
         console.log('G32 Mover: sample freshness, cancellation at dispatch, two STOP failures and inhibited restart OK');
     } finally { clearInterval(mover.idle);clearTimeout(mover.failTimer); }
 }
-exercise().catch(e=>{console.error(e.stack);process.exitCode=1;});
+// At 80 ms RTT the last redundant motor refresh used to take the slot of
+// the reading preceding STOP and leave this seat 12 counts beyond target.
+async function timedRecall(){
+    const fs=require('fs'),vm=require('vm'),mod={exports:{}};
+    let clock=100000,pos=33000,dir=0;
+    const advance=()=>{clock+=40;pos+=dir*6;};
+    vm.runInNewContext(fs.readFileSync(require.resolve('./seat'),'utf8'),{
+        module:mod,require,Buffer,Date:{now:()=>clock},setInterval:()=>1,
+        setTimeout(fn,n){clock+=n;Promise.resolve().then(fn);return 1;},clearTimeout(){}
+    });
+    const m=new mod.exports.Mover({send:async(unit,sid,data)=>{
+        advance();
+        const n=pos;
+        if(sid===0x2e)dir=data[3]===1?1:data[3]===2?-1:0;
+        advance();
+        return sid===0x22?[0x62,0xd7,0x02,n>>8,n&255]:[sid+0x40];
+    }},()=>true);
+    for(const target of [33600,33000]){
+        assert.strictEqual(await m.recall('passenger',{SLV:target}),'done');
+        assert.strictEqual(dir,0);
+        assert(Math.abs(pos-target)<=8,'final error '+(pos-target));
+    }
+    console.log('Timed seat recall: 80 ms RTT, stopped and within eight counts both ways');
+}
+exercise().then(timedRecall).catch(e=>{console.error(e.stack);process.exitCode=1;});

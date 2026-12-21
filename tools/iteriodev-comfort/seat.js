@@ -297,7 +297,9 @@ class Mover {
                 if (me.holder && now > me.holder.deadline) { me.why = 'released'; break; }   // let go before it even started
                 if (!parked()) { me.why = 'not parked'; break; }
                 if (now - t0 > (o.limit || LIMIT_MS)) { me.why = 'time limit'; break; }
-                if (now - sent >= RESEND_MS) {
+                // Near a recall target, take the next position reading before
+                // resending MOVE. A redundant write can delay STOP by a full RTT.
+                if (now - sent >= RESEND_MS && !(tried && o.nearTarget)) {
                     tried = true;
                     await this.write(seat, wheel ? wheelMove(axis, dir) : move(axis, dir), gate);
                     me.accepted = true;
@@ -430,15 +432,17 @@ class Mover {
             // as close as it gets: the last correction did not get closer, or the next would overshoot by more
             if (Math.abs(e) >= best || (best < Infinity && Math.abs(e) <= this.pulse(seat, axis) / 2)) break;
             const s = Math.sign(e), dir = s * (this.inv[seat][axis] ? -1 : 1);
+            const options = { parkedOnly, fast: true, nearTarget: false };
             let worse = false, stopAt = null, rateAt = 0;
             const why = await this.drive(seat, axis, dir, (p, ms, rate) => {
                 const left = (want - p[axis]) * s;    // still to go (below 0: past it)
                 if (ms > STALL_MS && left > Math.abs(e) + still) { worse = true; return 'wrong way'; }
                 // stop now when what it moves on after the stop leaves it closer than the next reading would
                 const r = Math.abs(rate), coast = r * this.lag(seat), step = r * Math.max(this.rtt, FAST_MS);
+                options.nearTarget = seat !== 'wheel' && rate * s > 0 && left - coast <= 2 * step;
                 if (left - coast <= Math.max(tol, step) / 2) { stopAt = p[axis]; rateAt = r; return 'there'; }
                 return null;
-            }, { parkedOnly, fast: true });
+            }, options);
             if (why !== 'there' && why !== 'end stop' && why !== 'wrong way') return why;
             await sleep(SETTLE_MS);
             if (this.haltAt >= t0) return 'stopped';
@@ -464,12 +468,13 @@ class Mover {
 
     /** Gentleman (parked only): the passenger seat all the way forward, the backrest a little forward; back: recall()
      * of where room() saved it was, parked only too */
-    async room() {
+    async room(checkpoint) {
         if (!this.parked()) return { why: 'not parked', was: null };
         const began = Date.now();
         if (!this.hall('passenger', 'SLV')) return { why: 'no positions', was: null };   // its end stop and way back need them
         const was = await this.read('passenger');
         if (this.haltAt >= began || !this.parked()) return { why: 'stopped', was };
+        if (checkpoint && (!checkpoint(was) || !this.parked())) return { why:'checkpoint unavailable', was };
         const why = await this.drive('passenger', 'SLV', 1, () => null, { parkedOnly: true });
         if (why !== 'end stop' && why !== 'time limit') return { why, was };
         if (this.haltAt >= began || !this.parked()) return { why: 'stopped', was };

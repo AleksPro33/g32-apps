@@ -3,20 +3,29 @@
 const fs=require('fs'),path=require('path'),vm=require('vm'),assert=require('assert'),EE=require('events');
 const source=fs.readFileSync(path.resolve(process.argv[2]||path.join(__dirname,'comfort.js')),'utf8').replace(/\r\n/g,'\n');
 let checks=0;const eq=(a,b)=>{assert.deepStrictEqual(a,b);checks++;},tick=async()=>{for(let i=0;i<70;i++)await Promise.resolve();};
-function fixture(){
+function fixture(confidence,editSchema){
  let now=100000;const commands=[],children=[],timers=[],mod={exports:{}};
- const fakefs={readFileSync:()=>JSON.stringify({memories:{driver:[{SLV:33000}]},exit:{driver:{SLV:32900}}}),mkdirSync:()=>{},unlinkSync:()=>{},chmodSync:()=>{},statSync:()=>({size:0}),appendFileSync:()=>{},writeFileSync:()=>{},renameSync:()=>{}};
+ const event={eventId:0x8001,schema:{t:'ArrayD',e:{t:'Struct',e:[
+   {n:'absoluteSeatLocation',t:'Enum',size:1,e:{frontRight:0}},
+   {n:'relativeSeatLocation',t:'Enum',size:1,e:{driver:1,passenger:3}},
+   {n:'occupancy',t:'Enum',size:1,e:{empty:0,person:1,childSeat:8}},
+   {n:'confidence',t:'Enum',size:1,e:{confirmed:confidence}}]}}};
+ if(editSchema)editSchema(event.schema.e.e,event);
+ const fakefs={openSync:()=>4,fsyncSync:()=>{},closeSync:()=>{},readFileSync:file=>file.endsWith('someip-interfaces.json')?JSON.stringify({interfaces:{
+   'example.SeatInformation':{serviceId:0x1030,events:{seatOccupancyStatusForEachSeat:event}}
+ }}):JSON.stringify({memories:{driver:[{SLV:33000}]},exit:{driver:{SLV:32900}}}),mkdirSync:()=>{},unlinkSync:()=>{},chmodSync:()=>{},statSync:()=>({size:0,isFile:()=>true}),appendFileSync:()=>{},writeFileSync:()=>{},renameSync:()=>{}};
  let connect;const server=new EE();server.listen=(p,f)=>{if(f)f();};
  class Uds{send(){throw Error('unexpected diagnostic request');}onEvent(){}}
  class Mover{constructor(){this.pos={driver:{SLV:33000},passenger:{SLV:33000}};this.hasWheel=false;}axes(){return ['SLV'];}hall(){return true;}halt(){}probe(){}read(){return Promise.resolve({SLV:33000});}recall(){commands.push('memory');return Promise.resolve('done');}room(){commands.push('room');return Promise.resolve({why:'done',was:{SLV:33000}});}jog(){commands.push('jog');}}
  const spawn=()=>{const c=new EE();c.stdin=new EE();c.stdout=new EE();c.stdin.write=()=>{};c.kill=()=>{};children.push(c);return c;};
- const req=id=>{if(id==='fs')return fakefs;if(id==='net')return {createServer:f=>{connect=f;return server;}};if(id==='path')return path;if(id==='child_process')return {spawn};if(id==='./uds')return {Uds};if(id==='./seat')return {Mover,AXES:['SLV']};if(id==='./ambient')return require('./ambient');throw Error(id);};
- const ctx={module:mod,require:req,__dirname,Buffer,console:{log:()=>{}},Date:class extends Date{static now(){return now;}},process:{argv:[],env:{},on:()=>{},exit:()=>{}},setTimeout:(f,ms)=>{timers.push({f,ms});return timers.length;},clearTimeout:()=>{},setInterval:()=>1};
- const marker='    subscribe();\n    setInterval';assert(source.includes(marker));vm.runInNewContext(source.replace(marker,'    module.exports.h={car,cond,door,status,request,hmi,selectGear,speed,mover,data,stationary,watchGear,guardMotion,publishAmbient,pollSpeed};return;\n    setInterval'),ctx,{filename:'fake-standing-service.js'});
+ const req=id=>{if(id==='./transfer-schema')return require(id);if(id==='fs')return fakefs;if(id==='net')return {createServer:f=>{connect=f;return server;}};if(id==='path')return path;if(id==='child_process')return {spawn};if(id==='./uds')return {Uds};if(id==='./seat')return {Mover,TOL:8,AXES:['SLV']};if(id==='./ambient')return require('./ambient');throw Error(id);};
+ const ctx={module:mod,require:req,__dirname,Buffer,console:{log:()=>{}},Date:class extends Date{static now(){return now;}},process:{argv:[],env:{},hrtime:()=>[Math.floor(now/1000),(now%1000)*1000000],on:()=>{},exit:()=>{}},setTimeout:(f,ms)=>{timers.push({f,ms});return timers.length;},clearTimeout:()=>{},setInterval:()=>1};
+ const marker='    subscribe();\n    setInterval';assert(source.includes(marker));vm.runInNewContext(source.replace(marker,'    module.exports.h={car,cond,door,occupancy,status,request,hmi,selectGear,speed,mover,data,stationary,watchGear,guardMotion,publishAmbient,pollSpeed};return;\n    setInterval'),ctx,{filename:'fake-standing-service.js'});
  const h=mod.exports.h;return {h,commands,children,timers,connect,fakefs,now:()=>now,advance:n=>{now+=n;},standing:()=>h.status().state.parked,request:q=>h.request({write:()=>{}},q)};
 }
 const condition=(n,q=2)=>'0a00011202'+n.toString(16).padStart(2,'0')+q.toString(16).padStart(2,'0');
-(async()=>{
+module.exports={fixture,tick};
+if(require.main===module)(async()=>{
  const {fields,tracker}=require('./selector');
  const config={serviceId:5430,methods:{unused:1},fields:{ignored:{},DataPowerTrain2:{schema:{e:[{n:'statusGearSelectionDrive',t:'Enum',e:{P:3}}]}}}};
  eq(Object.keys(fields(config).fields),['DataPowerTrain2']);eq(fields(config).methods,{});
@@ -100,6 +109,158 @@ const condition=(n,q=2)=>'0a00011202'+n.toString(16).padStart(2,'0')+q.toString(
  }
  function clientFor(f){
    const c=new EE();c.reply=[];c.setEncoding=()=>{};c.write=s=>c.reply.push(JSON.parse(s));f.connect(c);return c;
+ }
+ // The confidence byte here is synthetic metadata, not a BMW wire constant.
+ const empty='000000040003002a', occupied='000000040003012a';
+ function roomFixture(code){
+   const f=fixture(code),h=f.h;
+   h.speed('0000');h.selectGear('P '+f.now());h.occupancy(empty);
+   return f;
+ }
+ const start={op:'roomG32',returning:false,revision:0},backRoom={op:'roomG32',returning:true,revision:1};
+ eq(roomFixture().h.status().state.seats.passengerEmpty,null);
+ eq(roomFixture().h.status().state.seats.occupancySchema,false);
+ eq(roomFixture(42).h.status().state.seats.occupancySchema,true);
+ for(const change of [m=>m[1].e.passenger=4,m=>m[1].e.rear=3,m=>m[2].e.empty=9,
+     m=>m[2].e.person=0,m=>m[3].e.uncertain=42,m=>m[0].size=2,m=>m[2].t='Uint16',
+     m=>m[1].e.unknown=256,m=>m[2].n='notOccupancy',m=>m.pop(),(m,e)=>e.eventId=0x8002]){
+   const f=fixture(42,change),h=f.h;
+   h.speed('0000');h.selectGear('P '+f.now());h.occupancy(empty);
+   eq(h.status().state.seats.occupancySchema,false);eq(h.status().state.seats.passengerEmpty,null);
+   f.request(start);await tick();eq(f.commands,[]);
+ }
+ for(const axis of ['HGT','LEN'])for(const delta of [-9,0,9,null]){
+   const f=roomFixture(42),h=f.h;
+   h.car.on=true;h.door('000000000000000000000000000000');
+   h.mover.hasWheel=true;
+   const wheel={HGT:32555,LEN:33555};
+   h.data.pre.driver={SLV:33000,wheel};
+   h.data.out.driver={SLV:33000,wheel:delta===null?null:wheel};
+   h.mover.read=async k=>k==='wheel'?Object.assign({},wheel,{[axis]:wheel[axis]+delta}):{SLV:33000};
+   f.request({op:'exitG32',seat:'driver',returning:true,revision:0});await tick();
+   eq(f.commands,delta===0?['memory','memory']:[]);eq(!!h.data.pre.driver,delta!==0);
+ }
+ const column=roomFixture(42);
+ column.h.data.exit.driver.wheel={HGT:32555,LEN:33555};
+ eq(column.h.status().state.seats.exitReady.driver,false);
+ column.h.mover.hasWheel=true;
+ eq(column.h.status().state.seats.exitReady.driver,true);
+ for(const frame of ['',null,'000000080003002a','000000040003002b','000000040003072a',
+     '000000080003002a0003012a','000000040001002a','0000000400030g2a']){
+   const f=roomFixture(42);f.h.occupancy(frame);
+   eq(f.h.status().state.seats.passengerEmpty,null);f.request(start);eq(f.commands,[]);
+ }
+ for(const reason of ['occupied','child','easyExit','pre','fault','stale','wrong','busy','stopUnconfirmed']){
+   const f=roomFixture(42),h=f.h;
+   if(reason==='occupied'||reason==='child'){h.occupancy(reason==='child'?'000000040003082a':occupied);eq(h.status().state.seats.passengerEmpty,false);}
+   if(reason==='easyExit')h.data.settings.easyExit=true;
+   if(reason==='pre')h.data.pre.driver={SLV:33000};
+   if(reason==='fault')h.mover.failed=true;
+   if(reason==='stale'){f.advance(3100);h.speed('0000');h.selectGear('P '+f.now());}
+   if(reason==='busy')h.mover.busy=true;
+   if(reason==='stopUnconfirmed')h.mover.stopUnconfirmed=true;
+   f.request(reason==='wrong'?backRoom:start);eq(h.status().state.seats.roomRevision,0);eq(f.commands,[]);
+ }
+ for(const reason of ['release','disconnect','gear','speed','occupied','expiry','watchdog','lateGet','limit']){
+   const f=roomFixture(42),h=f.h,first=clientFor(f),other=clientFor(f);
+   let complete,stopped=0,starts=0;
+   h.mover.halt=()=>{stopped++;};
+   h.mover.room=save=>{eq(!!save({SLV:34000,LNV:33000}),true);starts++;return new Promise(r=>{complete=r;});};
+   h.request(first,start);await tick();
+   eq(h.status(first).state.seats.roomOwned,true);eq(h.status(other).state.seats.roomOwned,false);
+   eq(h.status().state.seats.roomOut,true);
+   h.request(other,{op:'stopRoomG32'});h.request(first,start);h.request(first,backRoom);
+   eq(starts,1);eq(stopped,0);
+   if(reason==='release')h.request(first,{op:'stopRoomG32'});
+   if(reason==='disconnect')first.emit('end');
+   if(reason==='gear')h.selectGear('- '+f.now());
+   if(reason==='speed')h.speed('0001');
+   if(reason==='occupied')h.occupancy(occupied);
+   if(reason==='expiry'){f.advance(3000);h.speed('0000');h.selectGear('P '+f.now());}
+   if(reason==='watchdog')f.timers.find(t=>t.ms===900).f();
+   if(reason==='lateGet'){f.advance(901);h.request(first,{op:'get'});}
+   if(reason==='limit'){f.advance(8000);h.request(first,{op:'get'});}
+   assert(stopped>0);complete({why:'stopped'});await tick();eq(h.status().state.seats.roomOut,true);
+   h.request(first,start);eq(starts,1);
+ }
+ const guarded=roomFixture(42),rh=guarded.h,button=clientFor(guarded);
+ rh.mover.room=async save=>({why:save({SLV:34000,LNV:33000})?'done':'storage'});
+ rh.mover.read=async()=>({SLV:34000,LNV:33000});
+ rh.request(button,start);await tick();eq(rh.status().state.seats.roomOut,true);
+ rh.request(button,backRoom);await tick();eq(rh.status().state.seats.roomOut,false);
+ eq(guarded.commands,['memory']);rh.request(button,backRoom);eq(guarded.commands,['memory']);
+ const diskFailure=roomFixture(42);
+ diskFailure.fakefs.fsyncSync=()=>{throw Error('fake storage failure');};
+ diskFailure.h.mover.room=async save=>{eq(save({SLV:34000,LNV:33000}),false);return {why:'storage'};};
+ diskFailure.request(start);await tick();eq(diskFailure.h.status().state.seats.roomOut,false);
+ for(const seat of ['driver','passenger']){
+   const out={op:'exitG32',seat,returning:false,revision:0},back={op:'exitG32',seat,returning:true,revision:1};
+   for(const fail of ['disk','speed','selector','child','auto','stop','invalid','room','other','revision','direction','missing','partial']){
+     const f=roomFixture(42),h=f.h;
+     h.data.exit[seat]={SLV:32900};
+     if(fail==='disk')f.fakefs.fsyncSync=()=>{throw Error('fake disk');};
+     if(fail==='speed')h.speed('0040');
+     if(fail==='selector')h.selectGear('D '+f.now());
+     if(fail==='child')h.car.occ[seat]=2;
+     if(fail==='auto')h.data.settings.easyExit=true;
+     if(fail==='stop')h.mover.stopUnconfirmed=true;
+     if(fail==='invalid')h.data.exit[seat]={SLV:1};
+     if(fail==='room')h.data.room={SLV:32000};
+     if(fail==='other')h.data.pre[seat==='driver'?'passenger':'driver']={SLV:32000};
+     if(fail==='missing')h.data.exit[seat]=null;
+     if(fail==='partial')h.mover.read=async()=>({});
+     f.request(Object.assign({},out,{revision:fail==='revision'?5:0,returning:fail==='direction'}));
+     await tick();eq(f.commands,[]);eq(!!h.data.pre[seat],false);
+   }
+   for(const fail of ['none','wrongPosition','moved','door','expired','disconnect','stop','noAck','gear']){
+     const f=roomFixture(42),h=f.h,first=clientFor(f),other=clientFor(f);
+     let pos=33000,stops=0;
+     h.car.on=true;h.car.occ[seat]=1;h.door('000000000000000000000000000000');
+     h.data.exit[seat]={SLV:32900};
+     h.mover.read=async()=>({SLV:pos});
+     h.mover.halt=()=>{stops++;h.mover.haltAt=f.now();};
+     h.mover.recall=async(s,p)=>{
+       eq(s,seat);eq(h.data.pre[s].SLV,33000);
+       f.commands.push(p.SLV);pos=p.SLV;
+       if(pos===33000&&fail==='wrongPosition')pos-=35;
+       return 'done';
+     };
+     h.request(first,out);
+     eq(h.status(first).state.seats.exitOwned,true);eq(h.status(other).state.seats.exitOwned,false);
+     h.request(other,{op:'stopExitG32'});h.request(other,out);eq(stops,0);
+     if(fail==='stop')h.request(first,{op:'stopExitG32'});
+     if(fail==='disconnect')first.emit('close');
+     if(fail==='gear')h.selectGear('D '+f.now());
+     if(fail==='expired'||fail==='noAck'){
+       f.advance(901);h.speed('0000');h.selectGear('P '+f.now());
+       if(fail==='expired')h.request(first,{op:'get'});
+     }
+     await tick();
+     if(['stop','disconnect','gear','expired','noAck'].includes(fail)){eq(f.commands,[]);continue;}
+     eq(f.commands,[32900]);eq(h.data.pre[seat].SLV,33000);
+     if(fail==='moved')pos=35000;
+     if(fail==='door')h.car.door[seat]=true;
+     h.request(first,out);h.request(first,back);await tick();h.request(first,back);await tick();
+     eq(f.commands,fail==='door'||fail==='moved'?[32900]:[32900,33000]);
+     eq(!!h.data.pre[seat],fail!=='none');
+   }
+ }
+ // A low-level 'done' may leave a residual. Use the actual counts for both modes.
+ for(const offset of [-11,-9,-8,8,9,11])for(const room of [true,false]){
+   const f=roomFixture(42),h=f.h,c=clientFor(f),pos={SLV:33000,LNV:33000};
+   h.car.on=true;h.door('000000000000000000000000000000');
+   h.mover.read=async()=>Object.assign({},pos);
+   let moves=0;
+   h.mover.recall=async(s,p)=>{moves++;pos.SLV=p.SLV+offset;return 'done';};
+   if(room)h.data.room=Object.assign({},pos);
+   else{
+     h.data.pre.driver=Object.assign({},pos);
+     h.data.out.driver=Object.assign({},pos);
+   }
+   const q=room?{op:'roomG32',returning:true,revision:0}:{op:'exitG32',seat:'driver',returning:true,revision:0};
+   h.request(c,q);await tick();h.request(c,q);await tick();
+   eq(moves,1);
+   eq(!!(room?h.data.room:h.data.pre.driver),Math.abs(offset)>8);
  }
  for(const op of ['gentleman','memory','seatMemory','exit','jog']){
    const f=fixture(),h=f.h,first=clientFor(f),other=clientFor(f);

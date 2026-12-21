@@ -10,7 +10,7 @@ const ui=app('interface'),{Recorder,play}=app('kit/record'),{Canvas}=app('kit/ca
 const probe=app('comfort-probe');
 const gallery=path.resolve(__dirname,'../preview/mgu-090');
 if(!fs.existsSync(gallery))fs.mkdirSync(gallery);
-function bench(i=0,auto=false,legacy=false){
+function bench(i=0,auto=false,legacy=false,service=null){
     let now=1000,ready=true,panic,focus,sock;
     const time=()=>now, intervals=new Set(),logs=[];
     const state=payload().state,s=state.seats,key=i?'passenger':'driver';
@@ -20,8 +20,9 @@ function bench(i=0,auto=false,legacy=false){
     if(legacy){delete s.stationary;delete s.seatMemory;}
     else {s.g32Guard=1;s.stopUnconfirmed=false;}
     state.settings={easyExit:auto};
+    const peer={write:line=>sock.emit('data',line)};
     function reply(){
-        const data=JSON.stringify({state})+'\n';
+        const data=JSON.stringify(service?service.h.status(peer):{state})+'\n';
         sock.emit('data',data.slice(0,27));sock.emit('data',data.slice(27));
     }
     function connect(p){
@@ -31,6 +32,7 @@ function bench(i=0,auto=false,legacy=false){
             end(){this.writable=false;},write(line){
                 const q=JSON.parse(line);
                 if(q.op!=='get')logs.push(q);
+                if(service)service.h.request(peer,q);
                 return true;
             }});
         return sock;
@@ -72,6 +74,11 @@ function bench(i=0,auto=false,legacy=false){
         const end=time()+ms;
         while(now<end){
             now+=40;
+            if(service){
+                service.advance(40);
+                service.h.speed('0000');service.h.selectGear('P '+service.now());
+                service.h.occupancy('000000040003002a');
+            }
             if(fresh&&now%200===0)reply();
             for(const fn of intervals)fn();
         }
@@ -257,3 +264,37 @@ for(const empty of [null,false,1,undefined]){
     assert(!b.frame(empty===null?'no-occupancy':null).some(t=>t.key==='preset-room'));b.close();
 }
 console.log('Held manual exit, return and passenger room: directions, ownership, stale/foreign replies and stops OK');
+// Feed the staged controls straight into the matching service request handler.
+// Only external devices, clock, sensors, transport and files are simulated.
+async function paired(){
+    const {fixture,tick}=require('../tools/iteriodev-comfort/test-standing');
+    for(const [i,kind] of [[0,'ride'],[1,'ride'],[1,'room']]){
+        const f=fixture(42),h=f.h,key=i?'passenger':'driver',m=h.mover;
+        const initial={SLV:33000,SHV:33000,LNV:33000,SNV:33000,KHV:33000};
+        m.pos={driver:Object.assign({},initial),passenger:Object.assign({},initial)};
+        m.axes=k=>Object.keys(m.pos[k]);m.found={driver:'ok',passenger:'ok'};m.failed=null;
+        m.read=async s=>Object.assign({},m.pos[s]);
+        m.recall=async(s,p)=>{assert.strictEqual(s,key);Object.assign(m.pos[s],p);return 'done';};
+        m.room=async save=>{assert(save(initial));m.pos.passenger.SLV+=500;return {why:'done'};};
+        h.speed('0000');h.selectGear('P '+f.now());h.occupancy('000000040003002a');
+        h.car.on=true;h.door('000000000000000000000000000000');
+        h.data.exit[key]=Object.assign({},initial,{SLV:32500});
+        const b=bench(i,false,false,f);
+        for(const returning of [false,true]){
+            if(returning&&kind==='ride'&&i){h.occupancy('000000040003012a');b.reply();}
+            b.click('preset-'+kind);
+            assert.strictEqual(b.page.view().presets.returning,returning);
+            const up=b.down('hold-confirm');
+            if(i&&kind==='ride'&&returning){
+                // A passenger must still be detected on return.
+                const update=h.occupancy;h.occupancy=()=>update('000000040003012a');
+            }
+            b.advance(1240);await tick();b.reply();up();b.advance(1600);
+            assert.strictEqual(m.pos[key].SLV,returning?33000:kind==='room'?33500:32500);
+            assert.strictEqual(!!(kind==='room'?h.data.room:h.data.pre[key]),!returning);
+        }
+        assert.deepStrictEqual(b.logs.map(q=>q.returning),[false,true]);b.close();
+    }
+    console.log('Staged client and service together: both seats and passenger room, outward and back OK');
+}
+paired().catch(e=>{console.error(e.stack);process.exitCode=1;});

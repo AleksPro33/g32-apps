@@ -57,6 +57,8 @@
  *   {op:'restoreG32', id:16 hex digits, data:{memories,exit,ambient}} -> {restoreG32:{id,ok,error?}}.
  *             0.6.16: parked, idle, empty destination or exact match. seat/column positions are stored only.
  *             state.seats.g32Restore = 1; state.seats.exitPositions contains both saved targets.
+ *   0.6.17: exitG32 (seat) and roomG32 (passenger only) require returning:boolean and a fresh revision.
+ *   Keep polling with get on that connection while held. Release with stopExitG32 or stopRoomG32.
  *   {op:'stop'}  {op:'memory', seat, slot:0-2, save:true|false}  {op:'gentleman'}  (out of the way, again: back)
  *   {op:'exit', seat, save:true|false}  (save: the seat (+ the driver's column) as it is = its Exit; else: there now;
  *               no seat: the driver's)
@@ -174,6 +176,43 @@ function save(d) {
 }
 
 
+// The raw event decoder below expects four byte-sized fields. Never interpret
+// a guessed seat, empty state or confidence code as permission to move.
+function roomConfidence() {
+    try {
+        const file = '/etc/oap/someip/someip-interfaces.json';
+        const stat = fs.statSync(file);
+        if (!stat.isFile() || stat.size > 24 * 1024 * 1024) return null;
+        const db = JSON.parse(fs.readFileSync(file, 'utf8')).interfaces;
+        const services = Object.keys(db).filter(k => k.split('.').pop() === 'SeatInformation' &&
+            db[k].serviceId === 0x1030);
+        if (services.length !== 1) return null;
+        const cfg = db[services[0]], field = (cfg.fields || {}).seatOccupancyStatusForEachSeat ||
+            (cfg.events || {}).seatOccupancyStatusForEachSeat;
+        if (!field || (field.eventId !== undefined && field.eventId !== 0x8001)) return null;
+        const schema = field.schema;
+        const row = schema && schema.t === 'ArrayD' && schema.e;
+        const members = row && row.t === 'Struct' && row.e;
+        const byteEnum = m => m && m.t === 'Enum' && m.e && typeof m.e === 'object' &&
+            !Array.isArray(m.e) && Object.keys(m.e).length > 0 &&
+            Object.keys(m.e).every(k => Number.isInteger(m.e[k]) && m.e[k] >= 0 && m.e[k] <= 255) &&
+            ['size','width','bytes'].every(k => m[k] === undefined || m[k] === 1);
+        if (!Array.isArray(members) || members.length !== 4 || !members.every(byteEnum) ||
+            members[0].n !== 'absoluteSeatLocation' || members[1].n !== 'relativeSeatLocation' ||
+            !/^(seat)?occupancy(status)?$/i.test(members[2].n) ||
+            !/^((seat)?occupancy)?confidence$/i.test(members[3].n)) return null;
+        function unique(values, name) {
+            const keys = Object.keys(values).filter(k => name.test(k));
+            if (keys.length !== 1) return null;
+            const code = values[keys[0]];
+            return Object.keys(values).filter(k => values[k] === code).length === 1 ? code : null;
+        }
+        if (unique(members[1].e, /^(front_?)?passenger$/i) !== 3 ||
+            unique(members[2].e, /^empty$/i) !== 0) return null;
+        return unique(members[3].e, /^confirmed$/i);
+    } catch (_) { return null; }
+}
+
 function main() {
     mkdir();
     const data = load();
@@ -244,8 +283,11 @@ function main() {
     // DME memory read's error (logged when it changes)
     let lastReset = null, memErr = '';
     try { const v = parseFloat(fs.readFileSync(RESET_FILE, 'utf8')); if (v >= 0) lastReset = v; } catch (e) { /* none */ }
+    const confidence = roomConfidence();
+    let emptyAt = 0, emptyValue = null;
+    const passengerEmpty = () => fresh(emptyAt) ? emptyValue : null;
     let speedVersion = 0;
-    function resetStanding() { speedVersion++; car.speedAt = car.rpmAt = car.zeroSince = 0; guardMotion(); }
+    function resetStanding() { speedVersion++; emptyAt = 0; car.speedAt = car.rpmAt = car.zeroSince = 0; guardMotion(); }
     const inCar = () => car.cond === null || IN_CAR.indexOf(car.cond) >= 0;
     const cond = (hex) => {
         const v = parseInt((hex || '').slice(10, 12), 16);
@@ -301,6 +343,23 @@ function main() {
     // who sits in the front seats (SeatInformation: ArrayD = u32 byte length, then per seat its absolute and relative
     // place, the occupancy, a confidence)
     function occupancy(hex) {
+        emptyAt = 0;
+        emptyValue = null;
+        if (typeof hex !== 'string' || !/^[0-9a-f]+$/i.test(hex) || hex.length < 8 ||
+            hex.length > 520 || (hex.length - 8) % 8 || parseInt(hex.slice(0, 8), 16) * 2 !== hex.length - 8) {
+            guardMotion(); return;
+        }
+        let passengerRows = 0;
+        for (let i = 8; i < hex.length; i += 8) {
+            if (parseInt(hex.substr(i + 2, 2), 16) !== 3) continue;
+            passengerRows++;
+            const v = parseInt(hex.substr(i + 4, 2), 16);
+            if (passengerRows === 1 && parseInt(hex.substr(i + 6, 2), 16) === confidence &&
+                [0, 1, 2, 3, 4, 5, 8].includes(v)) {
+                emptyAt = Date.now(); emptyValue = v === 0;
+            } else emptyAt = 0;
+        }
+        guardMotion();
         const end = 8 + 2 * (parseInt((hex || '').slice(0, 8), 16) || 0);
         for (let i = 8; i + 8 <= Math.min(end, hex.length); i += 8) {
             const s = REL_SEAT[parseInt(hex.substr(i + 2, 2), 16)], v = parseInt(hex.substr(i + 4, 2), 16);
@@ -536,7 +595,14 @@ function main() {
     // A loss of either input cancels the entire operation, not just its current axis.
     // Restoring P, reconnecting or obtaining a late read must never resume it.
     let owner = null, cancelled = false;
-    const permitted = () => !shuttingDown && !cancelled && stationary() && !(owner && owner.destroyed) &&
+    let roomClient = null, roomRevision = 0, exitClient = null, exitRevision = 0;
+    let holdDeadline = 0, holdLimit = 0;
+    const roomSafe = () => passengerEmpty() === true && !data.pre.driver && !data.pre.passenger &&
+        !data.settings.easyExit && !restoreUncertain && !mover.failed && !mover.stopUnconfirmed;
+    const exitSafe = s => !childSeat(s) && !data.room && data.settings.easyExit === false &&
+        !restoreUncertain && !mover.failed && !mover.stopUnconfirmed;
+    const permitted = () => (!memoryClient || mono() < holdDeadline) && (!roomClient || roomSafe()) &&
+        (!exitClient || exitSafe(jobSeat)) && !shuttingDown && !cancelled && stationary() && !(owner && owner.destroyed) &&
         (busyJob !== 'back' || readyToReturn(jobSeat));
     const mover = new seat.Mover(diag, permitted, log, () => push());
     function stopJob() {
@@ -547,17 +613,18 @@ function main() {
     function guardMotion() {
         if (busyJob && !cancelled && !permitted()) stopJob();
     }
-    let memoryClient = null, memoryTimer = null, memoryStart = 0;
-    // The seat-only client polls on the same connection while the button is held.
+    let memoryClient = null, memoryTimer = null;
+    // Held operations poll on the same connection while the button is held.
     // End the job even if that UI freezes without disconnecting.
     function renewMemory(c) {
         if (memoryClient !== c) return;
         clearTimeout(memoryTimer);
-        const age = Date.now() - memoryStart;
-        if (age < 0 || age >= 8000) { stopJob(); return; }
+        const now = mono();
+        if (cancelled || now >= holdDeadline) { if (!cancelled) stopJob(); return; }
+        holdDeadline = Math.min(now + 900, holdLimit);
         memoryTimer = setTimeout(() => {
-            if (memoryClient === c && busyJob === 'memory') stopJob();
-        }, Math.min(900, 8000 - age));
+            if (memoryClient === c) stopJob();
+        }, holdDeadline - now);
     }
     let busyJob = null, jobSeat = null;               // 'memory' / 'gentleman' / 'exit' / 'back' while one runs, its seat
     async function job(name, fn, s, client, held) {
@@ -566,9 +633,13 @@ function main() {
             mover.stopUnconfirmed || (client && client.destroyed)) return;
         owner = client || null; cancelled = false;
         busyJob = name; jobSeat = s || null; push();
-        if (held) { memoryClient = client; memoryStart = Date.now(); renewMemory(client); }
+        if (held) {
+            memoryClient = client;
+            holdLimit = mono() + 8000; holdDeadline = holdLimit;
+            renewMemory(client);
+        }
         try { log(`${name}${s ? ' ' + s : ''}: ${JSON.stringify(await fn())}`); } catch (e) { log(`${name}: ${e.message}`); }
-        clearTimeout(memoryTimer); memoryClient = owner = busyJob = jobSeat = null; cancelled = false; push();
+        clearTimeout(memoryTimer); memoryClient = exitClient = roomClient = owner = busyJob = jobSeat = null; cancelled = false; push();
     }
     // No queue of deferred door movements. A fresh event requires a new safety check.
     // 0.6.13: seat / column work running or waiting (as the shutdown waits for): the cluster reset is refused meanwhile
@@ -666,12 +737,108 @@ function main() {
     }, 'passenger', client);
 
 
+    function roomPosition(pos) {
+        if (!pos || !['SLV', 'LNV'].every(axis => Number.isInteger(pos[axis]) &&
+            pos[axis] >= 8192 && pos[axis] <= 57344)) return null;
+        return {SLV:pos.SLV, LNV:pos.LNV};
+    }
+    function checkpoint(change) {
+        const next = Object.assign({}, data, change), file = DATA + '.position-tmp';
+        let renamed = false;
+        try {
+            mkdir();
+            const fd = fs.openSync(file, 'w', 0o600);
+            try { fs.writeFileSync(fd, JSON.stringify(next)); fs.fsyncSync(fd); }
+            finally { fs.closeSync(fd); }
+            fs.renameSync(file, DATA);
+            renamed = true;
+            const dir = fs.openSync(path.dirname(DATA), 'r');
+            try { fs.fsyncSync(dir); } finally { fs.closeSync(dir); }
+            Object.assign(data, change);
+            return true;
+        } catch (e) {
+            if (renamed) restoreUncertain = true;
+            log('position checkpoint: ' + e.message);
+            return false;
+        }
+    }
+    function exitReady(s) {
+        const target = data.pre[s] || data.exit[s];
+        return !!target && (!target.wheel || mover.hasWheel === true) && exitSafe(s) &&
+            require('./transfer-schema').validPosition(target,s) &&
+            (data.pre[s] ? !!(ready[s] && readyToReturn(s)) : !data.pre.driver && !data.pre.passenger);
+    }
+    // A held request has its own stop and never falls through to the legacy door commands.
+    // Save before moving. Keep the return point until a fresh read confirms every axis.
+    function guardedExit(c, q) {
+        const s = q.seat;
+        if (!SEATS.includes(s) || q.revision !== exitRevision || !Number.isSafeInteger(exitRevision + 1) ||
+            q.returning !== !!data.pre[s] || !exitReady(s) || !stationary() || c.destroyed || shuttingDown ||
+            seatWork() || mover.motion || snapshotReads || (mover.probing && Object.keys(mover.probing).some(k => mover.probing[k]))) return;
+        const target = q.returning ? data.pre[s] : data.exit[s];
+        const valid = p => !!p && require('./transfer-schema').validPosition(p,s) &&
+            Object.keys(target).every(k => p[k] !== undefined);
+        const update = (key, p) => Object.assign({}, data[key], {[s]:p});
+        job(q.returning ? 'back' : 'exit', async () => {
+            exitClient = c;
+            exitRevision++;
+            const before = await seatPos(s);
+            if (!permitted() || !valid(before)) return 'position unavailable';
+            if (q.returning) {
+                const out = lastOut(s);
+                if (!out || !Object.keys(out).every(k => k === 'wheel' || Number.isFinite(before[k])) ||
+                    !near(before, out)) return 'changed since exit';
+                if (target.wheel && (!out.wheel || !['HGT','LEN'].every(k =>
+                    Number.isInteger(out.wheel[k]) && Math.abs(before.wheel[k]-out.wheel[k]) <= seat.TOL)))
+                    return 'column changed since exit';
+            } else if (!checkpoint({pre:update('pre', before), out:update('out', before)})) return 'storage';
+            if (!permitted()) return 'stopped';
+            const result = await seatTo(s, target, !q.returning);
+            const actual = await seatPos(s);
+            if (!valid(actual)) return 'position unavailable';
+            const reached = q.returning && result === 'done' && permitted() &&
+                Object.keys(target).every(k => k === 'wheel' ?
+                    ['HGT','LEN'].every(a => Math.abs(actual.wheel[a]-target.wheel[a]) <= seat.TOL) :
+                    Math.abs(actual[k]-target[k]) <= seat.TOL);
+            const change = {out:update('out', actual)};
+            if (reached) change.pre = update('pre', null);
+            if (!checkpoint(change)) return 'storage';
+            return q.returning && !reached ? 'return unconfirmed' : result;
+        }, s, c, true);
+    }
+    function guardedRoom(c, q) {
+        if (q.revision !== roomRevision || !Number.isSafeInteger(roomRevision + 1) ||
+            q.returning !== !!data.room || !roomSafe() || !stationary() || c.destroyed || shuttingDown ||
+            seatWork() || mover.motion || snapshotReads || (mover.probing && Object.keys(mover.probing).some(s => mover.probing[s]))) return;
+        job('gentleman', async () => {
+            roomClient = c;
+            roomRevision++;
+            if (q.returning) {
+                const target = roomPosition(data.room);
+                if (!target || !roomPosition(await mover.read('passenger', true)) || !permitted()) return 'unavailable';
+                const why = await mover.recall('passenger', target, true);
+                if (why !== 'done' || !permitted()) return why;
+                const actual = roomPosition(await mover.read('passenger', true));
+                if (!actual || !permitted() || !Object.keys(target).every(k => Math.abs(actual[k] - target[k]) <= seat.TOL))
+                    return 'return unconfirmed';
+                return checkpoint({room:null}) ? 'done' : 'storage';
+            }
+            return (await mover.room(pos => {
+                const target = roomPosition(pos);
+                return target && permitted() && checkpoint({room:target});
+            })).why;
+        }, 'passenger', c, true);
+    }
+
     /* ---- the apps ---- */
     const clients = new Set();
-    const status = () => ({ state: {
+    const status = (client) => ({ state: {
         parked: stationary(), carOn: car.on, ambient: { settings: data.ambient, carOn: car.ambientOn, lit, mode: car.mode,
             modules: (mods || []).map((m) => ({ id: amb.key(m), name: m.name, zone: m.zone, fault: m.fault })) },
-        seats: { g32Guard: 1, g32Restore: 1, exitPositions: data.exit, seatMemory: true, stationary: stationary(), pos: mover.pos,
+        seats: { g32Exit: 1, exitRevision, exitReady:per(exitReady), exitOwned: !!exitClient && client === exitClient,
+            g32Room: 1, roomRevision, roomOwned: !!roomClient && client === roomClient,
+            occupancySchema: confidence !== null, passengerEmpty:passengerEmpty(),
+            g32Guard: 1, g32Restore: 1, exitPositions: data.exit, seatMemory: true, stationary: stationary(), pos: mover.pos,
             sampleAt: mover.sampleAt, sampleError: mover.sampleError, stopUnconfirmed: !!mover.stopUnconfirmed,
             moving: mover.motion ? { seat: mover.motion.seat, axis: mover.motion.axis,
                 phase: mover.motion.why ? 'stopping' : mover.motion.accepted ? 'accepted' : 'pending' } : null, job: busyJob,
@@ -682,7 +849,7 @@ function main() {
     let pushTimer = null;
     function push() {                                 // coalesced: a move pushes every counter read
         if (pushTimer) return;
-        pushTimer = setTimeout(() => { pushTimer = null; const l = JSON.stringify(status()) + '\n'; clients.forEach((c) => c.write(l)); }, 100);
+        pushTimer = setTimeout(() => { pushTimer = null; clients.forEach(c => c.write(JSON.stringify(status(c)) + '\n')); }, 100);
     }
     let snapshotReads = 0;
     function trackSnapshot(promise) {
@@ -707,6 +874,11 @@ function main() {
             c.write(JSON.stringify({ restoreG32:result }) + '\n');
             return;
         }
+        if (q.op === 'stopExitG32' || q.op === 'stopRoomG32') {
+            if ((q.op === 'stopExitG32' ? exitClient : roomClient) === c) stopJob();
+            c.write(JSON.stringify(status(c)) + '\n');
+            return;
+        }
         if (restoreUncertain && q.op !== 'stop' && q.op !== 'get') {
             c.write(JSON.stringify({ error:'restore storage requires reload' }) + '\n');
             return;
@@ -714,6 +886,12 @@ function main() {
         if (q.op === 'get' && !shuttingDown) renewMemory(c);
         if (shuttingDown && q.op !== 'get' && q.op !== 'stop') {
             c.write(JSON.stringify({ error: 'service shutting down' }) + '\n'); return;
+        }
+        if (q.op === 'roomG32' || q.op === 'exitG32') {
+            if (q.op === 'roomG32') guardedRoom(c, q);
+            else guardedExit(c, q);
+            c.write(JSON.stringify(status(c)) + '\n');
+            return;
         }
         const seatOk = q.seat === 'driver' || q.seat === 'passenger';
         if (q.op === 'diag') {
@@ -753,7 +931,7 @@ function main() {
                 owner = c;
                 mover.jog(q.seat, q.axis, q.dir);
             }
-            c.write(JSON.stringify(status()) + '\n');
+            c.write(JSON.stringify(status(c)) + '\n');
         } else if (q.op === 'stop') stopJob();
         // Separate operation, so older services ignore it instead of also moving
         // the column. Never modify a shared slot temporarily to perform a recall.
@@ -781,7 +959,13 @@ function main() {
             else if (m[q.slot]) job('memory', () => seatTo(q.seat, m[q.slot]), q.seat, c);
         } else if (q.op === 'exit') {                 // no seat: the driver's (Seats 1.4.x)
             const s = q.seat === 'passenger' ? 'passenger' : 'driver';
-            if (q.save) trackSnapshot(seatPos(s)).then((p) => { if (shuttingDown) return; data.exit[s] = p; save(data); push(); }).catch((e) => log('exit: ' + e.message));
+            if (q.save) {
+                if (seatWork() || mover.motion || snapshotReads || data.pre[s] || data.room) return;
+                trackSnapshot(seatPos(s)).then((p) => {
+                    if (shuttingDown || seatWork() || mover.motion || data.pre[s] || data.room) return;
+                    data.exit[s] = p; exitRevision++; save(data); push();
+                }).catch((e) => log('exit: ' + e.message));
+            }
             else easyExit(s, true, c);
         } else if (q.op === 'returnExit' && seatOk) {
             easyBack(q.seat, 0, c);
@@ -792,7 +976,7 @@ function main() {
             }
             push();
         } else if (q.op === 'gentleman') gentleman(c);
-        else c.write(JSON.stringify(status()) + '\n');
+        else c.write(JSON.stringify(status(c)) + '\n');
     }
     try { fs.unlinkSync(CTL); } catch (e) { /* none yet */ }
     const srv = net.createServer((c) => {
@@ -813,7 +997,7 @@ function main() {
             if (owner === c) { stopJob(); owner = null; }
         };
         c.on('error', lost); c.on('end', lost); c.on('close', lost);
-        c.write(JSON.stringify(status()) + '\n');
+        c.write(JSON.stringify(status(c)) + '\n');
         // an app opened with a seat still unknown: asked again (at most every 20 s; issue #29: never asked again before)
         if (!shuttingDown) SEATS.filter((s) => !mover.axes(s).length).forEach((s) => mover.probe(s));
     });
@@ -838,7 +1022,7 @@ function main() {
         if (shuttingDown) return;
         guardMotion();
         if (mover.motion && !busyJob && owner && clients.has(owner) && !owner.destroyed && !owner.writableLength)
-            owner.write(JSON.stringify(status()) + '\n');
+            owner.write(JSON.stringify(status(owner)) + '\n');
     }, 100);
     publishAmbient();
     setInterval(publishAmbient, 1000);

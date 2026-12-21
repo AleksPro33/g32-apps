@@ -212,7 +212,7 @@ module.exports={
       "kind": "tool",
       "name": "Comfort",
       "source": "G32",
-      "version": "0.6.16",
+      "version": "0.6.17",
       "requires": {
         "mgu-deploy": "0.7.11"
       }

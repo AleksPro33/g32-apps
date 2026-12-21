@@ -36,7 +36,7 @@ function simulator() {
     const lines = [];
     helper.stdin.write = line => { lines.push(line.trim()); };
     const imports = {fs, path, net:{createServer:() => server}, child_process:{spawn:() => helper},
-        './restore':restore, './ambient':require('./ambient'), './seat':{Mover}, './uds':{Uds}};
+        './restore':restore, './transfer-schema':require('./transfer-schema'), './ambient':require('./ambient'), './seat':{Mover}, './uds':{Uds}};
     const context = { module:{exports:{}}, require:k => {
         if (!imports[k]) throw Error('unexpected import ' + k);
         return imports[k];
