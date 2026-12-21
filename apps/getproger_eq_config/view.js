@@ -26,7 +26,7 @@ function draw(r,t,s,a){
     const tabs=Tabs.entries(s.audioType), targets=[], mix=Object.assign({},s.ticks,s.draft);
     const field=id=>id in s.ticks, draft=id=>id in s.draft, enabled=s.enabled;
     const pending=Object.keys(s.draft).length, count=Object.keys(s.ticks).length;
-    const native=s.tab==='Studio' && s.bmw;
+    const native=s.tab==='Studio' && (s.bmw || (s.bmwLayout && {id:null}));
     const pick=!!(native&&native.guard&&enabled&&s.history&&!s.reading&&!pending);
     const complete=M.controls.every(field), axes=field('balance')&&field('fader');
     const ready=p=>enabled&&S.available(p,s.ticks);
@@ -63,7 +63,7 @@ function draw(r,t,s,a){
             line(cx-10,cy,cx+10,cy,c,2.7);
             if(key==='plus')line(cx,cy-10,cx,cy+10,c,2.7);
         } else mid(label,cx,cy+8,24,c);
-        if(active)hit(key,x,y,w,h,run);
+        if(active && run)hit(key,x,y,w,h,run);
     }
     function curve(points,width,c){
         const path=[];
@@ -184,18 +184,20 @@ function draw(r,t,s,a){
         if(s.tab==='Settings')Pictures.paint(r,7,87,105,218,218);
     }
     if(s.tab==='Studio'){
-        const quick=enabled&&!s.reading&&!pending&&mode&&!!s.slots&&(mode!=='tone'||!!s.toneSlots);
+        const toneReady=!pending&&mode&&!!s.slots&&(mode!=='tone'||!!s.toneSlots);
+        const quick=enabled&&!s.reading&&toneReady;
+        const lit=quick || (native ? toneReady&&!s.blocking : s.reading);
         text(native?'Тембр · EQ':mode==='tone'?'Только тембр':'Профили звука',35,79,27,gold);
         text(pending?'Есть черновик':!mode?'Мало данных':!s.slots||mode==='tone'&&!s.toneSlots?'Нет памяти':mode==='tone'&&!native?'9 регуляторов':'В одно касание',36,108,20,dim);
         S.hk.forEach((p,i)=>{
             const x=248+i*259,on=liveProfile===p;
-            const color=on?pale:quick||s.reading?ink:quiet;
+            const color=on?pale:lit?ink:quiet;
             rect(x,53,246,69,on?'#31271e':'#171b20',10);
             border(x,53,246,69,on?gold:'#41474e',on?2:1,10);
             if(on){r.circle(x+28,87,14,gold);check(x+28,87,bg);}
             else M.eqIds.slice(0,5).forEach((id,j)=>{
                 const h=7+(p.values[id]+2)*3;
-                line(x+17+j*5,87-h/2,x+17+j*5,87+h/2,quick||s.reading?gold:quiet,3);
+                line(x+17+j*5,87-h/2,x+17+j*5,87+h/2,lit?gold:quiet,3);
             });
             mid(p.name,x+143,96,25,color);
             if(quick)hit('hk-'+i,x,53,246,69,()=>a.quick(p,mode));
@@ -203,8 +205,10 @@ function draw(r,t,s,a){
         line(1040,62,1040,113,'#514639');
         if(native){
             const prev=s.previous;
+            const canReturn=pick&&BMW.valid(prev)&&!(Date.now()<s.undoUntil);
             keycap('bmw-undo-'+native.id+'-'+prev,BMW.valid(prev)?'Вернуть «'+BMW.names[prev]+'»':'Нет предыдущего профиля',
-                1064,54,501,pick&&BMW.valid(prev)&&!(Date.now()<s.undoUntil),()=>a.chooseProfile(prev,native,true),'',67);
+                1064,54,501,BMW.valid(prev)&&native.guard&&!s.blocking&&!pending,
+                canReturn?()=>a.chooseProfile(prev,native,true):null,'',67);
             BMW.names.forEach((name,i)=>{
                 const x=bmwX(i),on=native.id===i,selected=s.switching===i;
                 if(!photos)wave(x+20,221,250,18+i*6,10);
@@ -368,7 +372,7 @@ function draw(r,t,s,a){
         !complete?seat:genre+'   /   '+scene+'   /   '+seat);
     r.circle(44,449,5,!count||s.errors?warning:cool);
     text(state,62,456,20,dim);
-    if(native)text('В BMW  ·  '+BMW.names[native.id],532,456,22,gold);
+    if(native && BMW.valid(native.id))text('В BMW  ·  '+BMW.names[native.id],532,456,22,gold);
     else if(pending)text('Черновик',437,456,21,gold);
     if(pending&&!s.editing&&['Scene','Profiles','Surround'].includes(s.tab)&&count===13){
         r.circle(693,469,5,cool);text('В BMW',709,476,21,dim);
@@ -381,7 +385,8 @@ function draw(r,t,s,a){
         mid(labels[id]+'  '+sign(mix[id]),782,478,22,ink);
         keycap('plus','',896,441,76,enabled,()=>a.step(id,1));
     }
-    keycap('refresh','Обновить',native&&!pending?1391:1000,438,174,!s.reading&&!s.writing,a.refresh,'',63);
+    const canRefresh=!s.reading&&!s.writing;
+    keycap('refresh','Обновить',native&&!pending?1391:1000,438,174,native||canRefresh,canRefresh?a.refresh:null,'',63);
     if(!native || pending){
         keycap('cancel','Отмена',1187,438,149,!!pending&&!s.writing,a.clear,'',63);
         keycap('apply','Применить',1349,438,216,enabled&&pending&&!s.reading,a.apply,'primary',63);

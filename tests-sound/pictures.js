@@ -26,6 +26,14 @@ gpu._data(ready);assert(gpu.native&&gpu.touch&&gpu.ready);
 const place={x:0,y:0,w:1920,h:720,scale:1.13,ox:91,oy:95,full:true};
 gpu.place(place);
 const display=Object.create(Display.prototype);
+P.quietPress(display);
+const pressed=display._press;
+P.quietPress(display);assert.strictEqual(display._press,pressed);
+for(const key of ['tgt:bmw-0','tgt:bmw-undo-2-1','tgt:hk-0']){
+    display._press(key);assert(!display.pressTimer);assert(!display.pressed);
+}
+display._press('tgt:refresh');assert.strictEqual(display.pressed,'tgt:refresh');
+clearInterval(display.pressTimer);display.pressed=null;
 Object.assign(display,{gpu,place,spec,screen:spec.screens[0],theme:()=>view.palette(theme()),
     own:()=>true,buttons:()=>[],barH:()=>0,_reach(){},pressedT:0,headMax:0,barOff:0});
 assert(P.prepare(display));const wrapped=gpu.frame;assert(P.prepare(display));assert.strictEqual(gpu.frame,wrapped);

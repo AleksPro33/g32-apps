@@ -94,7 +94,7 @@ module.exports={
       "kind": "app",
       "name": "Звук",
       "source": "G32",
-      "version": "0.1.8",
+      "version": "0.1.9",
       "requires": {}
     },
     {
@@ -144,7 +144,7 @@ module.exports={
       "kind": "app",
       "name": "G32 Lab",
       "source": "G32",
-      "version": "0.8.7",
+      "version": "0.8.8",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"

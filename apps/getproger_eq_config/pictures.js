@@ -65,4 +65,16 @@ function prepare(display) {
     }
     return !!gpu.native;
 }
-module.exports={paint,prepare,wire};
+// These targets already give feedback in the app. Avoid the kit's second flash and
+// redraw timer on this display only. Keep the normal touch, focus and rotary routing.
+const configured=new WeakSet();
+function quietPress(display){
+    if(configured.has(display) || typeof display._press!=='function')return;
+    const press=display._press;
+    display._press=function(key){
+        if(/^tgt:(?:bmw-(?:[0-4]|undo-[0-4]-[0-4])|hk-[0-2])$/.test(key))return;
+        return press.apply(this,arguments);
+    };
+    configured.add(display);
+}
+module.exports={paint,prepare,wire,quietPress};

@@ -83,13 +83,14 @@ async function change(audio,history,base,target,allowed) {
             const live=await read();
             if(same(live,expected)){
                 await new Promise(resolve=>setTimeout(resolve,180));
-                if(same(await read(),expected) && allowed()){
+                const confirmed=await read();
+                if(same(confirmed,expected) && allowed()){
                     if(valid(prior)){
                         // The durable pending record already covers this transition.
                         try { history.save({from:base.id,to:target}); }
                         catch(e) { audio.note(e); }
                     }
-                    return;
+                    return confirmed;
                 }
                 throw Error('unstable');
             }

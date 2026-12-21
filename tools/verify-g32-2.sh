@@ -23,7 +23,7 @@ const expected = {
     iteriodev_seats:['1.6.10','Сиденья',114],
     bimmervision:['0.2.153','Регистратор',512],
     sys_monitor:['1.0.11','Сила ГУ',140],
-    getproger_eq_config:['0.1.8','Звук',140]
+    getproger_eq_config:['0.1.9','Звук',140]
 };
 Object.keys(expected).forEach(id => {
     const matches = catalog.filter(c => c.id === id);

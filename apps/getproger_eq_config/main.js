@@ -18,7 +18,10 @@ const mode = (v) => v === 'stereo' ? 'stereo' : 'extended';
 
 mgu.run({ start(ctx) {
     const {ui, settings, log} = ctx;
-    if (ctx.display) ctx.display.theme=()=>view.palette(ctx.theme());
+    if (ctx.display) {
+        ctx.display.theme=()=>view.palette(ctx.theme());
+        Pictures.quietPress(ctx.display);
+    }
     const audio = new Audio(ctx.signals, log), legacy = new Storage(ctx.dataDir, log);
     let profiles, memory, toneMemory, history;
     try { history = new BMW.History(ctx.dataDir); } catch (e) { log.warn(String(e)); }
@@ -32,7 +35,7 @@ mgu.run({ start(ctx) {
     const s = {audioType: mode(settings.get('audioType')), names, profiles: !!profiles,
         tab: 'Studio', voiced: false, page: 0, arm: null, slots: memory && memory.slots, editing: null, targets: [],
         toneSlots: toneMemory && toneMemory.slots, surroundReason: '', current: {}, ticks: {}, draft: {}, base: {}, errors: 0, age: null, writing: false,
-        bmw:null, switching:null, previous:null, history:!!history, undoUntil:0,
+        bmw:null, bmwLayout:false, switching:null, previous:null, history:!!history, undoUntil:0,
         reading: false, note: '', error: false, blocking: !!legacy.error || conflict};
     if (s.audioType === 'stereo') s.tab = 'Scene';
     let loop, stamp = null, last = null, serial = 0, drag = null, eventTimer, panic = false;
@@ -84,6 +87,8 @@ mgu.run({ start(ctx) {
         if (Date.now() < started || Date.now() - started >= EXPIRE)
             throw Error('Нет свежих данных аудиосистемы');
         s.bmw=BMW.inspect(points);
+        // Keep only the layout across a gap in reads. Never infer a live profile from it.
+        if(s.bmw || points['sink:1:14'])s.bmwLayout=!!s.bmw;
         if(BMW.valid(s.confirmed) && (!s.bmw || s.bmw.id!==s.confirmed))note('');
         s.previous=s.bmw && history ? history.previous(s.bmw.id) : null;
         stamp = started; s.current = current; s.ticks = ticks;
@@ -219,9 +224,9 @@ mgu.run({ start(ctx) {
             Date.now()>=start && Date.now()-start<EXPIRE;
         s.writing=true; s.switching=target;
         note('Включаем профиль «'+BMW.names[target]+'»');
-        let message, error=false;
+        let message, confirmed, error=false;
         try {
-            await BMW.change(audio,history,base,target,allowed);
+            confirmed=await BMW.change(audio,history,base,target,allowed);
             message='BMW подтвердил профиль «'+BMW.names[target]+'»';
         } catch(e) {
             error=true;
@@ -235,8 +240,14 @@ mgu.run({ start(ctx) {
             // Undo changes its destination in place. Ignore a second tap on the same button.
             if(undo)s.undoUntil=Date.now()+500;
             else if(!error)s.undoUntil=0;
-            invalidate(); s.switching=null; s.writing=false; last=null;
             const active=allowed();
+            if(active && confirmed && fresh() && s.bmw===base){
+                // Both readbacks verified the same 12 controls. Keep the existing snapshot
+                // and its original expiry until the next complete read replaces it.
+                s.bmw=confirmed;
+                s.previous=history.previous(confirmed.id);
+            } else invalidate();
+            s.switching=null; s.writing=false; last=null;
             note(active?message:'Проверьте текущий профиль в BMW',error || !active,
                 active&&!error?target:undefined);
         }

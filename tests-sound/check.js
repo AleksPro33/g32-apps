@@ -6,7 +6,7 @@ let storageFault=false;
 const app = process.env.SOUND_STAGE || path.resolve(__dirname, '../dist/getproger_eq_config/source/javascript');
 const runtime = path.join(app, 'kit');
 const out = process.env.G32_PREVIEW;
-assert.strictEqual(require(path.join(runtime, 'app-spec.json')).version,'0.1.8');
+assert.strictEqual(require(path.join(runtime, 'app-spec.json')).version,'0.1.9');
 const files = {}, fake = {
     readFileSync(name) { if (files[name]) return files[name]; throw Object.assign(Error(), {code:'ENOENT'}); },
     openSync(name){return name;}, writeFileSync(name,data){files[name]=data;},
@@ -24,7 +24,8 @@ const {Canvas}=require(path.join(runtime,'canvas'));
 const {Display}=require(path.join(runtime,'display'));
 const {theme}=require(path.join(runtime,'themes'));
 const display=Object.create(Display.prototype);
-Object.assign(display,{own:()=>true,hasSettings:()=>false,buttons:()=>[],_press:()=>{},_focus(p){this.focusKey=p.k;},
+const flashes=[];
+Object.assign(display,{own:()=>true,hasSettings:()=>false,buttons:()=>[],_press:k=>flashes.push(k),_focus(p){this.focusKey=p.k;},
     _repaint:()=>{},log:{error:(...a)=>{throw Error(a.join(' '));}},place:{scale:1,ox:0,oy:0,h:520},barH:()=>0,tabs:[]});
 let level={2:1,3:-1,4:-2,5:4,6:-1,7:3,8:2,9:1,10:0,11:-1,12:1,14:1,15:1};
 let offline=false,partial=false,badWrite=false,fail=false,delay=false,release,focus=true;
@@ -56,7 +57,7 @@ const ctx={dataDir:'/virtual',display,log:{warn:noop},settings:{get:()=> 'hk',se
         const r=new Recorder(w,h), text=r.text.bind(r);r.labels=[];r.own=true;
         r.text=(str,x,y,n,color,o)=>{
             const width=text(str,x,y,n,color,o), left=x-((o&&o.align)==='center'?width/2:(o&&o.align)==='right'?width:0);
-            const row={str:String(str),left,right:left+width,y};
+            const row={str:String(str),left,right:left+width,y,color};
             assert(left>=0&&row.right<=1600,JSON.stringify(row));
             for(const other of r.labels)if(Math.abs(y-other.y)<10)
                 assert(!(other.left<row.right&&row.left<other.right),JSON.stringify([row,other]));
@@ -166,13 +167,41 @@ async function tap(id){await run(id);await draw();}
     for(const name of ['Студия','Концертный зал','Сцена','Кинотеатр','Лаундж'])eq(has(name),true);
     eq(has('В BMW  ·  Концертный зал'),true);eq(!!target('bmw-1'),false);
     const undo=()=>frame.targets.find(t=>t.key.startsWith('bmw-undo-'));
+    const artwork=Array.from(frame.images);
+    eq(artwork.length,5);
+    const flashCount=flashes.length;
+    const toneRow=()=>frame.labels.filter(q=>['Premium Sound','Club Bass','Studio Hi-Fi','Обновить'].includes(q.str));
+    const steady=toneRow();
+    function stableCards(name){
+        assert.deepStrictEqual(Array.from(frame.images),artwork,'BMW artwork changed during refresh');
+        eq(has('Применить'),false);eq(has('Отмена'),false);
+        eq(has('В BMW  ·  '+name),true);
+        assert.deepStrictEqual(toneRow(),steady,'Top row or refresh button blinked');
+    }
+    async function delayedRefresh(name){
+        // Inspect every frame, including the first one before the full snapshot arrives.
+        delay=true;release=null;
+        await render();stableCards(name);
+        await new Promise(resolve=>setImmediate(resolve));
+        eq(typeof release,'function');
+        for(let i=0;i<3;i++){
+            await render();stableCards(name);
+            eq(!!undo(),false);eq(!!target('hk-0'),false);
+            eq(frame.targets.some(t=>t.key.startsWith('bmw-')),false);
+        }
+        release();await draw();stableCards(name);
+    }
     // Use the display's touch path, retaining the promise only so the test can wait for it.
-    function touchOnce(t){
+    function touchOnce(t,rotary){
         const run=t.run, x=t.x+t.w/2, y=t.y+t.h/2;
         let job;
         t.run=()=>{job=run();return job;};
-        display._touch(1,x,y);eq(!!job,false);
-        display._touch(3,x,y);eq(!!job,true);
+        if(rotary)knob(t.key);
+        else {
+            display._touch(1,x,y);eq(!!job,false);
+            display._touch(3,x,y);
+        }
+        eq(!!job,true);
         t.run=run;
         return job;
     }
@@ -192,11 +221,14 @@ async function tap(id){await run(id);await draw();}
     for(const k of [2,3,4,0]){
         const start=writes.length;
         const select=target('bmw-'+k).run;
-        delay=true;const switching=touchOnce(target('bmw-'+k));await select();await run('bmw-4');await draw();
+        delay=true;const switching=touchOnce(target('bmw-'+k),k===3);await select();await run('bmw-4');await draw();
+        stableCards('Концертный зал');
         eq(writes.length,start);eq(level[37],1);eq(has('Переключаем…'),true);
         eq(!!target('hk-0'),false);eq(!!target('apply'),false);eq(!!undo(),false);
         if(k===2)png('bmw-switching');
-        release();await switching;await draw();eq(level[37],k);eq(writes.length,start+1);
+        release();await switching;
+        await delayedRefresh(['Студия','Концертный зал','Сцена','Кинотеатр','Лаундж'][k]);
+        eq(level[37],k);eq(writes.length,start+1);
         eq(has('BMW подтвердил профиль'),true);eq(!!target('bmw-'+k),false);
         eq(undo().key,'bmw-undo-'+k+'-1');eq(!!target('apply'),false);
         if(k===2){
@@ -207,7 +239,7 @@ async function tap(id){await run(id);await draw();}
             level[37]=2;impl.start(ctx);await draw();
         }
         const restore=undo().run;
-        const restoring=touchOnce(undo());await restore();await restoring;await draw();
+        const restoring=touchOnce(undo(),k===3);await restore();await restoring;await delayedRefresh('Концертный зал');
         eq(level[37],1);eq(writes.length,start+2);eq(!!undo(),false);
         await select();await restore();eq(writes.length,start+2);
         if(k===0){
@@ -219,6 +251,12 @@ async function tap(id){await run(id);await draw();}
         eq(files['/virtual/tone-before-v1.json'],savedTone);
     }
     eq(writes.slice(oldWrites).every(p=>p.type===37),true);
+    eq(flashes.length,flashCount);
+    offline=true;await tap('refresh');
+    assert.deepStrictEqual(Array.from(frame.images),artwork);
+    eq(has('Активен в BMW'),false);eq(has('BMW подтвердил'),false);
+    eq(frame.targets.some(t=>t.key.startsWith('bmw-')),false);
+    offline=false;await tap('refresh');stableCards('Концертный зал');
     level[37]=5;await tap('refresh');eq(!!target('bmw-0'),false);
     level[37]=0;delete level[15];await tap('refresh');eq(!!target('bmw-1'),false);
     level[15]=0;delete level[37];delete level[44];await tap('refresh');
