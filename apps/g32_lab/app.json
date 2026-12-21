@@ -2,7 +2,7 @@
   "id": "g32_lab",
   "title": "G32 Lab",
   "description": "Семь систем BMW · колодки CBS, автоопрос DPF и АКПП, питание DDE, сверка климата. Поездки, журнал замеров, подсветка и QR.",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "autostart": true,
   "vendor": "custom",
   "loggingId": "G3LB",

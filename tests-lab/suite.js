@@ -68,6 +68,12 @@ assert(entry('iteriodev-tailscale').unknown);
 assert(suite.evaluate({'iteriodev-comfort':{version:'0.6.13'},'mgu-deploy':{version:'0.8.48'}})
     .find(x=>x.id==='iteriodev_seats').dependency.includes('0.6.15'));
 eq(entry('mgu-uplink').status,'Нет доступа');
+const transferHint=version=>suite.evaluate({'iteriodev-comfort':{version},
+    'idrive7-renderd':{version:'2.1.20'},'mgu-inputgate':{version:'1.3.0'}})
+    .find(x=>x.id==='g32_comfort').dependency;
+eq(transferHint('0.6.13'),'Импорт с 0.6.16');
+eq(transferHint('0.6.15'),'Импорт с 0.6.16');
+eq(transferHint('0.6.16'),'Минимум соблюдён');
 v.act('updates');assert.deepStrictEqual(v.list().map(r=>r.id),['bmrmodz-notification','dpf']);
 v.act('next');eq(v.state.page,0);
 assert(!JSON.stringify(v.state).includes('userId'));

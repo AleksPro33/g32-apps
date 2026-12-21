@@ -144,7 +144,7 @@ module.exports={
       "kind": "app",
       "name": "G32 Lab",
       "source": "G32",
-      "version": "0.6.0",
+      "version": "0.6.1",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"
@@ -155,11 +155,10 @@ module.exports={
       "kind": "app",
       "name": "Комфорт G32",
       "source": "G32",
-      "version": "0.9.1",
+      "version": "0.10.0",
       "requires": {
         "idrive7-renderd": "2.1.18",
-        "mgu-inputgate": "1.1.0",
-        "iteriodev-comfort": "0.6.13"
+        "mgu-inputgate": "1.1.0"
       }
     },
     {
@@ -213,7 +212,7 @@ module.exports={
       "kind": "tool",
       "name": "Comfort",
       "source": "G32",
-      "version": "0.6.15",
+      "version": "0.6.16",
       "requires": {
         "mgu-deploy": "0.7.11"
       }

@@ -68,9 +68,10 @@ function evaluate(disk){
         const seatClient=r.id==='iteriodev_seats'||r.id==='g32_comfort';
         const comfort=disk['iteriodev-comfort'];
         const auto=seatClient&&comfort&&comfort.version&&compare(comfort.version,'0.6.15')<0;
+        const transfer=r.id==='g32_comfort'&&(!comfort||!comfort.version||compare(comfort.version,'0.6.16')<0);
         return Object.assign({},r,{current:v,status,diff,low,unknown,
             dependency:need?need.name+' от '+r.requires[low]:unknown?'Не проверены':
-                auto?'Авто с Comfort 0.6.15':deps.length?'Минимум соблюдён':'—'});
+                transfer?'Импорт с 0.6.16':auto?'Авто с Comfort 0.6.15':deps.length?'Минимум соблюдён':'—'});
     });
 }
 // This is an offline comparison with this build, not a Store availability check.

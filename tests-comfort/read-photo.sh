@@ -8,7 +8,7 @@ with Image.open(sys.argv[1]) as image:
     values = [code.text for code in zxingcpp.read_barcodes(ImageOps.exif_transpose(image))
               if code.text.startswith(("G32/060/","G32/070/","G32/080/","G32/081/","G32/082/","G32/090/"))]
 if len(values) != 1:
-    sys.exit("На фото нужен один читаемый QR-отчёт Комфорт G32 0.6.0–0.9.1.")
+    sys.exit("На фото нужен один читаемый QR-отчёт Комфорт G32 0.6.0–0.10.0.")
 print(values[0])
 PY
 )

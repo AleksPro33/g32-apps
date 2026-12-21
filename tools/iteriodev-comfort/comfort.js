@@ -54,6 +54,9 @@
  *   {op:'get'}  {op:'ambient', settings:{on, rgb:[r,g,b], bright 5-100, follow, zones:{dash:{rgb}|{off:true}|null},
  *               modes:{on, rgb:{<mode 1-10>:[r,g,b]|null}}}}
  *   {op:'jog', seat:'driver'|'passenger', axis:'SLV'|'SHV'|'LNV'|'SNV'|'KHV', dir:1|-1}   (again every 300 ms while held)
+ *   {op:'restoreG32', id:16 hex digits, data:{memories,exit,ambient}} -> {restoreG32:{id,ok,error?}}.
+ *             0.6.16: parked, idle, empty destination or exact match. seat/column positions are stored only.
+ *             state.seats.g32Restore = 1; state.seats.exitPositions contains both saved targets.
  *   {op:'stop'}  {op:'memory', seat, slot:0-2, save:true|false}  {op:'gentleman'}  (out of the way, again: back)
  *   {op:'exit', seat, save:true|false}  (save: the seat (+ the driver's column) as it is = its Exit; else: there now;
  *               no seat: the driver's)
@@ -160,7 +163,9 @@ function load() {
         out: per((s) => obj(d.out && d.out[s])), settings: { easyExit: !!(d.settings && d.settings.easyExit === true) } };
 }
 const mkdir = () => { try { fs.mkdirSync(path.dirname(DATA)); } catch (e) { /* there already (Node 8: no recursive) */ } };
+let restoreUncertain = false;
 function save(d) {
+    if (restoreUncertain) return; // the disk commit must be reloaded before any further changes
     try {
         mkdir();
         fs.writeFileSync(DATA + '.tmp', JSON.stringify(d));
@@ -429,7 +434,7 @@ function main() {
         if (lightTimer) return;                       // the round already waiting reads the newest settings
         lightTimer = setTimeout(() => { lightTimer = null; light(); }, Math.max(0, roundAt + GAP_MS - Date.now()));
     }
-    const saveSoon = () => { clearTimeout(saveTimer); saveTimer = setTimeout(() => save(data), SAVE_MS); };
+    const saveSoon = () => { clearTimeout(saveTimer); saveTimer = setTimeout(() => { saveTimer = null; save(data); }, SAVE_MS); };
     async function light(renew) {                     // apply the settings; a call while writing runs once more after
         if (shuttingDown) return;
         if (renew) force = true;
@@ -666,7 +671,7 @@ function main() {
     const status = () => ({ state: {
         parked: stationary(), carOn: car.on, ambient: { settings: data.ambient, carOn: car.ambientOn, lit, mode: car.mode,
             modules: (mods || []).map((m) => ({ id: amb.key(m), name: m.name, zone: m.zone, fault: m.fault })) },
-        seats: { g32Guard: 1, seatMemory: true, stationary: stationary(), pos: mover.pos,
+        seats: { g32Guard: 1, g32Restore: 1, exitPositions: data.exit, seatMemory: true, stationary: stationary(), pos: mover.pos,
             sampleAt: mover.sampleAt, sampleError: mover.sampleError, stopUnconfirmed: !!mover.stopUnconfirmed,
             moving: mover.motion ? { seat: mover.motion.seat, axis: mover.motion.axis,
                 phase: mover.motion.why ? 'stopping' : mover.motion.accepted ? 'accepted' : 'pending' } : null, job: busyJob,
@@ -679,7 +684,33 @@ function main() {
         if (pushTimer) return;
         pushTimer = setTimeout(() => { pushTimer = null; const l = JSON.stringify(status()) + '\n'; clients.forEach((c) => c.write(l)); }, 100);
     }
+    let snapshotReads = 0;
+    function trackSnapshot(promise) {
+        snapshotReads++;
+        return promise.then(pos => { snapshotReads--; return pos; }, e => { snapshotReads--; throw e; });
+    }
+    function restoreGuard() {
+        if (shuttingDown || restoreUncertain) return 'unavailable';
+        if (!stationary()) return 'parking';
+        if (seatWork() || mover.motion || mover.stopUnconfirmed || mover.failed || snapshotReads ||
+            writing || releaseUncertain || lightTimer || saveTimer || diag.cur || diag.q.length ||
+            queue.length || lowQueue.length || busy ||
+            Object.keys(mover.probing).some(s => mover.probing[s])) return 'busy';
+        return null;
+    }
     function request(c, q) {
+        if (q.op === 'restoreG32') {
+            const error = require('./restore').apply(q, data, DATA, restoreGuard, () => { restoreUncertain = true; });
+            const result = { id:typeof q.id === 'string' && q.id.length === 16 ? q.id : null, ok:!error };
+            if (error) result.error = error;
+            else { publishAmbient(); push(); }
+            c.write(JSON.stringify({ restoreG32:result }) + '\n');
+            return;
+        }
+        if (restoreUncertain && q.op !== 'stop' && q.op !== 'get') {
+            c.write(JSON.stringify({ error:'restore storage requires reload' }) + '\n');
+            return;
+        }
         if (q.op === 'get' && !shuttingDown) renewMemory(c);
         if (shuttingDown && q.op !== 'get' && q.op !== 'stop') {
             c.write(JSON.stringify({ error: 'service shutting down' }) + '\n'); return;
@@ -730,7 +761,7 @@ function main() {
             const slots = data.memories[q.seat], old = slots[q.slot];
             if (seatWork() || mover.motion || mover.failed) return;
             if (q.save) {
-                mover.read(q.seat).then((pos) => {
+                trackSnapshot(mover.read(q.seat)).then((pos) => {
                     if (shuttingDown || slots[q.slot] !== old || seatWork() || mover.motion || mover.failed) return;
                     const next = Object.assign({}, pos);
                     delete next.wheel;
@@ -746,11 +777,11 @@ function main() {
             }
         } else if (q.op === 'memory' && seatOk && [0, 1, 2].indexOf(q.slot) >= 0) {
             const m = data.memories[q.seat];          // the driver's: the column too
-            if (q.save) seatPos(q.seat).then((p) => { if (shuttingDown) return; m[q.slot] = p; save(data); push(); }).catch((e) => log('memory: ' + e.message));
+            if (q.save) trackSnapshot(seatPos(q.seat)).then((p) => { if (shuttingDown) return; m[q.slot] = p; save(data); push(); }).catch((e) => log('memory: ' + e.message));
             else if (m[q.slot]) job('memory', () => seatTo(q.seat, m[q.slot]), q.seat, c);
         } else if (q.op === 'exit') {                 // no seat: the driver's (Seats 1.4.x)
             const s = q.seat === 'passenger' ? 'passenger' : 'driver';
-            if (q.save) seatPos(s).then((p) => { if (shuttingDown) return; data.exit[s] = p; save(data); push(); }).catch((e) => log('exit: ' + e.message));
+            if (q.save) trackSnapshot(seatPos(s)).then((p) => { if (shuttingDown) return; data.exit[s] = p; save(data); push(); }).catch((e) => log('exit: ' + e.message));
             else easyExit(s, true, c);
         } else if (q.op === 'returnExit' && seatOk) {
             easyBack(q.seat, 0, c);

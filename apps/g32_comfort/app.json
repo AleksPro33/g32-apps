@@ -1,8 +1,8 @@
 {
   "id": "g32_comfort",
   "title": "Комфорт G32",
-  "description": "Климат четырёх мест, приводы и общая память. Задний ряд только для чтения. Автоматика требует Comfort 0.6.15, P и 0 км/ч.",
-  "version": "0.9.1",
+  "description": "Климат, регулировки и перенос настроек Comfort. Копия с 0.6.13, восстановление в пустой профиль с 0.6.16. Для приводов нужна служба Comfort.",
+  "version": "0.10.0",
   "vendor": "custom",
   "loggingId": "G32C",
   "mguHmi": [
@@ -10,8 +10,7 @@
   ],
   "requires": {
     "idrive7-renderd": "2.1.18",
-    "mgu-inputgate": "1.1.0",
-    "iteriodev-comfort": "0.6.13"
+    "mgu-inputgate": "1.1.0"
   },
   "signals": {
     "de.bmw.infotainment.climate.Climate": {
