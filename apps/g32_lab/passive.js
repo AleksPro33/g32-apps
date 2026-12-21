@@ -93,7 +93,7 @@ channel('knob','Кнопка iDrive','de.bmw.infotainment.controlelements.FrontC
     enumeration(member(v,'frontRotaryEncoderPushButton'),{0:0,1:1,2:2,KEINE_BETAETIGUNG:0,DREHGEBER_KURZ_GEDRUECKT:1,DREHGEBER_LANG_GEDRUECKT:2}));
 Object.freeze(channels);
 
-function create(signals,onValue,onState,extra) {
+function create(signals,onValue,onState,extra,onUnknownStalk) {
     let current = null, released = Promise.resolve();
     const close = sub => Promise.resolve().then(() => sub.shutdown()).catch(() => {});
     async function watch(s,iface) {
@@ -125,6 +125,12 @@ function create(signals,onValue,onState,extra) {
                 let n;
                 try { n = (c.decode||decoders[c.key])(value); } catch (_) { n = null; }
                 if (!Number.isFinite(n) || (c.decode ? n<c.min||n>c.max : n<0||n>65535)) {
+                    if (onUnknownStalk && (c.key==='stalk'||c.key==='stalk2')) {
+                        let code;
+                        try { code=typeof value==='number'?value:member(value,'operationColumnStalks'); }
+                        catch (_) { code=null; }
+                        if (Number.isInteger(code)) onUnknownStalk(c.key,code);
+                    }
                     row.last = undefined;
                     return state(row,'invalid');
                 }

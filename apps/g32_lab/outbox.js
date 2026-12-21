@@ -58,6 +58,7 @@ function sources(dir){
     for(let i=0;i<drive.SLOTS;i++)add('drive',i,'lab-drive-'+i+'.json',drive.MAX,b=>{
         check(drive.valid(b,i));
         const r=pick(b,'version order id at ms counts events points');
+        if(b.gaps)r.gaps=pick(b.gaps,'rows codes');
         r.summary=pick(b.summary,'distanceKm movingMs stoppedMs stops hardAccel hardBrake assessedMs maxKmh meanKmh');
         return [r];
     });

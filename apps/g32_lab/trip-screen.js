@@ -164,6 +164,11 @@ function draw(c,s,u){
             if(d.running)more=instruction(q);
             else if(!n[0])more=/^heat/.test(q.key)?'Или проверьте подогрев отдельным опытом.':'Выберите срок и нажмите «Начать сбор данных».';
         }
+        if(n[2]&&(!d.running||live)){
+            const latest=all.find(b=>b.counts[i][2]);
+            const reason=latest&&latest.gapInfo&&latest.gapInfo[i];
+            more='Пропуски в архиве · '+n[2]+'     /     '+(reason||'Причина не записана');
+        }
         txt(note,380,349,24,live||n[0]?aqua:muted,1148);
         txt(more,380,393,22,muted,1148);
         button('before','Назад',352,441,302,55,'',i===0);

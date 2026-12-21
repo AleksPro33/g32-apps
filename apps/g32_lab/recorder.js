@@ -3,6 +3,7 @@
 const fs=require('fs'), path=require('path');
 const passive=require('./passive'), driving=require('./driving');
 const {now}=require('./experiment');
+const gaps=require('./gaps');
 const HOUR=3600000, SLOTS=72, MAX=128*1024, EVENTS=1400, RETRY_MS=10000;
 const index=Object.create(null), channels=passive.channels;
 const order=channels.map(q=>q.key).join(',');
@@ -49,7 +50,7 @@ function valid(b,i){
         recorded[e[1]]++;
         if(e[2]!==null&&e[2]!==e[3])changes[e[1]]++;
     }
-    return b.counts.every((c,j)=>c[0]>=recorded[j] && !!c[0]===!!recorded[j] && c[1]===changes[j]);
+    return b.counts.every((c,j)=>c[0]>=recorded[j] && !!c[0]===!!recorded[j] && c[1]===changes[j]) && gaps.valid(b);
 }
 // One directional hypothesis per lever source. Never combine duplicates from the two variants.
 function pairings(events) {
@@ -76,7 +77,7 @@ function pairings(events) {
 }
 function compact(b){
     return {id:b.id,at:b.at,ms:b.ms,summary:b.summary,counts:b.counts,
-        pairs:pairings(b.events),recent:b.events.filter(e=>e[2]!==null&&e[2]!==e[3]).slice(-20),length:b.events.length};
+        gapInfo:gaps.overview(b),pairs:pairings(b.events),recent:b.events.filter(e=>e[2]!==null&&e[2]!==e[3]).slice(-20),length:b.events.length};
 }
 function create(bg,clock=now,wall=Date.now,source=passive){
     const filename=i=>path.join(bg.dataDir,'lab-drive-'+i+'.json');
@@ -88,9 +89,11 @@ function create(bg,clock=now,wall=Date.now,source=passive){
     let lastFlush=0,timer=null,error='',loaded=false,skipped=0,closing=Promise.resolve(),speedAt=null;
     const cache=[], states=Object.create(null), prev=Object.create(null);
     const received=[],sessionCounts=[],sessionChanges=[];
+    let pending=[],earlyCodes=[];
     let epoch=0,retrying=false,paused=false,retryAt=0;
     function clear(reset){
         hints=null;
+        pending=[];earlyCodes=[];
         speedAt=null;
         if(metric)metric.gap();
         channels.forEach((c,i)=>{
@@ -151,7 +154,9 @@ function create(bg,clock=now,wall=Date.now,source=passive){
     }
     function begin(t){
         base=t;point=-Infinity;lastFlush=t;
-        active={version:2,order,id:++seq,at:wall(),ms:0,counts:channels.map(()=>[0,0,0]),events:[],points:[]};
+        active={version:2,order,id:++seq,at:wall(),ms:0,counts:channels.map(()=>[0,0,0]),events:[],points:[],
+            gaps:{rows:[],codes:earlyCodes}};
+        earlyCodes=[];pending=[];
         speedAt=null;
         metric=driving.create();
     }
@@ -163,13 +168,17 @@ function create(bg,clock=now,wall=Date.now,source=passive){
         if(!Number.isFinite(value)||value<0||(speed?value>300:!number(value)||value>3)){
             status(key,'invalid');return;
         }
-        if(active&&(t<last||t-last>300000||t-base>=HOUR||active.events.length>=EVENTS)){
+        if(active&&(t-base<active.ms||t-last>300000||t-base>=HOUR||active.events.length>=EVENTS)){
             if(!flush()){stop(false);return;}
-            if(t<last||t-last>300000)clear();
+            if(t-base<active.ms||t-last>300000)clear();
             active=null;
         }
         if(!active)begin(t);
         active.ms=t-base;last=t;dirty=true;
+        if(pending[i]){
+            pending[i][4]=active.ms;
+            pending[i]=null;
+        }
         sessionCounts[i]++;
         if(prev[key]!==null&&prev[key]!==value&&(!speed||t-received[i]<=3000))sessionChanges[i]++;
         received[i]=t;
@@ -177,7 +186,8 @@ function create(bg,clock=now,wall=Date.now,source=passive){
         row[0]++;
         states[key]='seen';
         if(speed){
-            if(speedAt!==null&&t-speedAt>3000)row[2]++;
+            if(speedAt!==null&&t-speedAt>3000)
+                gaps.add(active,i,0,speedAt-base,active.ms,prev[key]<=1&&value<=1);
             speedAt=t;
             metric.sample(t,value);
             if(t-point>=2000){
@@ -197,7 +207,12 @@ function create(bg,clock=now,wall=Date.now,source=passive){
         if(extended)health.status(key,state);
         if(index[key]===undefined)return;
         if(['offline','missing','error','invalid'].includes(state)){
-            if(prev[key]!==null&&active){active.counts[index[key]][2]++;dirty=true;}
+            if(prev[key]!==null&&active){
+                const i=index[key],at=Math.max(active.ms,Math.min(HOUR,clock()-base));
+                const good=received[i]===null||received[i]<base?-1:received[i]-base;
+                pending[i]=gaps.add(active,i,gaps.reasons.indexOf(state),good,at,false);
+                dirty=true;
+            }
             prev[key]=null;
             received[index[key]]=null;
             if(key==='speed'&&metric){metric.gap();speedAt=null;}
@@ -207,7 +222,11 @@ function create(bg,clock=now,wall=Date.now,source=passive){
     const rx=source.create(bg.signals,receive,status,()=>extended?require('./health-signals').createFields(items=>{
         if(recording())hints={at:clock(),items};
     }).concat(
-        require('./brakes').fields,require('./targets').createFields(bg.dataDir,bg.signals)):[]);
+        require('./brakes').fields,require('./targets').createFields(bg.dataDir,bg.signals)):[],(key,code)=>{
+        if(paused||!check(clock()))return;
+        gaps.codeCount(active?active.gaps.codes:earlyCodes,index[key],code);
+        if(active)dirty=true;
+    });
     function canRetry(t){
         return running&&!blocked&&!retrying&&t>=retryAt&&!expired(t)&&
             (received.some(at=>at===null||at>t)||t-received[index.speed]>3000);
