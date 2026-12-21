@@ -72,6 +72,7 @@ function create(dir,clock,wall){
             if(Buffer.byteLength(data)>MAX)throw Error();
             fs.writeFileSync(file+'.tmp',data,{mode:384});
             fs.renameSync(file+'.tmp',file);
+            try{require('./outbox').changed(dir,'health',i);}catch(_){}
             dirty=false;error='';flushed=clock();return true;
         }catch(_){error='История не сохранена. Проверьте память ГУ.';return false;}
     }

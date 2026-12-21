@@ -6,12 +6,18 @@ const journal=require('./journal'), catalog=require('./catalog'), receiver=requi
 const view=require('./screen');
 const recorder=require('./recorder');
 mgu.run({
-    background:bg=>recorder.create(bg),
+    background(bg){
+        const trips=recorder.create(bg);
+        // Keep a single recorder even if the transfer service cannot start.
+        try{trips.sync=require('./sync').create(bg);}
+        catch(e){if(bg.log)bg.log.warn('G32 Lab: выгрузка недоступна');}
+        return trips;
+    },
     async start(ctx) {
         const ui=ctx.ui, history=journal.open(ctx.dataDir);
         const trips=ctx.background||recorder.create(ctx);
         const s={page:3, pair:'front', session:null, history, selected:0, step:-1, detail:null,
-            trips,sub:0,map:0,eventPage:0,duration:48,
+            trips,transfer:require('./sync-screen').create(trips.sync),sub:0,map:0,eventPage:0,duration:48,
             cat:null, group:0, offset:0, result:null, panic:false, check:false};
         let shown=ui.isVisible('MAIN'),dirty=true,revision=0,loop,last=-1000,poll=0,saveAt=0;
         let focus=-1,targets=[],catJob=0;
@@ -62,6 +68,7 @@ mgu.run({
         }
         function page(index){
             if(index<0||index>=view.menu.length||!usable())return;
+            s.transfer.close();
             if(index!==0 && s.session)finish('stopped');
             s.condition.cancel();
             if(index===4)s.suite.start();else s.suite.stop();
@@ -133,6 +140,11 @@ mgu.run({
                 if(key==='trips'){s.sub=0;return page(3);}
                 s.suite.act(key);
             }else if(s.page===3){
+                if(s.transfer.active()){
+                    s.transfer.act(key);
+                    return refresh();
+                }
+                if(s.sub===0&&key==='sync')s.transfer.open();
                 if(key==='rejoin')trips.retry();
                 if(key==='speed'){s.map=0;s.sub=2;}
                 if(key==='knob'){s.map=recorder.channels.findIndex(q=>q.key==='knob');s.sub=2;}
@@ -170,6 +182,7 @@ mgu.run({
             refresh();
         }
         function suspend(reason){
+            s.transfer.close();
             s.lights.stop();
             s.condition.cancel();
             s.suite.stop();
@@ -221,7 +234,7 @@ mgu.run({
             targets=cv.own?[]:cv.targets;
             if(focus>=targets.length)focus=-1;
             if(focus>=0){const q=targets[focus];cv.strokeRoundRect(q.x,q.y,q.w,q.h,10,3,'#e1fbff');}
-            frame(cv,ctx.theme(),view.menu,s.page,[{text:'G32 Lab  0.7.0',color:'#60dfd4'},
+            frame(cv,ctx.theme(),view.menu,s.page,[{text:'G32 Lab  0.8.0',color:'#60dfd4'},
                 {text:s.session?'Проверка':trips.running()?'Запись включена':'Только чтение',color:s.session||trips.running()?'#ff9679':'#a2bbcf'}]);
             return ui.image('MAIN_GFX',cv);
         });

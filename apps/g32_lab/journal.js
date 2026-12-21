@@ -41,6 +41,7 @@ function open(dir) {
             if(Buffer.byteLength(json)>MAX)throw Error('size');
             fs.writeFileSync(file+'.tmp',json,{mode:384});
             fs.renameSync(file+'.tmp',file);
+            try{require('./outbox').changed(dir,'experiment');}catch(_){}
             failed=false;
             return true;
         }catch(e){failed=true;return false;}

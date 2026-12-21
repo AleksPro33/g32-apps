@@ -22,6 +22,7 @@ const value=(key,v)=>{
 };
 function draw(c,s,u){
     const {txt,box,button,title,ink,aqua,muted,blue,orange}=u;
+    if(s.transfer&&s.transfer.active())return s.transfer.draw(u);
     const d=s.trips.snapshot(), all=d.all, summary=d.summary;
     const count=d.counts.filter(r=>r[0]).length;
     const current=d.ageMs.filter(t=>t!==null).length;
@@ -40,8 +41,9 @@ function draw(c,s,u){
     }
     if(s.sub===0){
         box(352,122,1208,374);
-        txt(!d.running?'Запись поездок':current?'Получены данные от BMW':'Ждём данные от автомобиля',384,171,31,ink,1010,'left',true);
-        c.circle(1512,157,8,!d.running?muted:current?aqua:orange);
+        txt(!d.running?'Запись поездок':current?'Получены данные от BMW':'Ждём данные от автомобиля',414,171,31,ink,850,'left',true);
+        c.circle(393,160,8,!d.running?muted:current?aqua:orange);
+        button('sync','На Mac',1306,133,219,60,'',!s.trips.sync);
         if(d.running&&d.extended){
             const bg=s.trips.background();
             const warning=d.error||(d.skipped?'Не прочитано записей   '+d.skipped:'');

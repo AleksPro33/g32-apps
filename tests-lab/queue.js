@@ -48,7 +48,7 @@ function inventory(){
     for(const id of Object.keys(compat.minimum))eq(catalog.rows.find(r=>r.id===id).version,compat.minimum[id]);
     assert(compat.check(io).includes('Lab'));
     files[root+'12201/data/apps/g32_lab.json']={userId:123};
-    files[root+'123/source/package.json']={name:'g32_lab',version:'0.7.0'};
+    files[root+'123/source/package.json']={name:'g32_lab',version:'0.8.0'};
     assert(compat.check(io));files[c]={id:'iteriodev-comfort',version:'0.6.16'};
     assert(compat.check(io).includes('0.7.0'));
     files[c].version='0.7.0';eq(compat.check(io),'');

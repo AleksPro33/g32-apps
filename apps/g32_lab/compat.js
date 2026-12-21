@@ -11,7 +11,7 @@ function check(io = fs) {
     // The local app must itself be visible. A hidden registry can otherwise
     // look like a car with no other diagnostic applications installed.
     const self = suite.read(io,{id:'g32_lab',kind:'app'});
-    if (!self.version || suite.compare(self.version,'0.7.0') < 0) return 'Нет подтверждения версии Lab';
+    if (!self.version || suite.compare(self.version,'0.8.0') < 0) return 'Нет подтверждения версии Lab';
     for (const id of Object.keys(minimum)) {
         const row = rows.find(r => r.id === id);
         if (!row) return 'Нет в каталоге · ' + id;

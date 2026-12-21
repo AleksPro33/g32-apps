@@ -42,14 +42,17 @@ function extract(i,field,value){
     parse(value,0);
     return remaining<0?Object.create(null):out;
 }
+function validZone(p,i){
+    return p&&i<fields.length&&(p.field===fields[i].field||(i<2&&p.field==='statusACFront'))&&
+        candidate(i,p.field,p.key)&&[1,2].includes(p.scale)?{field:p.field,key:p.key,scale:p.scale}:null;
+}
 function load(dir){
     try{
         const f=file(dir);
         if(fs.statSync(f).size>2048)return [];
         const data=JSON.parse(fs.readFileSync(f,'utf8'));
         if(!data||data.version!==1||!Array.isArray(data.zones)||data.zones.length>4)return [];
-        return data.zones.map((p,i)=>p&&(p.field===fields[i].field||(i<2&&p.field==='statusACFront'))&&
-            candidate(i,p.field,p.key)&&[1,2].includes(p.scale)?{field:p.field,key:p.key,scale:p.scale}:null);
+        return data.zones.map(validZone);
     }catch(_){return [];}
 }
 function save(dir,c,i,profile){
@@ -58,6 +61,7 @@ function save(dir,c,i,profile){
     const f=file(dir);
     fs.writeFileSync(f+'.tmp',JSON.stringify({version:1,zones:all}),{mode:384});
     fs.renameSync(f+'.tmp',f);
+    try{require('./outbox').changed(dir,'zones');}catch(_){}
     c.profiles=all;
 }
 function profile(c,i){
@@ -202,4 +206,4 @@ function screen(dir,trips,usable){
     return {draw,act,cancel,unverified:key=>!profile(context(),zones.indexOf(key.slice(6)))};
 }
 
-module.exports={fields,createFields,screen};
+module.exports={fields,createFields,screen,validZone};

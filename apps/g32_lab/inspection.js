@@ -89,6 +89,7 @@ function create(dir,health,clock=Date.now){
                 if(Buffer.byteLength(json)>65536)throw Error();
                 fs.writeFileSync(file+'.tmp',json,{mode:384});
                 fs.renameSync(file+'.tmp',file);
+                try{require('./outbox').changed(dir,'inspection');}catch(_){}
                 archive=next;edit=null;index=0;
             }catch(_){note='Не сохранено. Проверьте память ГУ.';}
         }

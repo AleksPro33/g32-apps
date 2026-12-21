@@ -115,6 +115,7 @@ function create(bg,clock=now,wall=Date.now,source=passive){
         const slot=active.id%SLOTS;
         try{
             write(filename(slot),active,MAX);
+            try{require('./outbox').changed(bg.dataDir,'drive',slot);}catch(_){}
             cache[slot]=compact(active);
             lastFlush=clock();dirty=false;
             return true;
