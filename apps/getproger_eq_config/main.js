@@ -18,14 +18,15 @@ mgu.run({ start(ctx) {
     const {ui, settings, log} = ctx;
     if (ctx.display) ctx.display.theme=()=>view.palette(ctx.theme());
     const audio = new Audio(ctx.signals, log), legacy = new Storage(ctx.dataDir, log);
-    let profiles, memory;
+    let profiles, memory, toneMemory;
+    try { toneMemory = new Studio.Memory(ctx.dataDir, true); } catch (e) { log.warn(String(e)); }
     try { memory = new Studio.Memory(ctx.dataDir); } catch (e) { log.warn(String(e)); }
     try { profiles = new ProfileStore(ctx.dataDir); } catch (e) { log.warn(String(e)); }
     const bindings = Object.assign({}, Observed.bindings(), legacy.state.bindings);
     const names = M.names.filter((n) => n !== 'Settings');
     const s = {audioType: mode(settings.get('audioType')), names, profiles: !!profiles,
         tab: 'Studio', voiced: false, page: 0, arm: null, slots: memory && memory.slots, editing: null, targets: [],
-        current: {}, ticks: {}, draft: {}, base: {}, errors: 0, age: null, writing: false,
+        toneSlots: toneMemory && toneMemory.slots, surroundReason: '', current: {}, ticks: {}, draft: {}, base: {}, errors: 0, age: null, writing: false,
         reading: false, note: '', error: false, blocking: !!legacy.error};
     if (s.audioType === 'stereo') s.tab = 'Scene';
     let loop, stamp = null, last = null, serial = 0, drag = null, eventTimer, panic = false;
@@ -40,7 +41,7 @@ mgu.run({ start(ctx) {
         s.draft = {}; s.base = {}; s.arm = null; s.editing = null; drag = null;
     }
     function invalidate() {
-        stamp = null; s.current = {}; s.ticks = {}; discard();
+        stamp = null; s.current = {}; s.ticks = {}; s.surroundReason = ''; discard();
     }
     function accept(shot, started) {
         const points = C.index(shot.points), current = {}, ticks = {};
@@ -53,8 +54,25 @@ mgu.run({ start(ctx) {
             current[id] = p.value;
             ticks[id] = id === 'surround' ? !!p.value : Math.round(n * (id === 'surroundLevel' ? 2 : 10));
         }
+        const b = bindings.surround;
+        if ('surround' in ticks) s.surroundReason = '';
+        else if (!ids.includes('surround') || ids.some(id => id !== 'surround' && bindings[id].id === b.id))
+            s.surroundReason = 'Проверьте привязку переключателя';
+        else {
+            const scope = b.kind === 'system' ? 'system' : b.kind + ':' + b.entity;
+            const point = points[b.id];
+            let reason = 'источник недоступен';
+            if (point) reason = 'значение ' + point.value + ' вне диапазона переключателя';
+            else if (shot.scopes.includes(scope)) reason = 'нет в списке свойств';
+            else if (shot.errors.some(e => e.indexOf(scope + ': ') === 0)) reason = 'ошибка чтения свойств';
+            else if (b.kind === 'sink' && shot.errors.some(e => e.indexOf('sinks: ') === 0))
+                reason = 'ошибка списка выходов';
+            s.surroundReason = b.id + ' · ' + reason;
+        }
         s.errors = shot.errors.length;
-        if (!Object.keys(current).length || Date.now() < started || Date.now() - started >= EXPIRE)
+        if (!Object.keys(current).length)
+            throw Object.assign(Error('Нет свежих данных аудиосистемы'), {surroundReason:s.surroundReason});
+        if (Date.now() < started || Date.now() - started >= EXPIRE)
             throw Error('Нет свежих данных аудиосистемы');
         stamp = started; s.current = current; s.ticks = ticks;
     }
@@ -76,7 +94,10 @@ mgu.run({ start(ctx) {
                 discard(); note('Настройки BMW изменились. Черновик отменён', true);
             } else if (manual || s.note === 'Нет свежих данных аудиосистемы' || s.note === 'Показания устарели') note('');
         } catch (e) {
-            if (epoch === serial) { invalidate(); note('Нет свежих данных аудиосистемы', true); }
+            if (epoch === serial) {
+                invalidate(); s.surroundReason = e.surroundReason || '';
+                note('Нет свежих данных аудиосистемы', true);
+            }
             log.warn(String(e));
         } finally { s.reading = false; kick(); }
     }
@@ -115,23 +136,30 @@ mgu.run({ start(ctx) {
             note('M'+key+' сохранён в приложении');
         } catch(e) { log.warn(String(e)); note('Ошибка сохранения M'+key,true); }
     }
-    async function apply(profile) {
+    async function apply(profile, mode, restoreTone) {
         if (!editable() || s.reading || drag) return;
         const pending = Object.keys(s.draft).length;
-        if (profile) {
-            if (pending || !memory || !Studio.full(s.ticks) || s.tab !== 'Studio' ||
+        const quick = !!profile || restoreTone;
+        if (quick && (pending || !memory || mode !== Studio.quickMode(s.ticks))) return;
+        if (restoreTone) {
+            if (!mode || s.tab !== 'Memory' || !toneMemory || !toneMemory.slots.before) return;
+        } else if (profile) {
+            if (!mode || (mode === 'tone' && !toneMemory) || s.tab !== 'Studio' ||
                 s.audioType !== 'extended' || !Studio.hk.includes(profile)) return;
         } else if (!pending) return;
         s.arm = null;
-        const epoch = serial, base = profile ? s.current : s.base;
-        const edits = profile ? profile.values : s.draft, request = {};
+        const epoch = serial, base = quick ? s.current : s.base;
+        const toneOnly = restoreTone || mode === 'tone';
+        const edits = restoreTone ? toneMemory.slots.before : profile ?
+            (toneOnly ? Studio.toneValues(profile.values) : profile.values) : s.draft;
+        const request = {};
         const permitted = () => epoch === serial && visible() && fresh();
         s.writing = true; note('Проверяем настройки');
         let backedUp = false;
         try {
             await read(epoch);
             if (!permitted()) throw Error('Доступ прерван');
-            if (profile && (!Studio.full(s.ticks) || ALL.some(id=>s.current[id]!==base[id])))
+            if (quick && (mode !== Studio.quickMode(s.ticks) || ALL.some(id=>s.current[id]!==base[id])))
                 throw Error('Данные BMW изменились');
             for (const id of Object.keys(edits)) {
                 if (s.current[id] !== base[id]) throw Error('Данные BMW изменились');
@@ -142,10 +170,13 @@ mgu.run({ start(ctx) {
                 note('Уже установлено в BMW'); return;
             }
             const prior = Object.assign({},s.current);
-            const exact = Studio.full(s.ticks) && ALL.every(id => id==='surround' ||
+            const captureKeys = toneOnly ? EQ : ALL;
+            const exact = (toneOnly || Studio.full(s.ticks)) && captureKeys.every(id => id==='surround' ||
                 C.rawFromNormalized(bindings[id], s.ticks[id] / (id==='surroundLevel'?2:10))===prior[id]);
-            if (profile && !exact) throw Error('Невозможно сохранить точный снимок');
-            if (exact && memory) {
+            if (quick && !exact) throw Error('Невозможно сохранить точный снимок');
+            if (toneOnly && !restoreTone) {
+                toneMemory.save('before',Studio.toneValues(s.ticks)); s.toneSlots=toneMemory.slots;
+            } else if (!toneOnly && exact && memory) {
                 memory.save('before',s.ticks); s.slots=memory.slots; backedUp=true;
             }
             await audio.apply(bindings, request, base, permitted);
@@ -154,7 +185,7 @@ mgu.run({ start(ctx) {
                 throw Error('Итоговое чтение не совпало');
             if (Object.keys(prior).some(k=>!(k in request) && prior[k]!==s.current[k]))
                 throw Error('Связанные параметры изменились');
-            note(backedUp?'BMW подтвердил · возврат в «Памяти»':'BMW подтвердил · без полного снимка');
+            note(restoreTone?'Прежний тембр подтверждён BMW':toneOnly?'Тембр подтверждён · возврат в «Памяти»':backedUp?'BMW подтвердил · возврат в «Памяти»':'BMW подтвердил · без полного снимка');
         } catch (e) {
             log.warn(String(e));
             invalidate();
@@ -188,7 +219,7 @@ mgu.run({ start(ctx) {
         audioType(type) { if (!s.writing) { settings.set('audioType', type); switchMode(type); } },
         select(id) { if (editable() && id in s.ticks) { s.editing = id; kick(); } },
         step(id, by) { if (id === s.editing) setValue(id, view.value(s, id) + by); },
-        refresh: () => refresh(true), apply: () => apply(), quick: p => apply(p), clear
+        refresh: () => refresh(true), apply: () => apply(), quick: (p,mode) => apply(p,mode), restoreTone: mode => apply(null,mode,true), clear
     };
     ctx.onTab(actions.tab);
     if (ctx.onScroll) ctx.onScroll((dy) => {

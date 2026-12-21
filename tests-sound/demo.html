@@ -26,7 +26,7 @@ details{border-top:1px solid #2a2b2e;padding:15px 0 20px;margin-top:20px}summary
 <section><button id="beat">Слушать демо</button><label>Открыть свой трек<input type="file" id="track" accept="audio/*" hidden></label>
 <button id="ab" aria-pressed="false">Сравнить с оригиналом</button><output id="file">Инструментальная петля · 100 BPM</output></section>
 <div class="player" id="controls" hidden style="display:none"><audio controls loop id="music"></audio></div>
-<p><strong>Сравните Premium Sound, Club Bass и Studio Hi-Fi.</strong> Кнопки Harman Kardon переключают весь профиль сразу. Если есть черновик, сначала примените или отмените его.</p>
+<p><strong>Сравните Premium Sound, Club Bass и Studio Hi-Fi.</strong> При 13 из 13 профили меняют тембр и сцену. Если недоступен только переключатель объёма, меняются девять регуляторов тембра. Если есть черновик, сначала примените или отмените его.</p>
 <details><summary>Как сравнивать настройки</summary>
 <p>«Только объём» сохраняет эквалайзер. «Объём + EQ» заменяет тембр при следующем выборе площадки. Голубая точка показывает прежнее значение, золотая — выбранное. Память M1–M3 действует до перезагрузки страницы.</p>
 <p>Браузер приближённо воспроизводит тембр, баланс и отражения. Передний и задний ряды показаны только на карте. Акустика машины и Logic 7 не моделируются. Музыка остаётся на устройстве.</p></details>
@@ -64,7 +64,7 @@ cache['./kit/gauges']={frame(r,t,tabs,sel){
         r.text(v,i*w+w/2,27,22,i===sel?'#ffdead':'#babdc2',{align:'center'});
         r.targets.push({key:'tab'+i,x:i*w,y:0,w:w,h:39,run:()=>tab(i)});
     });
-    r.text('G32    /    0.1.4',1560,26,18,'#d7b688',{align:'right'});
+    r.text('G32    /    0.1.5',1560,26,18,'#d7b688',{align:'right'});
 }};
 const original=req('./view').draw;
 req('./view').draw=(r,t,s,a)=>{

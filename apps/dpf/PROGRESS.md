@@ -1,5 +1,11 @@
 # DPF Status progress
 
+## v0.1.80 — partial replies from B57 DDE
+
+- On the B57 profile `F150 0F1FE8`, the `44EB` display marks the lower limit of the conversion as uncertain. Raw values 0 and 1 both round to 500.0 hPa at the screen's precision. Other values retain the existing conversion. Differential pressure has a separate availability label.
+- The overview preserves the distance since regeneration when the average interval from `4B2F` is unavailable. The detail screen labels the average temperature channel `4B4A` and identifies the `4C78` distance as a DDE estimate. Actual filter life remains unknown.
+- For the two B57 averages, NRC `31` pauses polling of that DID for the current run. Other identical refusals pause after three consecutive responses. Busy and pending responses remain transient. The next app process starts a fresh read. Status shows the NRC code and the log retains the response bytes. The vehicle photos establish the display values, while staged tests use representative NRC bytes.
+
 ## Roadmap — planned features (2026-11-25)
 - Startup regeneration distance notification: once per vehicle start, after valid DDE data becomes available; no repeat during driving or on opening the app. Estimated distance, not a guaranteed trigger.
 - Low-fuel advisory: when regeneration is approaching and fuel level is critically low, recommend refueling. Prevent unnecessary repeats. Fuel and distance thresholds remain open; do not imply a confirmed DDE regeneration lockout.

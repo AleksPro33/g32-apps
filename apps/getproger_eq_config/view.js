@@ -25,7 +25,9 @@ function draw(r,t,s,a){
     const pending=Object.keys(s.draft).length, count=Object.keys(s.ticks).length;
     const complete=M.controls.every(field), axes=field('balance')&&field('fader');
     const ready=p=>enabled&&S.available(p,s.ticks);
-    const liveProfile=S.full(s.ticks)&&S.matches(S.hk,s.ticks);
+    const mode=S.quickMode(s.ticks);
+    const liveProfile=mode==='tone' ? S.hk.find(p=>M.controls.every(k=>p.values[k]===s.ticks[k])) :
+        mode==='full' && S.matches(S.hk,s.ticks);
     const profile=S.full(mix)&&S.matches(S.hk,mix);
     const genre=profile?profile.name:describe(S.colors,mix,complete?'Вручную':'Неполный EQ');
     const scene=describe(S.scenes,mix,'Нет данных');
@@ -115,9 +117,9 @@ function draw(r,t,s,a){
         if(s.tab==='Settings')Pictures.paint(r,7,87,105,218,218);
     }
     if(s.tab==='Studio'){
-        const quick=enabled&&!s.reading&&!pending&&S.full(s.ticks)&&!!s.slots;
-        text('Harman Kardon',35,79,27,gold);
-        text(pending?'Есть черновик':count<13?'Нужно 13 из 13':!s.slots?'Нет памяти':'В одно касание',36,108,20,dim);
+        const quick=enabled&&!s.reading&&!pending&&mode&&!!s.slots&&(mode!=='tone'||!!s.toneSlots);
+        text(mode==='tone'?'Только тембр':'Профили звука',35,79,27,gold);
+        text(pending?'Есть черновик':!mode?'Мало данных':!s.slots||mode==='tone'&&!s.toneSlots?'Нет памяти':mode==='tone'?'9 регуляторов':'В одно касание',36,108,20,dim);
         S.hk.forEach((p,i)=>{
             const x=248+i*259,on=liveProfile===p;
             const color=on?pale:quick||s.reading?ink:quiet;
@@ -129,11 +131,11 @@ function draw(r,t,s,a){
                 line(x+17+j*5,87-h/2,x+17+j*5,87+h/2,quick||s.reading?gold:quiet,3);
             });
             mid(p.name,x+143,96,25,color);
-            if(quick)hit('hk-'+i,x,53,246,69,()=>a.quick(p));
+            if(quick)hit('hk-'+i,x,53,246,69,()=>a.quick(p,mode));
         });
         line(1040,62,1040,113,'#514639');
-        keycap('space-only','Только объём',1064,60,250,!s.writing,()=>a.voiced(false),!s.voiced?'selected':'');
-        keycap('with-eq','Объём + EQ',1325,60,240,!s.writing&&complete,()=>a.voiced(true),s.voiced?'selected':'');
+        keycap('space-only','Только объём',1064,60,250,!s.writing&&field('surround'),()=>a.voiced(false),field('surround')&&!s.voiced?'selected':'');
+        keycap('with-eq','Объём + EQ',1325,60,240,!s.writing&&complete&&field('surround'),()=>a.voiced(true),field('surround')&&s.voiced?'selected':'');
         S.scenes.forEach((p,i)=>{
             const x=sceneX(i), on=scene===p.name, available=S.available(p,s.ticks)&&(!s.voiced||complete);
             const selected=on&&(profile||!s.voiced||S.matches([S.tones[i]],mix));
@@ -210,10 +212,10 @@ function draw(r,t,s,a){
             ring(342,226,R,active?'#e7b97e72':'#373b404d',active?2:1);
             if(active)for(const angle of [90,270])r.arc(342,226,R-3,R,angle-19,angle+19,gold);
         }
-        if(!field('surround')&&!field('surroundLevel'))empty(1100,230);
+        if(!field('surround')&&!field('surroundLevel'))mid(s.surroundReason||'Нет доступных регуляторов',1100,230,25,dim);
         else{
             text('Объёмный звук',703,115,41);
-            text(field('surround')?(on?'Включён':'Выключен'):'Нет данных',705,165,27,on?gold:dim);
+            text(field('surround')?(on?'Включён':'Выключен'):(s.surroundReason||'Нет данных'),705,165,field('surround')?27:23,on?gold:dim);
             if(field('surround'))keycap('surround',on?'Выключить':'Включить',1320,82,233,enabled,a.toggleSurround,on?'selected':'primary',64);
             line(705,195,1553,195);
             if(field('surroundLevel')){
@@ -236,7 +238,7 @@ function draw(r,t,s,a){
         const ok=enabled&&S.full(s.ticks)&&!!s.slots;
         text('Память',36,94,35);
         ['Тембр','Сцена','Фокус'].forEach((n,j)=>text(n,297+j*192,93,22,gold));
-        right(ok?'Сохранение не меняет звук в BMW':'Нужны память и все 13 регуляторов',1564,91,22,ok?dim:warning);
+        right(ok?'Сохранение не меняет звук в BMW':'Для M1–M3 нужны 13 регуляторов',1564,91,22,ok?dim:warning);
         slots.forEach((k,i)=>{
             const v=s.slots&&s.slots[k],y=117+i*75,armed=s.arm&&s.arm.key===k;
             line(35,y-5,1565,y-5);
@@ -251,6 +253,8 @@ function draw(r,t,s,a){
                 line(870,y+32,1040,y+32,rule,1);curve(points,2,gold);
             }else text('Свободно',297,y+41,24,quiet);
             keycap('load-'+k,'Выбрать',1082,y+5,213,ok&&v,()=>a.recall(k));
+            if(i===3 && s.toneSlots && s.toneSlots.before)
+                keycap('restore-tone','Вернуть тембр',1310,y+5,255,enabled&&mode&&s.slots&&!pending&&!s.reading,()=>a.restoreTone(mode));
             if(i<3)keycap('save-'+k,armed?'Подтвердить':'Сохранить',1310,y+5,255,ok&&!s.reading,()=>a.save(k),armed?'primary':'');
         });
     }else{
@@ -273,7 +277,7 @@ function draw(r,t,s,a){
     const state=count?'BMW  ·  '+count+' из 13  ·  '+s.age+' с'+(s.errors?'  ·  ошибки чтения '+s.errors:''):
         s.reading?'Чтение BMW':'Нет показаний BMW';
     const note=s.blocking?'Проверьте привязки':s.note||(!s.slots?'Память недоступна':
-        !count?'Проверьте соединение с аудиосистемой':count<13?'Часть функций недоступна':
+        !count?'Проверьте соединение с аудиосистемой':mode==='tone'&&s.tab==='Studio'?'Профили меняют только тембр. Сцена и фокус сохраняются.':count<13?'Часть функций недоступна':
         !complete?seat:genre+'   /   '+scene+'   /   '+seat);
     r.circle(44,449,5,!count||s.errors?warning:cool);
     text(state,62,456,20,dim);

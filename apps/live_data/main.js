@@ -70,6 +70,7 @@ const SCR = require('./screens');
 const TRIPS = require('./trips');
 const DEMO = require('./demo');
 const G32 = require('./g32');
+const B57 = require('./b57');
 const PICK = require('./picker');
 const PAGES = require('./pages');
 const { t: translate, plural } = require('./kit/i18n');
@@ -412,7 +413,8 @@ mgu.run({
         function engineView() {
             const u = engineUnit(), s2 = slaveUnit(), ver = u.ver + ':' + (s2 ? s2.addr + '.' + s2.ver : '-');
             if (u.eview && u.eview.ver === ver) return u.eview.rows;
-            const rows = [], groups = usefulOf(u);
+            let rows = [];
+            const groups = usefulOf(u);
             const mayHave = (x, ur) => (ur.parts ? ur.parts.every((p) => maybe(x, p)) : ur.cands.some((r) => maybe(x, r)));
             if (groups && groups.length) {
                 groups.forEach((g) => {
@@ -431,7 +433,8 @@ mgu.run({
                 });
             } else {
                 const obd = rowsOf(u).filter((row) => row.kind === 'obd' && maybe(u, row));
-                if (obd.length) { rows.push({ header: 'OBD-II' }); obd.forEach((row) => rows.push(row)); }
+                if (B57.matches(u)) rows = B57.summary(obd);
+                else if (obd.length) { rows.push({ header: 'OBD-II' }); obd.forEach((row) => rows.push(row)); }
             }
             u.eview = { ver, rows };
             return rows;
@@ -643,6 +646,7 @@ mgu.run({
             if (!ui.isVisible('MAIN')) return false;
             const pg = current();
             if (pg.group === 'signals') return shownRows(pg).some((r) => r.sig && test({ isSig: true, sig: r.sig }));
+            if (pg.group === 'engine') return shownRows(pg).some(r => r.sig && test({ isSig: true, sig: SIG.ITEMS[r.sig] }));
             return itemsOf(pg).some(test);
         }
         const fuelShown = () => shownBy((x) => !!(x.isSig && x.sig && (x.sig.flow || x.sig.id === 'instant')));
@@ -1094,7 +1098,12 @@ mgu.run({
             const reply = await ask(u, row.e.sid, row.e.id, row.e);
             if (reply === undefined) return;            // cancelled before it was sent (screen left, new scan)
             if (!u.demo && link.silent(u.addr)) { u.silent = true; changed(); }
-            record(u, row, reply);
+            if (row.kind === 'b57') {
+                if (!u.b57) u.b57 = {};
+                u.b57[row.key] = B57.sample(row, reply, Date.now());
+                readCount++;
+                changed();
+            } else record(u, row, reply);
         }
 
         /**
@@ -1123,7 +1132,7 @@ mgu.run({
                 else (u.noBatch || (u.noBatch = {}))[row.key] = 1;      // left out of the reply: on its own from now on
             });
         }
-        const batchable = (u, row) => u.multi !== false && row.e.sid === 0x22 && u.len && u.len[row.e.id] != null
+        const batchable = (u, row) => row.kind !== 'b57' && u.multi !== false && row.e.sid === 0x22 && u.len && u.len[row.e.id] != null
             && !(u.noBatch && u.noBatch[row.key]) && state(u.res[row.key]) === 'ok';
 
         // live: the values in sight in turn, those of one unit together; none asked again within 100 ms,
@@ -1156,7 +1165,9 @@ mgu.run({
                     if (seen[id]) return;
                     seen[id] = 1;
                     const r = u.res[row.key];
-                    if (r && Date.now() - r.t < (state(r) === 'absent' ? 30000 : state(r) === 'silent' ? 5000 : every || age)) return;
+                    if (row.kind === 'b57') {
+                        if (!B57.matches(u) || !B57.due(u.b57 && u.b57[row.key], Date.now())) return;
+                    } else if (r && Date.now() - r.t < (state(r) === 'absent' ? 30000 : state(r) === 'silent' ? 5000 : every || age)) return;
                     todo.push({ u, row });
                 });
             });
@@ -1453,17 +1464,25 @@ mgu.run({
         /** Engine: the engine unit's values worth a look */
         function drawEngine(cv, t, pg) {
             const u = engineUnit(), all = engineView(), rows = listRows(pg);
-            const items = all.filter((r) => !r.header);
+            const items = all.filter((r) => !r.header && !r.sig && r.kind !== 'b57');
             const ok = items.filter((r) => { const x = r.unit || u; return r.useful ? usefulRows(x, r.useful).every((y) => state(x.res[y.key]) === 'ok') : state(x.res[r.key]) === 'ok'; }).length;
             const counts = items.some((r) => r.useful && isTotal(r.useful));
             const note = browseNote('knob: scroll  ·  push up / down: page' + (counts ? '  ·  press on a "this drive" total: reset' : '')) || (u.silent ? 'The engine unit isn\'t answering (ignition on?)'
                 : (scrolls || items.length <= ROWS ? '' : translate('page') + ' ' + (pg.p + 1) + ' ' + translate('of') + ' ' + pg.n + '  ·  ') + ok + ' ' + translate('of') + ' ' + items.length + ' ' + translate('values read'));
             gliding = PAGES.listPanel(cv, t, G, fit, {
-                title: u.demo ? 'Engine' : 'B57 · OBD-II', note: !u.demo && !u.sgbd ? 'Каталога DDE нет · только OBD-II' : note,
+                title: u.demo ? 'Engine' : B57.matches(u) ? 'B57 · DDE + OBD-II' : 'Двигатель · OBD-II',
+                note: u.silent || u.demo || browsing ? note : B57.matches(u) ? '0F1FE8 · D83BX7C0 · только чтение'
+                    : u.index ? 'Другой блок · только OBD-II' : 'Для определения DDE откройте «Блоки» → «Сканировать блоки»',
                 noteColor: u.silent ? t.warn : null, details: details(),
                 buttons: counts ? [{ label: 'Reset drive totals', run: () => driveReset('by hand', true), key: 'drivereset' }] : null,
                 rows: rows.map((row) => {
                     if (row.header) return row;
+                    if (row.kind === 'b57') return Object.assign({ name: row.name, source: 'DDE ' + row.key },
+                        B57.display(row, u.b57 && u.b57[row.key], Date.now(), unitText));
+                    if (row.sig) {
+                        const it = SIG.ITEMS[row.sig];
+                        return Object.assign({ name: row.name, source: sigSource(it), sourceWarn: !!it.q }, sigText(it));
+                    }
                     const ru = row.unit || u;
                     // (bank 2's rows are under their own headers: their names as they are)
                     if (row.useful) { const v = usefulValue(ru, row.useful); return { name: row.unit ? row.useful.item.name : bankName(u, row.useful.item), source: (row.unit ? '13:' : '') + usefulSource(ru, row.useful), text: v.text, dim: v.dim, warn: v.warn }; }
@@ -1505,7 +1524,7 @@ mgu.run({
                 rows: rows.map((row) => {
                     if (row.header) return row;
                     const it = row.sig, v = sigText(it);
-                    return { name: it.name, source: sigSource(it), sourceWarn: !!(it.q || it.raw), text: ascii(v.text), dim: v.dim };
+                    return { name: it.name, source: sigSource(it), sourceWarn: !!(it.q || it.raw), text: v.text, dim: v.dim };
                 }),
                 scroll: scrolls ? scrollOf(pg) : null, key: listKey(pg), cursor: browsing ? cursor : -1,
                 empty: 'Nothing has come from the car yet',

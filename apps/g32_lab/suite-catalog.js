@@ -30,7 +30,7 @@ module.exports={
       "kind": "app",
       "name": "Параметры",
       "source": "G32",
-      "version": "1.2.22",
+      "version": "1.2.23",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"
@@ -73,7 +73,7 @@ module.exports={
       "kind": "app",
       "name": "Сажевый фильтр",
       "source": "G32",
-      "version": "0.1.79",
+      "version": "0.1.80",
       "requires": {
         "idrive7-renderd": "2.1.19",
         "mgu-inputgate": "1.2.1",
@@ -94,7 +94,7 @@ module.exports={
       "kind": "app",
       "name": "Звук",
       "source": "G32",
-      "version": "0.1.4",
+      "version": "0.1.5",
       "requires": {}
     },
     {
@@ -144,7 +144,7 @@ module.exports={
       "kind": "app",
       "name": "G32 Lab",
       "source": "G32",
-      "version": "0.6.1",
+      "version": "0.6.2",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"

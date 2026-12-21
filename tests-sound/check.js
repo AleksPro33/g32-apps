@@ -6,7 +6,7 @@ let storageFault=false;
 const app = process.env.SOUND_STAGE || path.resolve(__dirname, '../dist/getproger_eq_config/source/javascript');
 const runtime = path.join(app, 'kit');
 const out = process.env.G32_PREVIEW;
-assert.strictEqual(require(path.join(runtime, 'app-spec.json')).version,'0.1.4');
+assert.strictEqual(require(path.join(runtime, 'app-spec.json')).version,'0.1.5');
 const files = {}, fake = {
     readFileSync(name) { if (files[name]) return files[name]; throw Object.assign(Error(), {code:'ENOENT'}); },
     openSync(name){return name;}, writeFileSync(name,data){files[name]=data;},
@@ -147,6 +147,40 @@ async function tap(id){await run(id);await draw();}
     mark=writes.length;await tap('hk-2');eq(raw(),'1,2,0,-1,0,1,1,2,0,1,-2,0,1');png('hifi');
     eq(writes.slice(mark).some(p=>p.type===15),false);eq(userSlots(),stored);
     await tab(4);await tap('load-1');await tap('apply');eq(raw(),original);
+    // 21 December head-unit screenshots: all nine tone values, centred focus,
+    // intensity zero, unknown switch, one unrelated read error.
+    const previousLevels = Object.assign({}, level);
+    level = {2:2,3:-2,4:0,5:0,6:4,7:3,8:0,9:0,10:-2,11:-4,12:-4,15:0};
+    const photographed = JSON.stringify(level), fullMemory = files['/virtual/studio-v1.json'];
+    fail = true;
+    await tab(0); await tap('refresh');
+    eq(has('12 из 13'),true);eq(has('Только тембр'),true);eq(has('ошибки чтения 1'),true);
+    eq(!!target('scene-0'),false);png('g32-tone');
+    await tab(3);eq(has('sink:1:14 · нет в списке свойств'),true);
+    eq(has('Сохранённый уровень'),true);eq(!!target('surround'),false);png('g32-surround');
+    await tab(4);eq(!!target('save-1'),false);eq(!!target('load-before'),false);
+    await tab(0);
+    mark=writes.length;
+    storageFault=true;await tap('hk-0');storageFault=false;eq(writes.length,mark);
+    for(let i=0;i<3;i++){
+        mark=writes.length;
+        await tap('hk-'+i);
+        eq(has('Тембр подтверждён'),true);
+        eq(writes.slice(mark).every(p=>[2,3,6,7,8,9,10,11,12].includes(p.type)),true);
+        eq(raw().split(',').slice(0,9).join(','),['2,3,1,-2,0,1,2,2,1','3,4,2,-2,-1,1,2,3,1','1,2,0,-1,0,1,1,2,0'][i]);
+        const before=files['/virtual/tone-before-v1.json'];
+        eq(Object.keys(JSON.parse(before).slots.before).length,9);
+        await tap('hk-'+i);eq(files['/virtual/tone-before-v1.json'],before);
+        await tab(4);await tap('restore-tone');eq(JSON.stringify(level),photographed);
+        eq(files['/virtual/studio-v1.json'],fullMemory);
+        await tab(0);
+    }
+    const toneTap=target('hk-0').run;
+    mark=writes.length;
+    level[14]=1;await toneTap();await draw();eq(writes.length,mark);
+    await toneTap();eq(writes.length,mark); // stale partial-mode target after a fresh 13/13 render
+    level[14]=7;await tap('refresh');await tab(3);eq(has('значение 7'),true);
+    delete level[14];level=previousLevels;fail=false;await tap('refresh');
     const prev=writes.length;
     await tab(0);await tap('scene-2');await tap('scene-0');await tap('apply');
     eq(level[14],0);eq(level[15],2);eq(writes.length,prev+1);eq(level[6],3);

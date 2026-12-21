@@ -68,20 +68,36 @@ const matches = (bank, values) => bank.find(p=>Object.keys(p.values).every(k=>p.
 const available = (p, ticks) => !!p && Object.keys(p.values).every(k=>k in ticks);
 const full = (v) => !!v && Object.keys(v).length===keys.length && keys.every(k=>k==='surround'?
     typeof v[k]==='boolean': Number.isInteger(v[k]) && Math.abs(v[k])<=(k==='surroundLevel'?2:10));
+function toneValues(values) {
+    const tone = {};
+    M.controls.forEach(key => { tone[key] = values[key]; });
+    return tone;
+}
+function quickMode(ticks) {
+    if (full(ticks)) return 'full';
+    return Object.keys(ticks).length === 12 && !('surround' in ticks) &&
+        full(Object.assign({surround:false}, ticks)) ? 'tone' : null;
+}
+function validTone(values) {
+    return values && Object.keys(values).length === M.controls.length &&
+        M.controls.every(key => Number.isInteger(values[key]) && Math.abs(values[key]) <= 10);
+}
 class Memory {
-    constructor(dir) {
-        this.file=path.join(dir,'studio-v1.json');
+    constructor(dir, toneOnly) {
+        this.file=path.join(dir,toneOnly ? 'tone-before-v1.json' : 'studio-v1.json');
+        this.valid = toneOnly ? validTone : full;
+        this.keys = toneOnly ? /^before$/ : /^([123]|before)$/;
         this.slots={};
         try {
             const data=JSON.parse(fs.readFileSync(this.file,'utf8'));
             if(!data || data.schema!==1 || !data.slots || Array.isArray(data.slots) ||
-                typeof data.slots!=='object' || Object.keys(data.slots).some(k=>!/^([123]|before)$/.test(k)||!full(data.slots[k])))
+                typeof data.slots!=='object' || Object.keys(data.slots).some(k=>!this.keys.test(k)||!this.valid(data.slots[k])))
                 throw Error('Invalid Studio memory');
             this.slots=data.slots;
         } catch(e) { if(e.code!=='ENOENT')throw e; }
     }
     save(key,values) {
-        if(!/^([123]|before)$/.test(key)||!full(values))throw Error('Incomplete Studio memory');
+        if(!this.keys.test(key)||!this.valid(values))throw Error('Incomplete Studio memory');
         const slots=Object.assign({},this.slots,{[key]:Object.assign({},values)});
         const temp=this.file+'.tmp', fd=fs.openSync(temp,'w',0o600);
         try {fs.writeFileSync(fd,JSON.stringify({schema:1,slots}));fs.fsyncSync(fd);}
@@ -90,4 +106,4 @@ class Memory {
         this.slots=slots;
     }
 }
-module.exports={genres,tones,colors,scenes,seats,hk,keys,matches,available,full,Memory};
+module.exports={genres,tones,colors,scenes,seats,hk,keys,matches,available,full,quickMode,toneValues,Memory};

@@ -55,12 +55,12 @@ test('new Detail B47 texts pass through localization', () => {
 });
 
 test('selected Settings language uses readable type size', () => {
-  const sheet = fs.readFileSync(path.join(__dirname, '../../kit/runtime/sheet.js'), 'utf8');
+  const sheet = fs.readFileSync(path.join(__dirname, '../../kits/dzooky/runtime/sheet.js'), 'utf8');
   assert.match(sheet, /row\.key === 'language' \? 32 : 26/);
   assert.match(sheet, /key: s\.key, label: s\.label/);
 });
 
-test('DPF Settings uses OSA sheet rendering for English auto language', () => {
+test('DPF Settings uses the shared sheet rendering before the text auto-fit override', () => {
   const main = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
   const start = main.indexOf("function render() {");
   const canvas = main.indexOf("const cv = ctx.canvas(W, H).clear(t.bg);", start);
@@ -73,11 +73,10 @@ test('DPF Settings uses OSA sheet rendering for English auto language', () => {
   assert.match(settings, /return ui\.image\('MAIN_GFX', cv\)/);
   const app = JSON.parse(fs.readFileSync(path.join(__dirname, 'app.json'), 'utf8'));
   assert.deepEqual(app.settings.find(s => s.key === 'language').options[0], ['en', 'English']);
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(__dirname, '../osa/app.json'), 'utf8')).settings.find(s => s.key === 'language').options[0], ['en', 'English']);
 });
 
 test('DPF main Settings renders English auto legibly without changing other language rows', () => {
-  const { listSheet } = require('../../kit/runtime/sheet');
+  const { listSheet } = require('../../kits/dzooky/runtime/sheet');
   const app = JSON.parse(fs.readFileSync(path.join(__dirname, 'app.json'), 'utf8'));
   const language = { ...app.settings.find(s => s.key === 'language') };
   language.options = language.options.map(([code, label]) => code === 'en' ? ['auto', label + ' (auto)'] : [code, label]);
@@ -114,20 +113,43 @@ test('DPF main Settings renders English auto legibly without changing other lang
   assert.ok(opened.calls.some(c => c.value === 'English (auto)' && c.size === 28));
 });
 
-test('DPF uses exactly the OSA language controller with app-specific references', () => {
+test('DPF language controller follows iDrive in auto mode and preserves manual selection', () => {
   const main = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
   const dpf = fs.readFileSync(path.join(__dirname, 'language.js'), 'utf8');
-  const osa = fs.readFileSync(path.join(__dirname, '../osa/language.js'), 'utf8');
-  const expected = osa
-    .replace("require('./locales')", "require('./translations')")
-    .replace("        BTN_PAGE: 'Next page',\n        BTN_PREV: 'Previous page',\n        BTN_SETTINGS: 'Settings',",
-      "        BTN_SETTINGS: 'Settings',")
-    .replace(/SID_OSA_SET_/g, 'SID_DPF_SET_')
-    .replace(/OSA setting language/g, 'DPF setting language');
-  assert.equal(dpf, expected, 'DPF language implementation must stay identical to OSA');
   assert.match(main, /Language\.start\(ctx\)/);
   assert.doesNotMatch(main, /function updateAutomaticLanguage\(/);
   assert.doesNotMatch(main, /function applyLanguage\(/);
+
+  const app = JSON.parse(fs.readFileSync(path.join(__dirname, 'app.json'), 'utf8'));
+  const languageSetting = app.settings.find(s => s.key === 'language');
+  const module = { exports: {} };
+  let detected, changed, catalog, preference = 'en';
+  const stubs = {
+    './kit/i18n': { t: value => value, setRuntimeTranslations: value => { catalog = value; } },
+    './kit/idrive-language': { watch: (_ctx, fn) => { detected = fn; } },
+    './translations': translations
+  };
+  new Function('require', 'module', dpf)(name => stubs[name], module);
+  const currentLanguage = module.exports.start({
+    ui: { text() {}, selected() {}, comp() {} },
+    settings: {
+      schema: app.settings, item: () => languageSetting, get: () => preference,
+      set: (_key, value) => { preference = value; },
+      onChange: fn => { changed = fn; }
+    }
+  });
+  assert.equal(currentLanguage(), 'en');
+  assert.equal(preference, 'auto');
+  assert.deepEqual(languageSetting.options[0], ['auto', 'English (auto)']);
+  detected('ru');
+  assert.equal(currentLanguage(), 'ru');
+  assert.equal(catalog, translations.ru);
+  assert.ok(languageSetting.options.some(([key, value]) => key === 'auto' && value === 'Русский (auto)'));
+  preference = 'de';
+  changed('language');
+  detected('en');
+  assert.equal(currentLanguage(), 'de');
+  assert.equal(catalog, translations.de);
 });
 
 test('reused DPF Recorder never stacks text auto-fit and Settings retains native font size', () => {
@@ -159,11 +181,11 @@ test('reused DPF Recorder never stacks text auto-fit and Settings retains native
   const ui = { image: () => recorder };
   const args = [ctx, settingsCanvas, G, ui, ['Overview', 'Detail', 'Settings', 'About'], x => x];
   renderPrefix(...args, 'overview', 1600, 520);
-  recorder.text('test', 1500, 110, 32, '#fff', { align: 'right' });
+  recorder.text('test', 1500, 110, 32, '#fff');
   const firstSize = calls.at(-1).size;
   assert.ok(firstSize < 32, 'non-Settings pages must retain width fitting');
   renderPrefix(...args, 'overview', 1600, 520);
-  recorder.text('test', 1500, 110, 32, '#fff', { align: 'right' });
+  recorder.text('test', 1500, 110, 32, '#fff');
   assert.equal(calls.at(-1).size, firstSize, 'auto-fit must not compound across frames');
   renderPrefix(...args, 'settings', 1600, 520);
   assert.equal(calls.at(-1).size, 32, 'Settings language must draw at native size');

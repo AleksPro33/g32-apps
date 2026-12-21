@@ -102,7 +102,7 @@ const GROUPS = [
         { id: 'pedal', name: 'Accelerator pedal', i: PEDAL, f: 'AngleAcceleratorPedal', m: 'actualValueAngleAcceleratorPedal', k: 0.025, u: '%', d: 0, lim: [-2, 102], q: true },
         { id: 'coolant', name: 'Coolant', i: CDS, f: 'statusEngineTemperature', m: 'temperatureEngineDrive', o: -48, u: '°C', d: 0, bad: [255] },
         { id: 'oil', name: 'Engine oil', i: CDS, f: 'statusEngineTemperature', m: 'temperatureEngineOilDrive', o: -48, u: '°C', d: 0, bad: [255] },
-        { id: 'oil2', name: 'Engine oil (fuel signal)', i: CDS2, f: 'statusInjectionVolume', m: 'oilTemperature', o: -48, u: '°C', d: 0, bad: [255], q: true },
+        { id: 'oil2', name: 'Температура CDS2 · сигнал впрыска, шкала не подтверждена', i: CDS2, f: 'statusInjectionVolume', m: 'oilTemperature', o: -48, u: '°C', d: 0, bad: [255], q: true },
         { id: 'running', name: 'Engine', i: CDS, f: 'statusEngineStatus', m: 'statusEngineRunDrive', e: { MOTOR_AUS: 'off', MOTOR_STARTET: 'starting', MOTOR_LAEUFT: 'running', 0: 'off', 1: 'starting', 2: 'running', 3: null } },
         { id: 'msa', name: 'Auto start-stop', i: CDS2, f: 'statusPushButtonMSA2', m: 'statusFunctionMSA', e: { MSA_AKTIVIERT: 'on', MSA_DEAKTIVIERT: 'off', 0: 'off', 1: 'on', 3: null } },
     ] },

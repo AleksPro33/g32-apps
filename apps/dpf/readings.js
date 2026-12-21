@@ -17,4 +17,17 @@ function positive(u, did, len) {
     for (const byte of u) if (!Number.isInteger(byte) || byte < 0 || byte > 255) return false;
     return true;
 }
-module.exports = { time, age, positive };
+
+function negativeCode(u) {
+    if (!u || u.length !== 3 || u[0] !== 0x7F || u[1] !== 0x22 ||
+        !Number.isInteger(u[2]) || u[2] < 0 || u[2] > 255) return null;
+    return u[2];
+}
+
+// 44EB is shown to one decimal place. Two raw counts (0 and 1) can
+// render as the formula's floor, leaving the measured pressure uncertain.
+function atPressureFloor(value, offset) {
+    return value.toFixed(1) === offset.toFixed(1);
+}
+
+module.exports = { time, age, positive, negativeCode, atPressureFloor };

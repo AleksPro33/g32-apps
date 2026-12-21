@@ -75,18 +75,19 @@ function changedPage(cv, t, s) {
     const H = s.hunter, list = s.changed, now = s.now;
     const top = G.panel(cv, t, 24, 44, 1552, 104, null);
     if (!H.markAt) {
-        cv.text('Press Mark before, then do one thing in the car', 48, 88, 28, t.text, { font: 'bold' });
-        cv.text('(open a door, switch the A/C, press a button): what it changed shows here.', 48, 124, 20, t.dim);
+        cv.text('Нажмите «Отметить до»', 48, 88, 28, t.text, { font: 'bold' });
+        cv.text('Затем выполните одно действие, например откройте дверь.', 48, 124, 20, t.dim);
     } else {
         cv.text(list.length + (list.length === 1 ? ' value moved' : ' values moved'), 48, 92, 34, list.length ? t.text : t.dim, { font: 'bold' });
         cv.text('since Mark before at ' + clock(H.markAt) + ' (' + ago(now - H.markAt) + ')', 48, 126, 20, t.dim);
     }
     // the right side: what it listens to, and the changes a second
     const learn = H.learning();
-    cv.text(H.size() + ' values on ' + H.ifaceCount() + ' interfaces' + (s.noisyHidden ? ', ' + H.noisyCount() + ' noisy hidden' : ''), 1080, 76, 18, t.dim, { align: 'right' });
-    if (learn) G.pill(cv, t, 780, 92, 300, 32, 'LEARNING THE NOISE', { color: t.warn, size: 16 });
+    const stats = 'Сигналы ' + H.size() + ' · Интерфейсы ' + H.ifaceCount() + (s.noisyHidden ? ' · Скрыто ' + H.noisyCount() : '');
+    cv.text(fit(cv, stats, 18, 445), 1080, 76, 18, t.dim, { align: 'right' });
+    if (learn) G.pill(cv, t, 780, 92, 300, 32, 'Определяем фон', { color: t.warn, size: 16 });
     rate(cv, t, 1120, 62, 432, 64, H.perSecond(60));
-    cv.text('changes a second, last minute', 1552, 142, 14, t.dim, { align: 'right' });
+    cv.text('Изменения в секунду за минуту', 1552, 142, 14, t.dim, { align: 'right' });
 
     const p = G.panel(cv, t, 24, 162, 1552, 350, H.markAt ? 'Before and now' : 'Changed since the app started');
     const cols = [['Value', 48], ['Before', 690], ['Now', 900], ['Times', 1110], ['Trace', 1200], ['Last', 1552]];
