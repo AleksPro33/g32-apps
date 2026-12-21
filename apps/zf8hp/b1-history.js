@@ -5,11 +5,27 @@ const B1 = require('./kit/gszfb1');
 const LIMIT = 120, REPEAT = 15 * 60000, PERIOD = 60000, WINDOW = 12000;
 const validWords = a => Array.isArray(a) && a.length === 5 &&
     a.every(v => Number.isInteger(v) && v >= -32768 && v <= 32767);
-const valid = r => r && Number.isSafeInteger(r.at) && r.at > 0 && r.at <= 8640000000000000 &&
-    validWords(r.pressure) && validWords(r.time);
+// Old v1 rows have no temperature fields. Never infer one from a neighbouring row.
+function oilFields(a,b) {
+    const out = {};
+    if (a !== undefined) out.t6000 = a;
+    if (b !== undefined) out.tDA12 = b;
+    if (a !== undefined && b !== undefined && a !== b) out.mismatch = true;
+    else if (a !== undefined || b !== undefined) out.oil = a !== undefined ? a : b;
+    return out;
+}
+function valid(r) {
+    if (!r || !Number.isSafeInteger(r.at) || r.at <= 0 || r.at > 8640000000000000 ||
+        !validWords(r.pressure) || !validWords(r.time)) return false;
+    for (const v of [r.t6000,r.tDA12]) {
+        if (v !== undefined && (!Number.isInteger(v) || v < -40 || v > 160)) return false;
+    }
+    const expected = oilFields(r.t6000,r.tDA12);
+    return r.oil === expected.oil && r.mismatch === expected.mismatch;
+}
 const equal = (a,b) => a.every((v,i) => v === b[i]);
 
-// Separate from the legacy triplet: no temperature, VIN, demo data or cached live fields.
+// Separate from the legacy triplet: no VIN, demo data or cached live fields.
 class Archive {
     constructor(dir) {
         this.rows = [];
@@ -36,7 +52,8 @@ class Archive {
             this.note = 'Проверьте часы ГУ. Снимок не сохранён';
             return;
         }
-        if (prev && row.at-prev.at < REPEAT && equal(row.pressure,prev.pressure) && equal(row.time,prev.time)) {
+        if (prev && row.at-prev.at < REPEAT && row.t6000 === prev.t6000 && row.tDA12 === prev.tDA12 &&
+            equal(row.pressure,prev.pressure) && equal(row.time,prev.time)) {
             this.note = 'Без изменений с последней записи';
             return;
         }
@@ -57,9 +74,9 @@ class Cycle {
     constructor(archive, start, mode) {
         this.archive = archive;
         this.start = start;
-        this.manual = mode === 'manual' || mode === 'oil';
-        this.plan = mode === 'idle' ? [] : ['413A','4140'];
-        if (mode === 'oil') this.plan.push('DA12');
+        this.lastAt = start;
+        this.manual = mode === 'manual';
+        this.plan = mode === 'idle' ? [] : ['413A','4140','6000','DA12'];
         this.replies = {};
         this.sample = null;
         this.error = '';
@@ -67,14 +84,21 @@ class Cycle {
     }
     due(now, auto) {
         if (this.error) return null;
-        if (now < this.start || (this.plan.length && now-this.start > WINDOW)) {
+        if (this.plan.length && !auto && !this.manual) { this.stop('Автоопрос выключен'); return null; }
+        if (now < this.start || now < this.lastAt) {
+            this.stop('Проверьте часы ГУ');
+            return null;
+        }
+        if (this.plan.length && now-this.start > WINDOW) {
+            if (this.replies['4140'] && this.replies['4140'].ok) {
+                this.plan.forEach(k => { this.replies[k] = {ok:false,error:'Тайм-аут'}; });
+                this.finish();
+                return null;
+            }
             this.stop('Истекло время чтения');
             return null;
         }
-        if (this.plan.length) {
-            if (!auto && !this.manual) { this.stop('Автоопрос выключен'); return null; }
-            return this.plan[0];
-        }
+        if (this.plan.length) return this.plan[0];
         if (auto && (!this.next || now >= this.next)) return 'F150';
         return null;
     }
@@ -82,21 +106,25 @@ class Cycle {
         this.plan = [];
         this.error = reason;
     }
+    finish() {
+        this.plan = [];
+        const r = this.replies, p = r['413A'], t = r['4140'];
+        const value = k => r[k] && r[k].ok ? r[k].values[0] : undefined;
+        this.sample = Object.assign({at:t.at, pressure:p.values.slice(), time:t.values.slice()},
+            oilFields(value('6000'), value('DA12')));
+        this.archive.append(this.sample);
+        this.next = t.at + PERIOD;
+    }
     accept(did, uds, at, auto) {
         if (this.due(at,auto) !== did) return;
+        this.lastAt = at;
         const r = this.replies[did] = Object.assign(B1.decode(did,uds),{at});
         this.plan.shift();
-        if (did !== 'DA12' && !r.ok) {
+        if ((did === '413A' || did === '4140') && !r.ok) {
             this.stop(did+' · '+r.error);
             return;
         }
-        if (did === '4140') {
-            const p = this.replies['413A'];
-            if (!p || !p.ok || at < p.at) { this.stop('Неполный замер'); return; }
-            this.sample = {at,pressure:p.values.slice(),time:r.values.slice()};
-            this.archive.append(this.sample);
-            this.next = at + PERIOD;
-        }
+        if (!this.plan.length) this.finish();
     }
 }
 module.exports = {Archive,Cycle,PERIOD,LIMIT};

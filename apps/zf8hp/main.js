@@ -114,9 +114,9 @@ mgu.run({
         });
         ui.onClick('BTN_SELECT', () => {
             if (reader.isB1) {
-                if (page===1) view.pack=(view.pack+1)%5;
+                if (page===1) view.pack=(view.pack+1)%6;
                 else if (page===2) view.offset=view.offset+6<reader.b1.archive.rows.length ? view.offset+6 : 0;
-                else reader.refresh(true);
+                else reader.refresh();
                 return;
             }
             if (page === 0) graphMetric = (graphMetric + 1) % 3;
@@ -511,6 +511,32 @@ mgu.run({
             lines.forEach((s, i) => cv.text(s, 859, 128 + i * (358 + ex) / 7, 23, i === 2 ? BLUE : t.text));
         }
 
+        function oilPanel(cv,t,s) {
+            G.panel(cv,t,24,99,492,301,'Масло АКПП');
+            const a=s && s.t6000, b=s && s.tDA12, v=s && s.oil;
+            const temp=x=>E.finite(x)?tN(x)+' '+tU():'—';
+            const mismatch=s && s.mismatch;
+            const caption=!s?'':mismatch?'Разница '+Math.abs(Math.round(T(a))-Math.round(T(b)))+' '+tU():
+                !E.finite(v)?'Нет данных':E.finite(a)&&E.finite(b)?'Совпадают':'Один канал';
+            const color=mismatch?t.warn:!E.finite(v)?t.dim:v<60?BLUE:v<110?TEAL:v<125?'#ffc16b':'#ff7169';
+            cv.text(caption,492,140,21,mismatch?t.warn:t.dim,{align:'right'});
+            cv.text(mismatch?temp(a)+'   /   '+temp(b):temp(v),270,213,mismatch?37:52,color,{align:'center'});
+            // Same visual references as Warm-Up. In a split reading keep both markers.
+            const x=v=>58+(v+40)*2.12;
+            [[-40,60,BLUE],[60,110,TEAL],[110,125,'#ffc16b'],[125,160,'#ff7169']].forEach(z=>
+                cv.roundRect(x(z[0]),250,x(z[1])-x(z[0])-2,13,3,withAlpha(z[2],s?0.93:0.25)));
+            [-40,60,110,160].forEach(v=>cv.text(String(tN(v)),x(v),294,18,t.dim,{align:'center'}));
+            if (mismatch) {
+                cv.circle(x(a),246,7,t.text);
+                cv.circle(x(b),267,7,t.text);
+            } else if (E.finite(v)) cv.roundRect(x(v)-3,240,6,33,3,t.text);
+            [['6000',a],['DA12',b]].forEach((item,i)=>{
+                const cx=151+i*234;
+                cv.text(item[0],cx,334,20,BLUE,{align:'center'});
+                cv.text(temp(item[1]),cx,375,29,t.text,{align:'center'});
+            });
+        }
+
         function comparison(cv,t) {
             if (page >= B1Tabs.length) page = 0;
             const cycle=reader.b1, archive=cycle.archive, now=Date.now();
@@ -518,37 +544,35 @@ mgu.run({
             const pending=!!reader.b1Request || reader.current==='F150';
             const busy=pending || !!cycle.plan.length, s=cycle.sample;
             const fresh=online && !pending && s && now>=s.at && now-s.at<PERIOD;
+            const count=Object.keys(cycle.replies).filter(k=>cycle.replies[k].ok).length;
             const label=!online?'Нет связи':busy?'Читаем EGS':cycle.error?'Опрос остановлен':
-                fresh?'Получено 2 из 2':s?'Замер устарел':'Ручной режим';
+                fresh?'Получено '+count+' из 4':s?'Замер устарел':'Ручной режим';
             G.frame(cv,t,B1Tabs,page,[{text:'GSZFB1   ·   0F21D0',color:BLUE},
-                {text:label,color:fresh?TEAL:cycle.error||!online?t.warn:t.dim}]);
+                {text:label,color:fresh?(count===4&&!s.mismatch?TEAL:t.warn):cycle.error||!online?t.warn:t.dim}]);
+            view.fahr=fahr();
             if (page===1 || page===2) return B1View.draw(cv,t,page,archive,view);
-            const r=pending?{}:cycle.replies, rows=[r.DA12,r['413A'],r['4140']];
+            const r=pending?{}:cycle.replies, rows=[r['6000'],r.DA12,r['413A'],r['4140']];
             subtitle(cv,t,page?'Ответы EGS   /   Последний цикл':'Адаптации муфт A–E',
                 s&&!pending?'Замер   '+B1View.stamp(s.at):'Только чтение');
             const txt = (s,x,y,size,color,align) => cv.text(s,x,y,size,color||t.text,{align:align||'left'});
             const error = r => r ? r.error : busy?'Ожидание':'Нет запроса';
             if (!page) {
-                const oil = rows[0];
-                G.panel(cv,t,24,99,360,301,'Масло АКПП');
-                const oilFresh=online && oil && oil.ok && now>=oil.at && now-oil.at<PERIOD;
-                txt(oilFresh ? tN(oil.values[0])+' '+tU() : '—',204,246,52,TEAL,'center');
-                txt(oil&&oil.error?oil.error:oilFresh?'DA12  ·  Для сверки':'По запросу',204,312,22,oil?t.warn:t.dim,'center');
-                txt('В историю не входит',204,355,20,t.dim,'center');
-                G.panel(cv,t,401,99,1175,301,'Поправки наполнения');
-                PACKS.forEach((s,i)=>txt(s,850+i*157,201,25,BLUE,'center'));
+                oilPanel(cv,t,fresh?s:null);
+                G.panel(cv,t,534,99,1042,301,'Поправки наполнения');
+                PACKS.forEach((s,i)=>txt(s,917+i*144,201,25,BLUE,'center'));
                 ['Давление, мбар','Быстрое наполнение, мс'].forEach((title,i)=>{
                     const y=267+i*77;
-                    txt(title,426,y,24,t.dim);
-                    PACKS.forEach((_,j)=>txt(fresh?signed((i?s.time:s.pressure)[j]):'—',850+j*157,y,34,i?TEAL:BLUE,'center'));
+                    txt(title,559,y,23,t.dim);
+                    PACKS.forEach((_,j)=>txt(fresh?signed((i?s.time:s.pressure)[j]):'—',917+j*144,y,32,i?TEAL:BLUE,'center'));
                 });
             } else {
                 G.panel(cv,t,24,99,1552,301,'Данные после заголовка ответа 62');
-                ['DA12   Масло','413A   Давление','4140   Время'].forEach((s,i)=>{
-                    const r=rows[i],y=209+i*66;
+                ['6000   Масло','DA12   Масло','413A   Давление','4140   Время'].forEach((s,i)=>{
+                    const r=rows[i],y=195+i*56;
                     txt(s,50,y,25,BLUE);
                     txt(r && r.raw ? r.raw.match(/../g).slice(0,12).join(' ') + (r.bytes>12?' …':'') : '—',409,y,25);
-                    txt(r && r.ok ? r.bytes+(r.bytes===2?' байта':' байт') : error(r),1536,y,23,r&&r.ok?TEAL:t.warn,'right');
+                    const value=i<2 && r && r.ok ? tN(r.values[0])+' '+tU()+'    ·    ' : '';
+                    txt(r && r.ok ? value+r.bytes+(r.bytes===2?' байта':' байт') : error(r),1536,y,23,r&&r.ok?TEAL:t.warn,'right');
                 });
             }
             const status=cycle.error||(!online?'Нет связи с EGS':busy?'Идёт чтение…':
@@ -558,7 +582,7 @@ mgu.run({
                 'Следующее чтение через '+Math.max(0,Math.ceil((cycle.next-now)/1000))+' с':
                 cycle.error?'Для повтора нажмите «Обновить»':reader.autoB1?'Автоопрос раз в минуту':'Автоопрос выключен';
             txt(next+'    ·    В истории '+archive.rows.length,32,489+ex,20,t.dim);
-            G.button(cv,t,934,435+ex,338,55,'Сверить температуру',()=>reader.refresh(true),{key:'b1-oil',busy:busy||!online});
+            G.button(cv,t,934,435+ex,338,55,'График масла',()=>{view.pack=5;page=1;},{key:'b1-oil'});
             G.button(cv,t,1290,435+ex,266,55,'Обновить',()=>reader.refresh(),{key:'b1-refresh',primary:true,busy:busy||!online});
         }
 

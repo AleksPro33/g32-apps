@@ -47,7 +47,7 @@ function inventory(){
     const c='/var/opt/iteriodev-comfort/current/component.json',root='/var/opt/public/oap/oap_';
     // The GSZFB1 comparison and scanner wording add no IPC changes. Keep the existing queue floor.
     for(const id of Object.keys(compat.minimum))eq(catalog.rows.find(r=>r.id===id).version,
-        id==='zf8hp'?'1.7.0':id==='dtc_scanner'?'2.15.15':compat.minimum[id]);
+        id==='zf8hp'?'1.8.0':id==='dtc_scanner'?'2.15.15':compat.minimum[id]);
     eq(compat.minimum.zf8hp,'1.5.24');
     assert(compat.check(io).includes('Lab'));
     files[root+'12201/data/apps/g32_lab.json']={userId:123};
@@ -58,7 +58,7 @@ function inventory(){
     files[root+'12201/data/apps/zf8hp.json']={userId:112};
     const zf=files[root+'112/source/package.json']={name:'zf8hp',version:'1.5.23'};
     assert(compat.check(io).includes('1.5.24'));
-    for(const v of ['1.5.24','1.6.0','1.7.0']){zf.version=v;eq(compat.check(io),'');}
+    for(const v of ['1.5.24','1.6.0','1.7.0','1.8.0']){zf.version=v;eq(compat.check(io),'');}
     const record=root+'12201/data/apps/dpf.json',pkg=root+'111/source/package.json';
     files[record]='denied';assert(compat.check(io));
     files[record]={userId:111};assert(compat.check(io));

@@ -136,10 +136,10 @@ class Reader {
     }
     setWanted(ids) { const cat = this.catalog; this.wanted = Array.from(new Set(ids.filter((d) => d !== 'F150' && cat.records[d]))); }
     get autoB1() { return this.ctx.settings.get('autoRefresh') !== false; }
-    refresh(oil) {
+    refresh() {
         if (this.isB1) {
             if (!this.busy && !this.b1.plan.length && !this.b1Request)
-                this.b1Request = oil === true ? 'oil' : 'manual';
+                this.b1Request = 'manual';
             return;
         }
         if (!this.supported) this.reset();
@@ -191,7 +191,7 @@ class Reader {
         try {
             uds = await this.diag.physical(0x18, 0x22, [id >> 8, id & 255], 1800, accept,
                 { current: () => this.visible && epoch === this.epoch && this.ctx.settings.get('simulation') !== 'on' &&
-                    (!comparison || (this.b1 && this.b1.due(Date.now(),this.autoB1) === did)),
+                    (!comparison || (this.diag.available && this.b1 && this.b1.due(Date.now(),this.autoB1) === did)),
                     maxRetries: 0, callTimeoutMs: 2500, hardTimeoutMs: 6500, pendingTimeoutMs: 2500 });
         } catch (e) { uds = null; }
         if (epoch !== this.epoch || this.ctx.settings.get('simulation') === 'on') return;
