@@ -5,13 +5,14 @@ const path = require('path');
 const C = require('./catalog');
 const E = require('./egs');
 const B1 = require('./kit/gszfb1');
+const { Archive, Cycle } = require('./b1-history');
 const { Diag, parseDtcReply } = require('./kit/diag');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-// Only observed layouts are allowed, even with a legacy "any" preference.
+// Full catalogs only. GSZFB1 has a separate, restricted schedule and archive.
 // Per variant: records it refuses (not asked, shown as not on this EGS) and records whose length differs
 // from GSZFBCE's (layouts: { count } values of the same shape, or { raw: true }). 0F21E0: every record read once on
 // a G20 330e (hybrid 8HP, no torque converter: its converter and lock-up records are refused).
-// A variant whose records differ more (another SGBD: GSZFB1 0F21D0, the 8HP gen 4 GSZF04GF / GD, as a V8's may be)
+// A variant whose records differ more (another SGBD, e.g. the 8HP gen 4 GSZF04GF / GD)
 // gets catalog: require('./catalog_<sgbd>') in catalog.js's shape (records, shifts, gearNames, selectorNames, ranges,
 // clutchMatrix), built from that SGBD's read schemas and checked on a car; every page then reads and draws with it.
 const HISTOGRAMS = ['4800', '4801', '4802', '4803', '4804', '4805', '4806', '4807', '4808', '4809', '480A', '480B', '480C', '480D', '480E', '480F'];
@@ -52,6 +53,8 @@ class Reader {
 
     reset() {
         this.epoch++;
+        this.b1 = null;
+        this.b1Request = '';
         this.paired = 0;
         this.sgbd = null;
         this.checked = false;
@@ -67,10 +70,16 @@ class Reader {
         this.snapshotFile = null;
     }
 
-    identify(id) {
+    identify(id, mode) {
+        const archive = this.b1 && this.b1.archive;
         this.reset();
         this.sgbd = id;
         this.checked = true;
+        if (this.isB1) {
+            this.b1 = new Cycle(archive || new Archive(this.ctx.dataDir),Date.now(),
+                mode || (this.autoB1 ? 'auto' : 'idle'));
+            return;
+        }
         if (!this.supported) return;
         // A legacy v1 file may contain records from another EGS. Leave it untouched.
         this.snapshotFile = path.join(this.ctx.dataDir, 'egs-' + id + '-v2.json');
@@ -126,8 +135,13 @@ class Reader {
         if (!on) this.reset();
     }
     setWanted(ids) { const cat = this.catalog; this.wanted = Array.from(new Set(ids.filter((d) => d !== 'F150' && cat.records[d]))); }
-    refresh() {
-        if (this.comparing && this.busy) return;
+    get autoB1() { return this.ctx.settings.get('autoRefresh') !== false; }
+    refresh(oil) {
+        if (this.isB1) {
+            if (!this.busy && !this.b1.plan.length && !this.b1Request)
+                this.b1Request = oil === true ? 'oil' : 'manual';
+            return;
+        }
         if (!this.supported) this.reset();
         this.wanted.forEach(d => { delete this.attempts[d]; });
         this.faultAttempt = 0;
@@ -139,7 +153,7 @@ class Reader {
     }
     nextDue(now) {
         if (!this.checked) return 'F150';
-        if (this.comparing) return B1.ids.find(k => !Object.prototype.hasOwnProperty.call(this.attempts,k)) || null;
+        if (this.isB1) return this.b1Request ? 'F150' : this.b1.due(now,this.autoB1);
         if (!this.supported) return null;
         const auto = this.ctx.settings.get('autoRefresh') !== false;
         // Select the oldest pending deadline. Even a slow first DID cannot starve the rest.
@@ -155,11 +169,14 @@ class Reader {
     }
 
     async read(did) {
-        const comparison = this.comparing && did !== 'F150';
+        const comparison = this.isB1 && did !== 'F150';
         if (comparison ? !B1.ids.includes(did) :
             (!(did === 'F150' ? C : this.catalog).records[did] || !/^[0-9A-F]{4}$/.test(did)))
             throw new Error('Not an allowed read identifier');
         if (did !== 'F150' && !this.supported && !comparison) return;
+        if (this.isB1 && (!this.visible || !this.diag || !this.diag.available ||
+            this.ctx.settings.get('simulation') === 'on' || did !== this.nextDue(Date.now()))) return;
+        const mode = this.b1Request;
         const id = parseInt(did, 16), time = Date.now(), v = this.variant;
         this.attempts[did] = time;
         if (did !== 'F150' && v && (v.absent || []).indexOf(did) >= 0) {
@@ -173,32 +190,41 @@ class Reader {
         let uds;
         try {
             uds = await this.diag.physical(0x18, 0x22, [id >> 8, id & 255], 1800, accept,
-                { current: () => this.visible && epoch === this.epoch && this.ctx.settings.get('simulation') !== 'on',
+                { current: () => this.visible && epoch === this.epoch && this.ctx.settings.get('simulation') !== 'on' &&
+                    (!comparison || (this.b1 && this.b1.due(Date.now(),this.autoB1) === did)),
                     maxRetries: 0, callTimeoutMs: 2500, hardTimeoutMs: 6500, pendingTimeoutMs: 2500 });
         } catch (e) { uds = null; }
         if (epoch !== this.epoch || this.ctx.settings.get('simulation') === 'on') return;
+        if (this.isB1 && (!this.visible || !this.diag.available)) { this.reset(); return; }
         if (comparison) {
-            this.records[did] = Object.assign(B1.decode(did, uds), {at:Date.now()});
+            this.b1.accept(did,uds,Date.now(),this.autoB1);
             this.current = '';
-            return; // A comparison snapshot is never a live reading or an archive entry.
+            return;
         }
         const got = E.decode(did, uds, v && v.layouts && v.layouts[did], did === 'F150' ? C : this.catalog);
         if (did === 'F150') {
-            if (!got.ok || got.bytes !== 3) {
+            if (!got.ok || got.bytes !== 3 || !uds.every(v => Number.isInteger(v) && v >= 0 && v <= 255)) {
+                if (this.isB1) {
+                    this.b1Request = '';
+                    this.b1 = new Cycle(this.b1.archive,Date.now(),'idle');
+                    this.b1.stop('Нет корректного ответа F150');
+                    this.current = '';
+                    return;
+                }
                 this.reset();
                 this.current = '';
                 this.lastError = 'Нет корректного ответа F150';
                 return;
             }
-            this.identify(got.raw);
+            this.identify(got.raw, mode);
         }
         if (got.ok) {
             this.records[did] = Object.assign(got, { at: Date.now(), cached: false });
             if (did !== 'F150') this.lastGood = Date.now();
             this.lastError = '';
             if (did === 'F150') {
-                if (!this.supported && !this.comparing) this.lastError = 'Unsupported EGS variant: ' + got.raw;
-                this.ctx.log.info('EGS identification ' + got.raw + ', verified=' + this.verified + ', compare=' + this.comparing + ', read=' + (this.supported || this.comparing));
+                if (!this.supported && !this.isB1) this.lastError = 'Unsupported EGS variant: ' + got.raw;
+                this.ctx.log.info('EGS identification ' + got.raw + ', full=' + this.verified + ', adaptations=' + (this.supported || this.isB1));
             }
             if (!this.logged) this.logged = {};
             if (!this.logged[did]) {
@@ -291,12 +317,12 @@ class Reader {
     /** Its records, gear names and maps: the variant's own catalog, else GSZFBCE's. */
     get catalog() { return catalogOf(this.sgbd); }
     get supported() { return this.checked && this.verified; }
-    get comparing() { return this.checked && this.sgbd === B1.index; }
+    get isB1() { return this.checked && this.sgbd === B1.index; }
 
     status() {
         if (!this.diag || !this.diag.available) return 'NO LINK';
         if (!this.checked) return 'IDENTIFYING';
-        if (this.comparing) return 'COMPARE';
+        if (this.isB1) return 'COMPARE';
         if (!this.supported) return 'OTHER EGS';
         return !this.lastGood || Date.now() < this.lastGood || Date.now() - this.lastGood > 12000 ? 'LINK STALE' : 'LIVE';
     }

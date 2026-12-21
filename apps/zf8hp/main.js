@@ -8,7 +8,9 @@ const { t: translate, getLanguage, plural } = require('./kit/i18n');
 const C = require('./catalog');
 const E = require('./egs');
 const Reader = require('./reader');
-const B1 = require('./kit/gszfb1');
+const B1View = require('./b1-view');
+const { PERIOD } = require('./b1-history');
+const B1Tabs = ['Адаптации','Графики','История','Ответы EGS'];
 const DEMO = require('./demo');
 
 const PAGES = ['Обзор', 'Пакеты', 'Карты', 'Ячейки', 'Нагрев', 'Данные', 'Схема', 'История'];
@@ -37,6 +39,7 @@ mgu.run({
     async start(ctx) {
         const { ui, settings, log } = ctx;
         const reader = new Reader(ctx);
+        const view = {pack:0,offset:0};
         // temperatures come from the EGS in °C; shown in the unit picked in Settings (as M Vitals)
         const fahr = () => settings.get('tempUnit') === 'f';
         const tU = () => (fahr() ? '°F' : '°C');
@@ -94,7 +97,7 @@ mgu.run({
             reader.setWanted(ds);
         }
 
-        ui.onClick('BTN_PAGE', () => { page = (page + 1) % (reader.comparing ? 2 : PAGES.length); wanted(); });
+        ui.onClick('BTN_PAGE', () => { page = (page + 1) % (reader.isB1 ? B1Tabs.length : PAGES.length); wanted(); });
         // a finger dragged on a Details list, or the controller turned on it (cv.scroll): that list moves
         ctx.onScroll((dy) => {
             const s = page !== 5 ? null : detailMode === 1 ? scroll.faults : detailMode === 2 ? scroll.records : null;
@@ -105,8 +108,17 @@ mgu.run({
         });
         // full-screen layout: the kit shows the pages as header tabs (and leaves out the page button)
         // the current tab tapped again reads its page again (View where the HMI has the bar), unless the tap closed Settings
-        ctx.onTab((i, closedSheet) => { if (i !== page) { page = i; wanted(); } else if (!closedSheet) reader.refresh(); });
+        ctx.onTab((i, closedSheet) => {
+            if (i !== page) { page = i; wanted(); }
+            else if (!closedSheet && (!reader.isB1 || page === 0 || page === 3)) reader.refresh();
+        });
         ui.onClick('BTN_SELECT', () => {
+            if (reader.isB1) {
+                if (page===1) view.pack=(view.pack+1)%5;
+                else if (page===2) view.offset=view.offset+6<reader.b1.archive.rows.length ? view.offset+6 : 0;
+                else reader.refresh(true);
+                return;
+            }
             if (page === 0) graphMetric = (graphMetric + 1) % 3;
             if (page === 7) archivePage = (archivePage + 1) % Math.max(1, Math.ceil(reader.adaptations.length / 6));
             if (page === 1) pack = (pack + 1) % 5;
@@ -119,7 +131,7 @@ mgu.run({
             wanted();
         });
         ui.onClick('BTN_ACTION', () => {
-            if (reader.comparing) { reader.refresh(); return; }
+            if (reader.isB1) { reader.refresh(); return; }
             if (page === 2) { page = 3; wanted(); return; }
             if (page === 3) {
                 const options = ['1', '2', 'cold1', 'cold2'];
@@ -500,29 +512,35 @@ mgu.run({
         }
 
         function comparison(cv,t) {
-            if (page > 1) page = 0;
-            const rows = B1.ids.map(k => reader.records[k]);
-            const complete = rows.every(Boolean);
-            const online = reader.diag && reader.diag.available;
-            const count = rows.filter(r => r && r.ok).length;
-            const label = !online ? 'Нет связи' : complete ? 'Прочитано ' + count + ' из 3' : 'Читаем EGS';
-            G.frame(cv,t,['Сверка A–E','Ответы EGS'],page,[{text:'GSZFB1   ·   0F21D0',color:BLUE},{text:label,color:t.warn}]);
-            const stamp = reader.records.F150;
-            subtitle(cv,t,'Снимок для сверки с BimmerLink', stamp ? 'Начало чтения   ·   '+age(stamp) : '');
+            if (page >= B1Tabs.length) page = 0;
+            const cycle=reader.b1, archive=cycle.archive, now=Date.now();
+            const online=reader.diag && reader.diag.available && reader.visible;
+            const pending=!!reader.b1Request || reader.current==='F150';
+            const busy=pending || !!cycle.plan.length, s=cycle.sample;
+            const fresh=online && !pending && s && now>=s.at && now-s.at<PERIOD;
+            const label=!online?'Нет связи':busy?'Читаем EGS':cycle.error?'Опрос остановлен':
+                fresh?'Получено 2 из 2':s?'Замер устарел':'Ручной режим';
+            G.frame(cv,t,B1Tabs,page,[{text:'GSZFB1   ·   0F21D0',color:BLUE},
+                {text:label,color:fresh?TEAL:cycle.error||!online?t.warn:t.dim}]);
+            if (page===1 || page===2) return B1View.draw(cv,t,page,archive,view);
+            const r=pending?{}:cycle.replies, rows=[r.DA12,r['413A'],r['4140']];
+            subtitle(cv,t,page?'Ответы EGS   /   Последний цикл':'Адаптации муфт A–E',
+                s&&!pending?'Замер   '+B1View.stamp(s.at):'Только чтение');
             const txt = (s,x,y,size,color,align) => cv.text(s,x,y,size,color||t.text,{align:align||'left'});
-            const error = r => r ? r.error : 'Ожидание';
+            const error = r => r ? r.error : busy?'Ожидание':'Нет запроса';
             if (!page) {
                 const oil = rows[0];
                 G.panel(cv,t,24,99,360,301,'Масло АКПП');
-                txt(oil && oil.ok ? tN(oil.values[0])+' '+tU() : '—',204,266,61,TEAL,'center');
-                txt(oil && oil.ok ? 'DA12' : error(oil),204,343,23,t.dim,'center');
+                const oilFresh=online && oil && oil.ok && now>=oil.at && now-oil.at<PERIOD;
+                txt(oilFresh ? tN(oil.values[0])+' '+tU() : '—',204,246,52,TEAL,'center');
+                txt(oil&&oil.error?oil.error:oilFresh?'DA12  ·  Для сверки':'По запросу',204,312,22,oil?t.warn:t.dim,'center');
+                txt('В историю не входит',204,355,20,t.dim,'center');
                 G.panel(cv,t,401,99,1175,301,'Поправки наполнения');
                 PACKS.forEach((s,i)=>txt(s,850+i*157,201,25,BLUE,'center'));
-                ['Давление, мбар','Быстрое наполнение, мс'].forEach((s,i)=>{
-                    const r=rows[i+1], y=267+i*77;
-                    txt(s,426,y,24,t.dim);
-                    if (r && r.ok) r.values.forEach((v,j)=>txt(signed(v),850+j*157,y,34,t.text,'center'));
-                    else txt(error(r),850,y,25,t.warn);
+                ['Давление, мбар','Быстрое наполнение, мс'].forEach((title,i)=>{
+                    const y=267+i*77;
+                    txt(title,426,y,24,t.dim);
+                    PACKS.forEach((_,j)=>txt(fresh?signed((i?s.time:s.pressure)[j]):'—',850+j*157,y,34,i?TEAL:BLUE,'center'));
                 });
             } else {
                 G.panel(cv,t,24,99,1552,301,'Данные после заголовка ответа 62');
@@ -533,15 +551,21 @@ mgu.run({
                     txt(r && r.ok ? r.bytes+(r.bytes===2?' байта':' байт') : error(r),1536,y,23,r&&r.ok?TEAL:t.warn,'right');
                 });
             }
-            txt('Показания пока не проверены на автомобиле. Снимок не сохраняется в истории.',34,451+ex,23,t.warn);
-            txt('На стоянке сфотографируйте оба экрана. Перед запуском BimmerLink закройте «АКПП».',34,489+ex,21,t.dim);
-            if (complete) G.button(cv,t,1210,428+ex,346,64,'Повторить чтение',()=>reader.refresh(),{key:'b1-refresh',primary:true});
+            const status=cycle.error||(!online?'Нет связи с EGS':busy?'Идёт чтение…':
+                !s?'Нажмите «Обновить»':archive.note);
+            txt(status,32,451+ex,22,cycle.error||archive.blocked||/Проверьте/.test(status)?t.warn:t.text);
+            const next=reader.autoB1 && !cycle.error && cycle.next ?
+                'Следующее чтение через '+Math.max(0,Math.ceil((cycle.next-now)/1000))+' с':
+                cycle.error?'Для повтора нажмите «Обновить»':reader.autoB1?'Автоопрос раз в минуту':'Автоопрос выключен';
+            txt(next+'    ·    В истории '+archive.rows.length,32,489+ex,20,t.dim);
+            G.button(cv,t,934,435+ex,338,55,'Сверить температуру',()=>reader.refresh(true),{key:'b1-oil',busy:busy||!online});
+            G.button(cv,t,1290,435+ex,266,55,'Обновить',()=>reader.refresh(),{key:'b1-refresh',primary:true,busy:busy||!online});
         }
 
         ctx.loop('MAIN', 5, () => {
             const t = ctx.theme(), cv = ctx.canvas(1600, 520).clear(t.bg);
             ex = G.pageBottom(cv) - G.BOTTOM;
-            if (!demo() && reader.comparing) {
+            if (!demo() && reader.isB1) {
                 comparison(cv,t);
                 return ui.image('MAIN_GFX',cv);
             }

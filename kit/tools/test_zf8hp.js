@@ -10,7 +10,7 @@ const C = require(path.join(root, 'apps/zf8hp/catalog'));
 // Stage only the three reader sources and the transport helper. No SDK or build is needed.
 const testSource = fs.mkdtempSync(path.join(os.tmpdir(), 'zf8hp-source-'));
 fs.mkdirSync(path.join(testSource, 'kit'));
-for (const name of ['reader', 'catalog', 'egs']) {
+for (const name of ['reader', 'catalog', 'egs', 'b1-history']) {
     fs.copyFileSync(path.join(root, 'apps/zf8hp', name + '.js'), path.join(testSource, name + '.js'));
 }
 for (const name of ['diag.js','g32-transaction.js','g32-queue.js','gszfb1.js']) {

@@ -20,7 +20,7 @@ const canvas = ctx.canvas;
 ctx.canvas = (w,h) => {
     labels.length = 0;
     const c = canvas(w,h), text = c.text.bind(c);
-    if (reader && reader.comparing) c.own=true;
+    if (reader && reader.isB1) c.own=true;
     c.text = (s,...args) => { labels.push(String(s)); return text(s,...args); };
     return c;
 };
@@ -54,23 +54,49 @@ async function gearbox() {
         const k=Buffer.from(data).toString('hex').toUpperCase();
         requests.push(k);return Buffer.from(replies[k],'hex');
     };
+    const step = async keys => {
+        for (const k of keys) {
+            assert.strictEqual(reader.nextDue(now), k);
+            await reader.read(k);
+        }
+    };
+    const pair = ['F150','413A','4140'];
     reader.refresh();
-    for (const k of ['F150','DA12','413A','4140']) {
-        assert.strictEqual(reader.nextDue(now),k);
-        await reader.read(k);
-    }
-    assert(reader.comparing && !reader.verified && !reader.supported && !reader.snapshotFile);
-    assert.strictEqual(reader.nextDue(now+90000),null);
-    assert.deepStrictEqual(reader.records['413A'].values,[-120,15,0,-260,48]);
-    assert.deepStrictEqual(reader.records['4140'].values,[18,-10,0,27,-1]);
-    assert.deepStrictEqual(reader.records.DA12.values,[71]);
+    await step(pair);
+    assert(reader.isB1 && !reader.verified && !reader.supported && !reader.snapshotFile);
+    assert.strictEqual(reader.nextDue(now+59999),null);
+    assert.strictEqual(reader.nextDue(now+60000),'F150');
+    const archive=reader.b1.archive;
+    assert.strictEqual(archive.rows.length,1);
+    assert.deepStrictEqual(archive.rows[0].pressure,[-120,15,0,-260,48]);
+    assert.deepStrictEqual(archive.rows[0].time,[18,-10,0,27,-1]);
+    assert.deepStrictEqual(Object.keys(archive.rows[0]).sort(),['at','pressure','time']);
     await frame('gszfb1');
-    assert(has('71 °C') && has('-120') && has('+27') && has('Повторить чтение') && !has('Нет проверенной'));
-    ctx.display.onTab(1,true);await frame('gszfb1-raw');
-    assert(has('FF 88 00 0F') && has('00 77'));
+    assert(has('-120') && has('+27') && has('Сверить температуру') && has('Замер сохранён'));
+    ctx.display.onTab(1,true);await frame('gszfb1-first');
+    assert(has('после второго'));
+    ctx.display.onTab(0,true);
+    await reader.read('DA12');
     await reader.readFaults();reader.capture();reader.save();
     assert(!reader.adaptations.length && !reader.history.length);
-    assert.deepStrictEqual(requests,['F150','DA12','413A','4140']);
+    assert.deepStrictEqual(requests,pair);
+    now+=60001;
+    await frame();
+    assert(!has('-120') && has('устарел'));
+    await step(pair);
+    assert.strictEqual(archive.rows.length,1);
+    assert.deepStrictEqual(requests,pair.concat(pair));
+    now+=900000;
+    await step(pair);
+    assert.strictEqual(archive.rows.length,2);
+    now+=1000;
+    hu.handlers.BTN_SELECT();
+    await step(pair.concat('DA12'));
+    assert.strictEqual(archive.rows.length,2);
+    await frame('gszfb1-oil');
+    assert(has('71 °C') && has('Для сверки'));
+    ctx.display.onTab(3,true);await frame('gszfb1-raw');
+    assert(has('FF 88 00 0F') && has('00 77'));
     for (const k of ['6000','DA2E','4441','DB03']) {
         let denied=false;
         try { await reader.read(k); } catch(e) { denied=/Not an allowed/.test(e.message); }
@@ -84,18 +110,99 @@ async function gearbox() {
         assert(!b1.decode('413A',Buffer.from(hex,'hex')).ok);
     assert(!b1.decode('DA12',[98,218,18,0,300]).ok);
     ctx.display.onTab(0,true);
-    reader.refresh();assert(!reader.comparing && !reader.records.DA12);
-    replies.DA12='62DA1277';replies['4140']='7F2231';
-    for(const k of ['F150','DA12','413A','4140'])await reader.read(k);
+    const goodTime=replies['4140'];
+    replies['4140']='7F2231';
+    now+=61000;
+    await step(pair);
+    assert(!reader.b1.sample && reader.b1.error && !reader.b1.replies.DA12);
+    assert.strictEqual(reader.nextDue(now+900000),null);
     await frame('gszfb1-partial');
-    assert(has('Длина 1 вместо 2') && has('NRC 31') && !has('71 °C'));
+    assert(has('NRC 31') && !has('71 °C') && !has('-120'));
+    assert.strictEqual(archive.rows.length,2);
+    replies['4140']=goodTime;
+    reader.refresh();await step(['F150','413A']);
+    now+=12001;
+    assert.strictEqual(reader.nextDue(now),null);
+    assert(reader.b1.error && !reader.b1.sample);
+    reader.refresh();await step(['F150']);
     let deliver;
+    const transport=reader.diag.physical;
     reader.diag.physical=()=>new Promise(resolve=>{deliver=resolve;});
     const pending=reader.read('413A');
     reader.setVisible(false);deliver(Buffer.from(replies['413A'],'hex'));await pending;
-    assert(!reader.sgbd && !reader.records['413A']);
-    reader.setVisible(true);
-    console.log('GSZFB1: one-shot DID list, BE signed data, partial replies, isolation, navigation and cancellation passed.');
+    assert(!reader.sgbd && !reader.b1);
+    reader.diag.physical=transport;reader.setVisible(true);
+    ctx.settings.set('autoRefresh',false);
+    await step(['F150']);
+    assert.strictEqual(reader.nextDue(now+600000),null);
+    assert.strictEqual(reader.b1.archive.rows.length,2);
+    assert(!reader.b1.sample);
+    await frame();assert(!has('-120'));
+    reader.refresh(true);
+    replies.DA12='62DA1277';
+    await step(pair.concat('DA12'));await frame();
+    assert(has('Длина 1 вместо 2') && has('-120'));
+    assert.strictEqual(reader.nextDue(now+600000),null);
+    ctx.settings.set('autoRefresh',true);
+    for(const delta of [4,1,-2,3,7,5,9,10]){
+        now+=660000;
+        const p=Buffer.from('62413AFF88000F0000FEFC0030','hex'),f=Buffer.from(goodTime,'hex');
+        p.writeInt16BE(-120+delta,3);f.writeInt16BE(18+Math.round(delta/3),3);
+        replies['413A']=p.toString('hex');replies['4140']=f.toString('hex');
+        await step(pair);
+    }
+    assert.strictEqual(reader.b1.archive.rows.length,10);
+    ctx.display.onTab(1,true);await frame('gszfb1-graphs');
+    assert(has('Муфта A') && has('+10') && has('+3'));
+    hu.handlers.BTN_SELECT();await frame();
+    assert(has('Муфта B') && has('+15'));
+    ctx.display.onTab(2,true);await frame('gszfb1-history');
+    assert(has('1–6 из 10') && has('-110  /  +21'));
+    hu.handlers.BTN_SELECT();await frame();assert(has('7–10 из 10'));
+    ctx.display.onTab(0,true);
+    now+=61000;
+    replies.F150='62F1500F21D000';await step(['F150']);
+    assert(!reader.b1.sample && reader.b1.error && reader.nextDue(now)===null);
+    reader.refresh();replies.F150='62F1500F2FF0';await step(['F150']);
+    assert(!reader.b1 && reader.nextDue(now)===null);
+    // A generation change or loss of the link during the second reply cannot persist a partial pair.
+    replies.F150='62F1500F21D0';
+    for (const reason of ['hidden','demo','offline','auto']) {
+        reader.refresh();await step(['F150','413A']);
+        reader.diag.physical=(ecu,sid,data,ms,accept,opts)=>new Promise(resolve=>{
+            deliver=()=>{if(reason!=='offline')assert(!opts.current());resolve(Buffer.from(goodTime,'hex'));};
+        });
+        const second=reader.read('4140');
+        if(reason==='hidden')reader.setVisible(false);
+        if(reason==='demo')ctx.settings.set('simulation','on');
+        if(reason==='offline')reader.diag.available=false;
+        if(reason==='auto')ctx.settings.set('autoRefresh',false);
+        deliver();await second;
+        assert(!reader.b1 || !reader.b1.sample);
+        reader.setVisible(false);reader.setVisible(true);reader.diag.available=true;
+        ctx.settings.set('simulation','off');ctx.settings.set('autoRefresh',true);
+        reader.diag.physical=transport;
+    }
+    const {Archive,LIMIT}=load('b1-history');
+    const file=archive.file,good=fs.readFileSync(file,'utf8');
+    assert(!/DA12|oil|raw/.test(good));
+    const a=new Archive(dataDir);
+    assert.strictEqual(a.rows.length,10);
+    const row=(at,v)=>({at,pressure:[v,2,3,4,5],time:[9,10,11,12,13]});
+    a.append(row(1,111));assert.strictEqual(a.rows.length,10);
+    for(let i=0;i<LIMIT+1;i++)a.append(row(now+i,i));
+    const persisted=new Archive(dataDir);
+    assert.strictEqual(persisted.rows.length,LIMIT);
+    assert.strictEqual(persisted.rows[0].pressure[0],1);
+    for(const bad of ['{',good.replace('0F21D0','0F25D0'),good.replace('-120','-99999'),' '.repeat(65537)]){
+        fs.writeFileSync(file,bad);
+        const invalid=new Archive(dataDir);
+        assert(invalid.blocked && !invalid.rows.length);
+        invalid.append(row(now,0));assert.strictEqual(fs.readFileSync(file,'utf8'),bad);
+    }
+    const fail=new Archive(path.join(dataDir,'not-created'));
+    fail.append(row(now,0));assert(!fail.rows.length && /Не удалось/.test(fail.note));
+    console.log('GSZFB1: timed cycles, manual oil, same-cycle signed pairs, errors, pause, expiry, cancellation, archive/restart/limit, UI graphs and paging passed.');
     reader.identify('0F25D0');
     reader.records=JSON.parse(JSON.stringify(load('demo').records));
     Object.keys(reader.records).forEach(d=>{reader.records[d].at=now;});
