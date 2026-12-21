@@ -114,14 +114,77 @@ function negative(){
         if(cause==='disconnect')s.destroy();
         if(cause==='malformed')s.emit('data','?\n');
         if(cause==='limit'){
-            for(let i=0;i<3;i++){b.advance(190);s.data(packet);}
-            assert(c.status().running);b.advance(30);assert(!c.status().running);
+            for(let i=0;i<6;i++){b.advance(190);s.data(packet);}
+            assert(c.status().running);b.advance(60);assert(!c.status().running);
+            assert.strictEqual(c.status().feedback.outcome,'limit');
         }
         b.advance(3000);assert(!c.status().running);assert(s.destroyed);
         const skip=['otherAxis','otherSeat','job','disconnect'].includes(cause);
-        assert.deepStrictEqual(s.frames,skip?[jog(0,0,-1)]:[jog(0,0,-1),stop],cause);
+        const q=jog(0,0,-1),get={op:'get'};
+        if(cause==='limit')assert.deepStrictEqual(s.frames,[q,get,q,get,q,get,q,get,stop]);
+        else if(cause==='stale')assert.deepStrictEqual(s.frames,[q,get,stop]);
+        else assert.deepStrictEqual(s.frames,skip?[q]:[q,stop],cause);
         assert.strictEqual(b.sockets.length,1);
     }
+}
+function renewalBench(){
+    const get={op:'get'};
+    for(const guarded of [false,true])for(const i of [0,1])for(let a=0;a<5;a++)for(const d of [-1,1]){
+        const b=bench(),c=b.control,m=payload(),s=m.state.seats,q=jog(i,a,d);
+        const key=seats[i],axis=names[a];
+        if(guarded){
+            s.g32Guard=1;
+            s.sampleAt={[key]:{[axis]:1000}};
+        }
+        assert(c.press(i,axis,d));
+        const sock=b.socket;
+        sock.data(m);b.advance(180);
+        assert.deepStrictEqual(sock.frames,[q]);
+        s.moving={seat:key,axis};
+        for(let period=0;period<2;period++){
+            b.advance(180);
+            if(!guarded)assert.deepStrictEqual(sock.frames[sock.frames.length-1],get);
+            if(guarded)s.moving.phase='pending';
+            sock.data(m);b.advance(119);
+            assert.strictEqual(sock.frames.filter(v=>v.op==='jog').length,1+period);
+            b.advance(1);
+        }
+        assert(!c.status().feedback);
+        if(guarded){s.moving.phase='accepted';s.sampleAt[key][axis]++;}
+        s.pos[key][axis]+=d;
+        sock.data(m);c.release();b.advance(2000);
+        assert.deepStrictEqual(sock.frames,guarded?[q,q,q,stop]:[q,get,q,get,q,stop]);
+        assert.strictEqual(c.status().feedback.shifted,true);
+        assert.strictEqual(c.status().feedback.reported,guarded);
+        assert.strictEqual(b.sockets.length,1);
+    }
+    for(const event of ['noUpdate','other','job','stopping','idle','fault','guard','cancel','disconnect','error','invalidPhase']){
+        const b=bench(),c=b.control,m=payload(),s=m.state.seats,q=jog(1,1,1);
+        s.g32Guard=1;
+        assert(c.press(1,'SHV',1));
+        const sock=b.socket;
+        sock.data(m);b.advance(180);
+        s.moving={seat:'passenger',axis:'SHV',phase:'pending'};
+        b.advance(150);sock.data(m);b.advance(150);
+        assert.deepStrictEqual(sock.frames,[q,q]);
+        if(event==='other'){s.moving.axis='LNV';s.roomOut=true;}
+        if(event==='job')s.job='back';
+        if(event==='stopping')s.moving.phase='stopping';
+        if(event==='idle')s.moving=null;
+        if(event==='fault')s.stopUnconfirmed=true;
+        if(event==='invalidPhase')s.moving.phase='unknown';
+        if(event==='guard')b.deny();
+        if(event==='cancel')c.cancel();
+        if(event==='disconnect')sock.destroy();
+        if(event==='error')sock.write=()=>{throw Error('offline');};
+        if(event!=='noUpdate')sock.data(m);
+        b.advance(2000);c.release();
+        assert(!c.status().running,event);
+        const skip=['other','job','error','disconnect'].includes(event);
+        assert.deepStrictEqual(sock.frames,skip?[q,q]:[q,q,stop],event);
+        assert.strictEqual(b.sockets.length,1);
+    }
+    console.log('40 held movements on two Comfort protocols and 11 renewal interruptions OK');
 }
 function feedbackBench(){
     for(const flags of [{pre:{passenger:true}},{roomOut:true},{failed:{why:'error'}}]){
@@ -135,6 +198,9 @@ function feedbackBench(){
     for(const mode of ['short','early','initial','silent','noMotion','reported','changed','stopping','badSample','lost']){
         const b=bench(),c=b.control,m=payload(),s=m.state.seats;
         assert(c.press(1,'SHV',1));
+        if(['reported','changed','stopping','badSample'].includes(mode)){
+            s.g32Guard=1;s.sampleAt={passenger:{SHV:1000}};
+        }
         if(mode!=='initial'&&mode!=='early')b.socket.data(m);
         if(mode==='short'||mode==='early'){b.advance(100);c.release();}
         else if(mode==='initial')b.advance(360);
@@ -145,7 +211,7 @@ function feedbackBench(){
             if(['reported','changed','stopping','badSample'].includes(mode)){
                 s.moving={seat:'passenger',axis:'SHV',phase:mode==='stopping'?'stopping':'accepted'};
                 if(mode==='badSample'){s.g32Guard=1;s.sampleError={passenger:{SHV:true}};s.pos.passenger.SHV++;}
-                if(mode==='changed')s.pos.passenger.SHV++;
+                if(mode==='changed'){s.pos.passenger.SHV++;s.sampleAt.passenger.SHV++;}
                 else s.pos.driver.SHV++;
                 b.socket.data(m);
             }
@@ -155,11 +221,11 @@ function feedbackBench(){
         assert.strictEqual(f.index,1);assert.strictEqual(f.axis,'SHV');
         const expected={short:'Короткое касание',early:'Отпущено до ответа',initial:'Comfort не ответил',
             silent:'Нет ответа после команды',noMotion:'Движение не подтверждено',
-            stopping:'Движение не подтверждено',badSample:'Движение заявлено',
+            stopping:'Движение не подтверждено',badSample:'Ошибка привода',
             reported:'Движение заявлено',changed:'Показание датчика изменилось',lost:'Связь с Comfort потеряна'};
         assert(f.text.startsWith(expected[mode]),mode);
-        assert.strictEqual(state.blocked,mode==='silent'||mode==='lost');
-        assert.strictEqual(b.socket.frames.length,['short','early','initial'].includes(mode)?0:mode==='lost'?1:2);
+        assert.strictEqual(state.blocked,['silent','lost','badSample'].includes(mode));
+        assert.strictEqual(b.socket.frames.length,['short','early','initial'].includes(mode)?0:mode==='lost'?1:mode==='silent'?3:2);
         b.advance(2000);
         if(state.blocked)assert(!c.press(1,'SHV',1));
         else {assert(c.press(1,'SHV',1));assert.strictEqual(c.status().feedback,null);c.release();}
@@ -196,7 +262,7 @@ async function uiBench(){
             const cv=new Canvas(1600,520).clear('#070e18');
             play(r.words(),cv);
             cv.fillRect(0,0,1600,36,'#18314f');
-            cv.text('СТЕНД   ·   КОМФОРТ G32   /   0.10.0',62,26,23,'#78caff',{font:'label',literal:true});
+            cv.text('СТЕНД   ·   КОМФОРТ G32   /   0.11.0',62,26,23,'#78caff',{font:'label',literal:true});
             cv.text('Имитатор Comfort    ·    Без автомобиля',1538,26,23,'#ffca87',{font:'label',literal:true,align:'right'});
             fs.writeFileSync(path.join(gallery,file+'.png'),cv.png());
         }
@@ -284,6 +350,7 @@ async function uiBench(){
 }
 if(require.main===module){
     negative();
+    renewalBench();
     feedbackBench();
     uiBench().catch(e=>{console.error(e);process.exitCode=1;});
 }

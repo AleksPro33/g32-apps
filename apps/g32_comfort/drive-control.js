@@ -6,7 +6,10 @@ const {time}=require('./parking');
 const SEATS=['driver','passenger'];
 // Layout order only. A physical direction is never inferred from a counter.
 const AXES=['SLV','SHV','LNV','SNV','KHV'];
-const PREHOLD=180, FIRST=350, LIMIT=600, QUIET=400, COOLDOWN=1500;
+// IterioDev Seats 1.6.10 uses 300 ms jog/refresh intervals. A renewal
+// here also requires new matching evidence since the previous jog.
+const PREHOLD=180, FIRST=350, LIMIT=1200, QUIET=400, COOLDOWN=1500;
+const PERIOD=300, POLL_LEAD=120;
 const note={
     returning:'Ожидается возврат кресла',
     unsafe:'Проверка условий не пройдена', lost:'Нет связи с Comfort', busy:'Кресло занято',
@@ -78,17 +81,35 @@ function create(options){
         if(j.sent&&now-j.last>=QUIET){finish('timeout');return false;}
         return true;
     }
+    function send(j,payload){
+        if(current!==j)return false;
+        try{
+            if(j.sock.writable&&!j.sock.destroyed&&j.sock.write(JSON.stringify(payload)+'\n'))
+                return current===j;
+        }catch(_){/* Never retry a failed or buffered write. */}
+        finish('lost');
+        return false;
+    }
     function tick(j){
         if(!check(j))return;
         const t=clock();
         if(!j.sent&&t-j.start>=PREHOLD&&j.valid){
             if(!j.sock.writable||j.sock.destroyed)return finish('lost');
-            j.sent=true;j.when=t;j.last=t;message='sent';
-            const payload={op:'jog',seat:j.seat,axis:j.axis,dir:j.dir};
-            try{
-                if(!j.sock.write(JSON.stringify(payload)+'\n'))return finish('lost');
-            }catch(_){return finish('lost');}
+            j.sent=true;j.when=t;j.last=t;j.renew=t+PERIOD;message='sent';
+            j.payload={op:'jog',seat:j.seat,axis:j.axis,dir:j.dir};
+            if(!send(j,j.payload))return;
             changed();
+        }else if(j.sent){
+            // 0.6.13 does not answer jog directly. Read its current state on
+            // this connection before repeating. Newer services push updates.
+            if(!j.guarded&&!j.polled&&t>=j.renew-POLL_LEAD){
+                j.polled=true;
+                if(!send(j,{op:'get'}))return;
+            }
+            if(t>=j.renew&&j.match&&t-j.last<PERIOD){
+                j.match=false;j.polled=false;j.renew=t+PERIOD;
+                if(!send(j,j.payload))return;
+            }
         }
         if(current===j)j.timer=setTimeout(()=>tick(j),20);
     }
@@ -100,11 +121,11 @@ function create(options){
             if(!s||s.job===undefined||s.moving===undefined)throw Error();
         }catch(_){return finish('invalid');}
         if(s.job!==null||s.jobSeat!=null)return finish('busy',true);
-        if(s.roomOut||(s.pre&&(s.pre.driver||s.pre.passenger)))return finish('returning');
         if(s.moving!==null){
             if(!j.sent)return finish('busy',true);
             if(!s.moving||s.moving.seat!==j.seat||s.moving.axis!==j.axis)return finish('changed',true);
         }
+        if(s.roomOut||(s.pre&&(s.pre.driver||s.pre.passenger)))return finish('returning');
         if(typeof parked!=='boolean')return finish('invalid');
         if(s.failed!==null||s.stopUnconfirmed)return finish('fault');
         let values;
@@ -112,7 +133,10 @@ function create(options){
         if(values.state!=='ok'||!Number.isInteger(values.drives[j.axis]))return finish('invalid');
         if(!check(j))return;
         const reading=values.samples[j.axis];
-        const good=s.g32Guard!==1||(reading&&reading.at&&!reading.error);
+        if(j.valid&&j.guarded!==(s.g32Guard===1))return finish('invalid');
+        j.guarded=s.g32Guard===1;
+        if(reading&&reading.error)return finish('fault');
+        const good=!j.guarded||(reading&&reading.at);
         if(!j.sent){
             j.baseline=good?values.drives[j.axis]:null;
             j.at=reading&&reading.at;
@@ -122,9 +146,12 @@ function create(options){
             if(good&&j.baseline!==null&&(!reading||reading.at>j.at)&&values.drives[j.axis]!==j.baseline)j.shifted=true;
             if(!s.moving)return finish('released');
             const phase=s.moving.phase;
+            if(phase==='stopping')return finish('released');
+            if(j.guarded?phase!=='pending'&&phase!=='accepted':phase!==undefined)return finish('invalid');
+            if(j.reported&&phase==='pending')return finish('invalid');
             if(phase==='accepted')j.reported=true;
-            j.last=clock();
-            const status=phase==='pending'?'waiting':phase==='accepted'?'active':phase==='stopping'?'stop':'legacy';
+            j.last=clock();j.match=true;
+            const status=phase==='pending'?'waiting':phase==='accepted'?'active':'legacy';
             if(message!==status){message=status;changed();}
         }
     }
