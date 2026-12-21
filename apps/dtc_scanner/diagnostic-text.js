@@ -1,7 +1,8 @@
 'use strict';
 // Never apply the instrument/UI word-replacement dictionary to diagnostic prose.
 const path = require('path');
-const { getLanguage, dict, plural } = require('./kit/i18n');
+const i18n = require('./kit/i18n');
+const { getLanguage, plural } = i18n;
 let db = null;
 function diagnosticText(value) {
     const source = String(value == null ? '' : value);
@@ -13,6 +14,6 @@ function diagnosticText(value) {
         return n + ' ' + plural(n, 'possible texts (depends on unit type)', 'possible texts (depends on unit type)');
     }
     if ((language === 'zh-CN' || language === 'ru') && !db) db = require('./kit/pack').open(path.join(__dirname, 'diagnostic_i18n'));
-    return !db ? source : db.get(language + '.json', source) || dict[source] || source;
+    return !db ? source : db.get(language + '.json', source) || i18n.dict[source] || source;
 }
 module.exports = { diagnosticText };

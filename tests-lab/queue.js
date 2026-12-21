@@ -45,9 +45,9 @@ function inventory(){
         return {isFile:()=>true,size:100};
     },readFileSync:p=>JSON.stringify(files[p])};
     const c='/var/opt/iteriodev-comfort/current/component.json',root='/var/opt/public/oap/oap_';
-    // The GSZFB1 comparison adds no IPC changes. Keep the existing queue floor.
+    // The GSZFB1 comparison and scanner wording add no IPC changes. Keep the existing queue floor.
     for(const id of Object.keys(compat.minimum))eq(catalog.rows.find(r=>r.id===id).version,
-        id==='zf8hp'?'1.6.0':compat.minimum[id]);
+        id==='zf8hp'?'1.6.0':id==='dtc_scanner'?'2.15.15':compat.minimum[id]);
     eq(compat.minimum.zf8hp,'1.5.24');
     assert(compat.check(io).includes('Lab'));
     files[root+'12201/data/apps/g32_lab.json']={userId:123};

@@ -20,9 +20,16 @@ function units(scan) {
     });
     return first.concat(Array.from(all.values()).sort((a, b) => a.addr - b.addr));
 }
+function refusal(n) {
+    if (!Number.isInteger(n)) return 'Блок не указал причину отказа';
+    const reason = { 0x11: 'Нет поддержки', 0x12: 'Нет поддержки', 0x21: 'Блок занят',
+        0x22: 'Условия не выполнены', 0x31: 'Запрос недоступен', 0x33: 'Доступ закрыт',
+        0x78: 'Блок ещё отвечает', 0x7E: 'Режим не подходит', 0x7F: 'Режим не подходит' };
+    return (reason[n] || 'Блок отклонил запрос') + ' · NRC ' + hex(n);
+}
 function state(e) {
     if (e.missing) return 'Нет ответа';
-    if (e.nrc != null) return e.nrc === 0x78 ? 'NRC 78 · ожидание' : 'Отказ NRC ' + hex(e.nrc);
+    if (e.nrc != null) return refusal(e.nrc);
     if (!read(e)) return e.faultOK === false ? 'Нет чтения' : 'Неизвестно';
     const codes = e.dtcs.filter((d) => d.mem === 'fault');
     return codes.length ? String(codes.length) : '0';
@@ -34,4 +41,4 @@ function summary(scan) {
     return {read: good.length, unknown: rows.length - good.length, info,
         stored: codes.length, active: codes.filter((d) => d.status & 1).length};
 }
-module.exports = {demo, read, complete, units, state, summary};
+module.exports = {demo, read, complete, units, state, refusal, summary};

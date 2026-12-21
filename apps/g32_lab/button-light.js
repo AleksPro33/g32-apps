@@ -24,7 +24,7 @@ function value(i,v){
 const sample=r=>r.value==null?r.state:String(r.value);
 function report(s){
     const c=s.cat, pages=[];
-    const head='G32Lab 0.8.5 | keys | ';
+    const head='G32Lab 0.8.6 | keys | ';
     const summary=[head+c.state+(c.limited?' partial':''),
         'scanned '+(c.scanned||0)+'  key/58g/color/hvac '+(c.counts||[]).join('/'),
         'day(1/2),ambient(raw),slot',

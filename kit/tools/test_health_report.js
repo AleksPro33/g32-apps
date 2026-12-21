@@ -65,7 +65,7 @@ const tick = (ms) => new Promise((r) => setTimeout(r, ms || 20));
     clicks.BTN_SCAN(); await tick(80);
     t = text();
     ok(/^Fault Scanner [\d.]+ 1\/\d+\nHealth report \d{4}-\d\d-\d\d \d\d:\d\d\n/.test(t), 'header and the date');
-    ok(/Faults: 1 stored, 1 active, in 1 of 1 units/.test(t), 'the faults summed up');
+    ok(/Faults: 1 stored, 1 active at scan. Units read: 1, unknown: 8/.test(t), 'the faults summed up');
     ok(/12 V battery: 78 % charged/.test(t), '12 V charge');
     ok(/Engine: oil 92 C, coolant 88 C/.test(t), 'oil and coolant');
     ok(/Service:\n  Engine oil: OK, 12 300 km, 09\/2027\n  Brake fluid: due soon, 03\/2027/.test(t), 'service items with their state, distance and date');

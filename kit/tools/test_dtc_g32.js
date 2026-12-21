@@ -95,7 +95,7 @@ async function scan(result) { reply = result; click(); await tick(); await show(
     eq(cov.read(old.ecus[0]), false);
     await impl.start(ctx); await tick(); await show(0);
     eq(has('Прошлый скан'), true);
-    await show(1); eq(has('Нет данных Check Control'), true);
+    await show(1); eq(has('Нет данных о предупреждениях'), true);
     await scan(new Error('offline')); eq(has('Сбой · прошлый'), true); eq(has('DEMO'), false);
     await scan(new Map()); eq(saved, JSON.stringify(old));
     settings.info = false;

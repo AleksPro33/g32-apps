@@ -19,7 +19,7 @@ module.exports={
       "kind": "app",
       "name": "Ошибки",
       "source": "G32",
-      "version": "2.15.14",
+      "version": "2.15.15",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"
@@ -144,7 +144,7 @@ module.exports={
       "kind": "app",
       "name": "G32 Lab",
       "source": "G32",
-      "version": "0.8.5",
+      "version": "0.8.6",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"

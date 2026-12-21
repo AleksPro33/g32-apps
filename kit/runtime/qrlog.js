@@ -19,6 +19,7 @@
  * Sizes: the same version for every page of one size, so the code stays the same size while paging.
  */
 const fs = require('fs');
+const { getLanguage } = require('./i18n');
 const path = require('path');
 const zlib = require('zlib');
 const qr = require('./qr');
@@ -141,9 +142,18 @@ function plainPages(text, size, head) {
     if (cur.length) list.push(cur);
     const keep = list.slice(0, MAX_PAGES);
     if (!keep.length) keep.push(['(nothing to show)']);
-    // more than MAX_PAGES: the last page's last line says how much was left out (it is no longer than the line it replaces)
+    // A translated omission notice can need more space than the last line.
     const left = list.slice(MAX_PAGES).reduce((n, ls) => n + ls.length, 0);
-    if (left) { const last = keep[keep.length - 1]; last[last.length - 1] = fit('(' + (left + 1) + ' more lines not shown)'); }
+    if (left) {
+        const last = keep[keep.length - 1];
+        let omitted = left, note;
+        do {
+            omitted += 1;
+            last.pop();
+            note = fit(getLanguage() === 'ru' ? '(Пропущено строк — ' + omitted + ')' : '(' + omitted + ' more lines not shown)');
+        } while (last.length && Buffer.byteLength(last.join('\n') + '\n' + note) > room);
+        last.push(note);
+    }
     return keep.map((ls, i) => Buffer.from(top(i + 1, keep.length) + ls.join('\n'), 'utf8'));
 }
 
@@ -161,7 +171,7 @@ function qrLogSheet(opts) {
     const BUTTONS = [
         { id: 'prev', label: () => 'Previous', run: () => { turn(-1); return null; } },
         { id: 'next', label: () => 'Next', run: () => { turn(1); return null; } },
-        { id: 'size', label: () => 'Size: ' + SIZES[st.size].label, run: () => { nextSize(); return null; } },
+        { id: 'size', label: () => getLanguage() === 'ru' ? 'Размер · ' + ({ small: 'малый', medium: 'средний', large: 'крупный' })[st.size] : 'Size: ' + SIZES[st.size].label, run: () => { nextSize(); return null; } },
         { id: 'refresh', label: () => 'Refresh', run: () => { load(); return null; } },
         { id: 'back', label: () => 'Back', run: () => 'close' },
     ];
@@ -198,7 +208,7 @@ function qrLogSheet(opts) {
             // the text and the buttons on the right
             const tx = x0 + box + 50, tw = 1600 - 40 - tx;
             r.text(o.title || 'QR log', tx, TOP + 46, 34, t.text, { font: 'bold' });
-            r.text('Page ' + (st.page + 1) + ' of ' + st.list.length, tx, TOP + 92, 26, t.text);
+            r.text(getLanguage() === 'ru' ? 'Страница ' + (st.page + 1) + ' из ' + st.list.length : 'Page ' + (st.page + 1) + ' of ' + st.list.length, tx, TOP + 92, 26, t.text);
             const help = o.help || ['Take a photo of every page and add', 'the photos to your issue on GitHub.', 'The newest lines are on page 1.'];
             // (a phone's QR reader shows gibberish after the first line: the log is compressed, we decode the photos)
             help.forEach((h, i) => r.text(h, tx, TOP + 138 + i * 32, 22, t.dim));
@@ -210,7 +220,7 @@ function qrLogSheet(opts) {
                 pill(r, t, x, y, w, 50, b.label(), i === st.focus);
                 targets.push({ x: x, y: y - 6, w: w, h: 62, act: () => { st.focus = i; return b.run(); } });
             });
-            r.text(st.size === 'small' ? 'Small: more text per code, hold the phone steady.' : st.size === 'large' ? 'Large: easiest to scan, more pages.' : 'Too hard to scan? Try Size: Large.',
+            r.text(getLanguage() === 'ru' ? ({ small: 'Мелкий код вмещает больше текста. Держите телефон ровно.', large: 'Крупный код легче считать, но страниц будет больше.', medium: 'Если камера не считывает код, выберите крупный размер.' })[st.size] : st.size === 'small' ? 'Small: more text per code, hold the phone steady.' : st.size === 'large' ? 'Large: easiest to scan, more pages.' : 'Too hard to scan? Try Size: Large.',
                 tx, Math.min(bottom - 8, ky + 92), 20, t.dim);
             return targets;
         },

@@ -62,7 +62,7 @@ require(path.join(APP, 'main.js'));
     ok(!!row, 'a Faults as QR row in Settings');
     const text = row.open().contents().map((b) => b.toString()).join('\n');
     ok(/^Fault Scanner 2\.\d+\.\d+ 1\/1\nScan 2026-11-26 /.test(text), 'header and the scan time: ' + text.split('\n').slice(0, 2).join(' | '));
-    ok(/2 faults in 2 units, 3 units answered/.test(text), 'counts');
+    ok(/2 records in 2 units, fault memory read: 2, unknown: 8/.test(text), 'counts');
     ok(text.indexOf('(0x40)') < text.indexOf('(0x44)') && /\n804027 /.test(text) && /\n440021 /.test(text), 'units by address, each fault on its line');
     ok(!/[A-HJ-NPR-Z0-9]{17}/.test(text), 'no VIN-like string');
     console.log(text.split('\n').map((l) => '     | ' + l).join('\n'));
