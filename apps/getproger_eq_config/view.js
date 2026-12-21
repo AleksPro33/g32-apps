@@ -105,6 +105,67 @@ function draw(r,t,s,a){
 
     // One contiguous photography pass, also used by the local software renderer.
     r.clear(bg);
+    if(s.diag){
+        const d=s.diag,n=d.shots.length,result=d.result,offset=d.page*4;
+        const pages=Math.max(1,Math.ceil(result.rows.length/4));
+        const confirm=d.resetUntil>Date.now();
+        const time=at=>new Date(at).toTimeString().slice(0,8);
+        const steps=['Исходный профиль','Другой профиль','Снова исходный'];
+        const help=[
+            ['Оставьте исходный профиль BMW.','Запомните его название.'],
+            ['Выберите другой профиль в BMW.','Остальные настройки не меняйте.'],
+            ['Верните первый профиль в BMW.','Снимите показания ещё раз.'],
+            ['Сравнение завершено.','Повторите для проверки связи.']
+        ][n];
+        text('Диагностика профилей',36,87,32,ink);
+        text('Только чтение   /   На стоянке',37,122,22,gold);
+        line(494,58,494,400);
+        steps.forEach((v,i)=>{
+            const y=147+i*62;
+            rect(35,y,431,54,i===n?'#31271e':panel);
+            text(String(i+1),52,y+35,23,i===n?gold:dim);
+            text(v,88,y+35,23,i===n?pale:ink);
+            right(d.shots[i]?time(d.shots[i].at):i===n?'сейчас':'—',449,y+35,21,d.shots[i]?cool:dim);
+        });
+        help.forEach((v,i)=>text(v,36,365+i*31,22,i?dim:ink));
+        text(n===3?'Вернулись к исходному значению · '+result.candidates:n===2?'Различия двух снимков':'Сравнение параметров',526,88,30);
+        right('Снимки  '+n+' / 3',1564,86,22,gold);
+        line(525,109,1564,109);
+        const xcol=[944,1100,1255];
+        text('Параметр',528,146,22,dim);
+        ['До','Смена','Возврат'].forEach((v,i)=>mid(v,xcol[i],146,22,dim));
+        right('Результат',1559,146,22,dim);
+        result.rows.slice(offset,offset+4).forEach((row,i)=>{
+            const y=159+i*49,c=row.rank===0?cool:row.rank===1?gold:warning;
+            rect(525,y,1039,45,i%2?bg:panel);
+            text(row.id,538,y+31,24);
+            row.values.forEach((v,j)=>mid(v,xcol[j],y+31,23,v==='?'||v==='ошибка'?warning:ink));
+            right(row.label,1550,y+31,22,c);
+        });
+        if(!result.rows.length)mid(n<2?'Для сравнения нужны два снимка':'Значения совпадают',1044,263,26,dim);
+        const numeric=result.candidates+result.changed;
+        text(n<2?'Снимки хранятся в приложении':'Изменений '+numeric+'   ·   Неполных строк '+result.incomplete+
+            '   ·   Источников с пропусками '+result.gaps,526,393,21,dim);
+        if(pages>1){
+            keycap('diag-prev','',1300,354,74,d.page>0,()=>a.diagPage(offset/4-1),'',56);
+            mid((d.page+1)+' / '+pages,1432,390,21,dim);
+            keycap('diag-next','',1490,354,74,d.page+1<pages,()=>a.diagPage(offset/4+1),'',56);
+            [-1,1].forEach(dir=>{
+                const x=1432+dir*95,c=d.page+dir<0||d.page+dir>=pages?quiet:ink;
+                line(x-5*dir,372,x+5*dir,382,c,3);
+                line(x-5*dir,392,x+5*dir,382,c,3);
+            });
+        }
+        line(35,418,1565,418);
+        keycap('diag-back','Назад',35,437,177,true,a.closeDiag,'',64);
+        text(s.reading?'Чтение BMW…':confirm?'Стереть только эту серию снимков?':d.message||
+            (n===3?'Сравнивайте строки «Вернулось»':'Профиль выбирается в меню BMW'),239,476,22,d.message||confirm?warning:dim);
+        keycap('diag-reset',confirm?'Подтвердить':'Новая серия',932,437,246,n>0&&!s.reading,a.resetDiag,'',64);
+        keycap('diag-shot',n===3?'Серия готова':'Сделать снимок '+(n+1),1195,437,369,n<3&&!s.reading,()=>a.capture(n),'primary',64);
+        r.targets=targets;s.targets=targets;
+        G.frame(r,palette(t),tabs.map(k=>title[k]),tabs.indexOf(s.tab),[]);
+        return;
+    }
     const photos=s.photos!==false;
     if(photos){
         if(s.tab==='Studio')S.scenes.forEach((p,i)=>Pictures.paint(r,i,sceneX(i),139,240,258));
@@ -259,7 +320,7 @@ function draw(r,t,s,a){
         });
     }else{
         if(!photos)wave(46,195,296,52,12);
-        mid('G32   /   SOUND',196,371,22,gold);
+        keycap('diagnostic','Диагностика профилей',34,334,335,!pending&&!s.writing,a.openDiag,'selected',65);
         line(393,65,393,398);
         text('Вид панели',455,98,37);
         right('Смена вида сбросит черновик',1550,94,22,pending?gold:dim);

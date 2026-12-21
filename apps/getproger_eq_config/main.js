@@ -10,6 +10,7 @@ const view = require('./view');
 const Pictures = require('./pictures');
 const Observed = require('./observed-controls');
 const Studio = require('./studio');
+const {Diagnostic} = require('./debug');
 const EQ = M.controls, ALL = Studio.keys;
 const REFRESH = 5000, EXPIRE = 15000;
 const mode = (v) => v === 'stereo' ? 'stereo' : 'extended';
@@ -36,7 +37,7 @@ mgu.run({ start(ctx) {
     const note = (text, error) => { s.note = text; s.error = !!error; kick(); };
     const age = () => stamp === null ? Infinity : Date.now() - stamp;
     const fresh = () => age() >= 0 && age() < EXPIRE;
-    const editable = () => visible() && fresh() && !s.writing && !s.blocking;
+    const editable = () => !s.diag && visible() && fresh() && !s.writing && !s.blocking;
     function discard() {
         s.draft = {}; s.base = {}; s.arm = null; s.editing = null; drag = null;
     }
@@ -81,7 +82,7 @@ mgu.run({ start(ctx) {
         if (epoch === serial && visible()) accept(shot, started);
     }
     async function refresh(manual) {
-        if (!visible() || s.reading || s.writing) return;
+        if (s.diag || !visible() || s.reading || s.writing) return;
         s.reading = true; last = Date.now();
         const epoch = serial;
         try {
@@ -197,14 +198,59 @@ mgu.run({ start(ctx) {
         } finally { discard(); s.writing = false; kick(); }
     }
     function clear() { if (!s.writing) { discard(); note(''); } }
+    function closeDiag() {
+        if (!s.diag) return;
+        serial++; s.diag = null; last = null; invalidate(); kick();
+    }
+    async function capture(step) {
+        const d=s.diag, epoch=serial;
+        if (!d || d.shots.length!==step || step>=3 || s.reading || s.writing || !visible()) return;
+        const active=()=>s.diag===d && epoch===serial && visible();
+        s.reading=true; d.message=''; d.resetUntil=0; kick();
+        const start=Date.now();
+        try {
+            await audio.connect();
+            if (!active()) return;
+            const shot=await audio.snapshot();
+            if (!active()) return;
+            if (Date.now()<start || Date.now()-start>=EXPIRE || !shot.points.some(p=>p.kind==='sink' && p.entity===1))
+                throw Error('Missing or stale output');
+            try { d.capture(shot); }
+            catch(e) { d.message='Снимок не сохранён. Проверьте память и повторите.'; }
+        } catch(e) {
+            if (active()) d.message='Нет свежих данных выхода 1. Повторите снимок.';
+        } finally { s.reading=false; kick(); }
+    }
     function switchMode(value) {
         if (s.writing) return;
+        closeDiag();
         s.audioType = mode(value); clear();
         if (!Tabs.entries(s.audioType).includes(s.tab)) s.tab = 'Scene';
     }
     const actions = {
+        openDiag() {
+            if (s.tab!=='Settings' || s.diag || !visible() || s.writing || Object.keys(s.draft).length) return;
+            serial++; clearTimeout(eventTimer); invalidate();
+            s.diag=new Diagnostic(ctx.dataDir); kick();
+        },
+        closeDiag, capture,
+        diagPage(n) {
+            if (!s.diag) return;
+            s.diag.page=Math.max(0, Math.min(n,Math.ceil(s.diag.result.rows.length/4)-1));
+            s.diag.resetUntil=0; kick();
+        },
+        resetDiag() {
+            const d=s.diag;
+            if (!d || !visible() || s.reading || !d.shots.length) return;
+            if (d.resetUntil>Date.now()) {
+                try { d.save([]); }
+                catch(e) { d.resetUntil=0; d.message='Серия сохранена. Не удалось начать заново.'; }
+            } else d.resetUntil=Date.now()+5000;
+            kick();
+        },
         tab(i) {
             const target = Tabs.entries(s.audioType)[i];
+            if (target && s.diag) closeDiag();
             if (target && s.tab !== target && !s.writing) { s.tab = target; drag = null; s.editing = null; if(s.arm) note(''); s.arm=null; kick(); }
         },
         stage, legacyProfile, save,
@@ -243,6 +289,10 @@ mgu.run({ start(ctx) {
     });
     function leave() {
         serial++; clearTimeout(eventTimer); invalidate(); last = null;
+        if (s.diag) {
+            s.diag.resetUntil=0;
+            if (s.reading) s.diag.message='Чтение прервано. Повторите снимок.';
+        }
         if (!s.writing) note('');
     }
     function enter() { last = null; kick(); }

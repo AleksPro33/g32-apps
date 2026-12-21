@@ -64,7 +64,7 @@ cache['./kit/gauges']={frame(r,t,tabs,sel){
         r.text(v,i*w+w/2,27,22,i===sel?'#ffdead':'#babdc2',{align:'center'});
         r.targets.push({key:'tab'+i,x:i*w,y:0,w:w,h:39,run:()=>tab(i)});
     });
-    r.text('G32    /    0.1.5',1560,26,18,'#d7b688',{align:'right'});
+    r.text('G32    /    0.1.6',1560,26,18,'#d7b688',{align:'right'});
 }};
 const original=req('./view').draw;
 req('./view').draw=(r,t,s,a)=>{

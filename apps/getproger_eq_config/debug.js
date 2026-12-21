@@ -1,40 +1,83 @@
 'use strict';
+// Local, read-only experiment. Never infer a writable binding from a difference.
 const fs = require('fs');
 const path = require('path');
 const C = require('./controls');
-function scope(p) { return p.kind === 'system' ? 'system' : p.kind + ':' + p.entity; }
-function validate(shot) {
-    if (!shot || !Array.isArray(shot.points) || !Array.isArray(shot.scopes) || !Array.isArray(shot.errors) || shot.points.length > 10000) throw new Error('Invalid diagnostic snapshot');
+const scope = p => p.kind === 'system' ? 'system' : p.kind + ':' + p.entity;
+const valid = s => typeof s === 'string' && /^(system|car:[12]|sink:[1-9]\d{0,4})$/.test(s);
+const expected = ['system','sink:1','car:1','car:2'];
+function clean(shot) {
+    if (!shot || !Number.isSafeInteger(shot.at) || shot.at < 0 || shot.at > 8640000000000000 ||
+        !Array.isArray(shot.points) || shot.points.length > 10000 ||
+        !Array.isArray(shot.scopes) || shot.scopes.length > 103 || !shot.scopes.every(valid) ||
+        !Array.isArray(shot.errors) || shot.errors.length > 104) throw Error('Invalid snapshot');
     C.index(shot.points);
-    return shot;
+    const scopes = new Set(shot.scopes);
+    if (!shot.points.some(p=>scope(p)==='sink:1') || shot.points.some(p=>!scopes.has(scope(p))))
+        throw Error('Incomplete audio output');
+    const errors = shot.errors.map(e=>{
+        const code = String(e).split(': ')[0];
+        return valid(code) || code==='sinks' ? code : 'other';
+    });
+    const points = shot.points.map(({kind,entity,key,value})=>({kind,entity,key,value}));
+    return {at:shot.at,points,scopes:Array.from(scopes),errors};
 }
-function compare(base, current) {
-    if (!base || !current) return [];
-    const before = C.index(base.points), after = C.index(current.points);
-    return Array.from(new Set(Object.keys(before).concat(Object.keys(after)))).sort().reduce((rows, id) => {
-        const b = before[id], a = after[id], p = a || b;
-        // An unsuccessful scope is unknown, not evidence that its properties vanished.
-        const oldValue = b ? b.value : base.scopes.includes(scope(p)) ? 'new' : '?';
-        const newValue = a ? a.value : current.scopes.includes(scope(p)) ? 'gone' : '?';
-        if (oldValue !== newValue) rows.push({id, before:oldValue, after:newValue});
-        return rows;
-    }, []);
-}
-class Debug {
-    constructor(dir, log, suffix) {
-        this.file = path.join(dir, 'audio-debug-baseline' + (suffix ? '-' + suffix : '') + '.json'); this.base = null; this.current = null; this.page = 0;
-        try { this.base = validate(JSON.parse(fs.readFileSync(this.file, 'utf8'))); }
-        catch (e) { if (e.code !== 'ENOENT') log.warn('Debug baseline: ' + e.message); }
+function report(shots) {
+    const rows=[], gaps=[], ids=new Set(), sources=new Set(expected);
+    const indexes=shots.map(s=>{
+        s.scopes.forEach(k=>sources.add(k));
+        s.errors.forEach(k=>sources.add(k));
+        const index=C.index(s.points);
+        Object.keys(index).forEach(id=>ids.add(id));
+        return index;
+    });
+    for(const k of sources){
+        const values=shots.map(s=>s.errors.includes(k)?'ошибка':s.scopes.includes(k)?'есть':
+            k==='sinks'||k==='other'?'—':'н/д');
+        if(values.some(v=>v==='ошибка'||v==='н/д'))gaps.push({id:k,values,label:'Источник'});
     }
-    update(shot) { this.current = validate(shot); }
+    let candidates=0, changed=0, incomplete=0;
+    if(shots.length>=2)for(const id of Array.from(ids).sort()){
+        const source=scope(indexes.map(i=>i[id]).find(Boolean));
+        const values=indexes.map((idx,i)=>idx[id]?idx[id].value:shots[i].scopes.includes(source)?'нет':'?');
+        if(values.every(v=>v===values[0]))continue;
+        // A missing scope is unknown. A missing key in a valid list is also not a numeric value.
+        const numeric=values.every(Number.isInteger);
+        const reversible=numeric && values.length===3 && values[0]===values[2] && values[0]!==values[1];
+        if(!numeric)incomplete++;
+        else if(reversible)candidates++;
+        else changed++;
+        rows.push({id,values,rank:!numeric?2:reversible?0:1,
+            label:!numeric?'Неполные':reversible?'Вернулось':values.length===2?'Изменилось':'Расхождение'});
+    }
+    rows.sort((a,b)=>a.rank-b.rank);
+    return {rows:rows.concat(gaps), candidates, changed, incomplete, gaps:gaps.length};
+}
+class Diagnostic {
+    constructor(dir) {
+        this.file=path.join(dir,'sound-profiles-v1.json');
+        this.shots=[]; this.message=''; this.resetUntil=0;
+        try {
+            const data=fs.readFileSync(this.file,'utf8');
+            if(data.length>3000000)throw Error('Size');
+            const series=JSON.parse(data);
+            if(!Array.isArray(series)||series.length>3)throw Error('Format');
+            this.shots=series.map(clean);
+        } catch(e) {
+            if(e.code!=='ENOENT')this.message='Не удалось прочитать серию. Снимите заново.';
+        }
+        this.update();
+    }
+    update() { this.result=report(this.shots); this.page=0; this.resetUntil=0; }
+    save(series) {
+        const tmp=this.file+'.tmp';
+        fs.writeFileSync(tmp,JSON.stringify(series),{mode:0o600});
+        fs.renameSync(tmp,this.file);
+        this.shots=series; this.message=''; this.update();
+    }
     capture(shot) {
-        validate(shot);
-        if (!shot.scopes.length || !shot.points.length) throw new Error('No audio data to capture. Check the connection and retry.');
-        const tmp = this.file + '.tmp';
-        fs.writeFileSync(tmp, JSON.stringify(shot), {mode:0o600});
-        fs.renameSync(tmp, this.file);
-        this.base = shot; this.current = shot; this.page = 0;
+        if(this.shots.length>=3)return;
+        this.save(this.shots.concat(clean(shot)));
     }
-    rows() { return compare(this.base, this.current); }
 }
-module.exports = {Debug, compare, scope};
+module.exports={Diagnostic,report,clean};

@@ -6,7 +6,7 @@ let storageFault=false;
 const app = process.env.SOUND_STAGE || path.resolve(__dirname, '../dist/getproger_eq_config/source/javascript');
 const runtime = path.join(app, 'kit');
 const out = process.env.G32_PREVIEW;
-assert.strictEqual(require(path.join(runtime, 'app-spec.json')).version,'0.1.5');
+assert.strictEqual(require(path.join(runtime, 'app-spec.json')).version,'0.1.6');
 const files = {}, fake = {
     readFileSync(name) { if (files[name]) return files[name]; throw Object.assign(Error(), {code:'ENOENT'}); },
     openSync(name){return name;}, writeFileSync(name,data){files[name]=data;},
@@ -158,6 +158,41 @@ async function tap(id){await run(id);await draw();}
     eq(!!target('scene-0'),false);png('g32-tone');
     await tab(3);eq(has('sink:1:14 · нет в списке свойств'),true);
     eq(has('Сохранённый уровень'),true);eq(!!target('surround'),false);png('g32-surround');
+    // Independent simulated property, not a binding for the real car.
+    const series='/virtual/sound-profiles-v1.json', samples=()=>JSON.parse(files[series]);
+    mark=writes.length;
+    await tab(5);await tap('diagnostic');png('diagnostic');
+    eq(!!target('apply'),false);eq(!!target('refresh'),false);
+    await quick();eq(writes.length,mark);
+    storageFault=true;await tap('diag-shot');storageFault=false;
+    eq(has('не сохранён'),true);eq(files[series],undefined);
+    offline=true;await tap('diag-shot');offline=false;
+    eq(has('Нет свежих данных'),true);eq(files[series],undefined);
+    delay=true;const interrupted=run('diag-shot');await new Promise(r=>setImmediate(r));
+    focus=false;onFocus('MAIN',false);release();await interrupted;
+    focus=true;onFocus('MAIN',true);await draw();eq(files[series],undefined);
+    level[60000]=4;
+    const oldCapture=target('diag-shot').run;
+    await tap('diag-shot');eq(samples().length,1);eq(has('ошибка'),true);
+    await oldCapture();eq(samples().length,1);
+    eq(files[series].includes('unavailable'),false);eq(files[series].includes('name'),false);
+    impl.start(ctx);await draw();await tab(5);await tap('diagnostic');eq(has('Снимки  1 / 3'),true);
+    level[60000]=7;level[60001]=5;
+    await tap('diag-shot');eq(samples().length,2);eq(has('Изменилось'),true);
+    onFocus('MAIN',false);level[60000]=4;delete level[60001];onFocus('MAIN',true);
+    await draw();eq(samples().length,2);
+    await tap('diag-shot');eq(has('Вернулось'),true);eq(has('sink:1:60000'),true);
+    eq(has('Неполные'),true);eq(has('исходному значению · 1'),true);
+    eq(!!target('diag-shot'),false);png('comparison');
+    await tap('diag-next');eq(has('car:2'),true);await tap('diag-prev');
+    await tap('diag-reset');eq(samples().length,3);
+    onFocus('MAIN',false);onFocus('MAIN',true);await draw();await tap('diag-reset');
+    eq(samples().length,3);await tap('diag-reset');eq(samples().length,0);
+    delete level[60000];await tap('diag-back');eq(writes.length,mark);
+    eq(JSON.stringify(level),photographed);eq(files['/virtual/studio-v1.json'],fullMemory);
+    await tap('stereo');await tab(1);await tap('diagnostic');await tap('diag-back');await tap('extended');
+    await tab(1);await tap('next');swipe('slider-bass',[484,175]);await tab(5);
+    eq(!!target('diagnostic'),false);await tap('cancel');eq(!!target('diagnostic'),true);
     await tab(4);eq(!!target('save-1'),false);eq(!!target('load-before'),false);
     await tab(0);
     mark=writes.length;
