@@ -56,7 +56,7 @@ function checks(s, set) {
     out.push({ key: 'tyres', label: 'Tyre pressure', value: isNum(lo) ? Math.round(lo * 100) : null, unit: '%', scale: [70, 110],
         zones: [{ from: 70, to: 90, color: 'crit' }, { from: 90, to: 95, color: 'warn' }, { from: 95, to: 110, color: 'go' }],
         state: !isNum(lo) ? 'none' : lo < 0.95 ? 'check' : 'ok',
-        text: !isNum(lo) ? 'Нет свежих данных' : (lo < 0.9 ? 'low: ' : lo < 0.95 ? 'a little low: ' : 'at target, lowest: ') + (ty.which || '') });
+        text: !isNum(lo) ? 'Нет свежих данных' : (ty.which || '') + (isNum(ty.age) ? ' · ' + ty.age + ' с назад' : '') });
     return out;
 }
 
@@ -64,11 +64,10 @@ function verdict(list) {
     const temps = list.filter((c) => c.temp), seen = temps.filter((c) => c.state !== 'none');
     const notes = list.filter((c) => !c.temp && c.state === 'check').map((c) => c.label + ': ' + c.text);
     const hot = temps.filter((c) => c.state === 'hot'), cold = temps.filter((c) => c.state === 'cold');
-    const names = (l) => l.map((c) => c.label.toLowerCase()).join(' and ');
-    const be = (l) => (l.length > 1 ? ' are' : ' is');
+    const names = l => l.map(c => ({oil:'масло двигателя',coolant:'ОЖ',gearbox:'масло АКПП'})[c.key]).join(', ');
     if (!seen.length) return { word: 'Нет данных', state: 'none', why: 'Нет свежих температур масла, ОЖ и АКПП.', notes };
-    if (hot.length) return { word: 'Too hot', state: 'hot', why: 'The ' + names(hot) + be(hot) + ' too hot. Drive gently until it comes down.', notes };
-    if (cold.length) return { word: 'Not yet', state: 'cold', why: 'The ' + names(cold) + be(cold) + ' still cold. Keep it gentle: no full throttle, no high revs.', notes };
+    if (hot.length) return { word: 'Too hot', state: 'hot', why: 'Высокая температура (' + names(hot) + ').', notes };
+    if (cold.length) return { word: 'Not yet', state: 'cold', why: 'Ниже порога прогрева (' + names(cold) + ').', notes };
     if (temps.some(c => c.state === 'check')) return { word: 'Внимание', state: 'check', why: 'Повышенная температура. Проверьте показания.', notes };
     if (seen.length !== 3) return { word: 'Нет данных', state: 'none', why: 'Нужны свежие температуры масла, ОЖ и АКПП.', notes };
     return { word: 'В норме', state: 'ok', why: 'Три температуры в заданных пределах. Расчёт без поправки на Stage 1.', notes };

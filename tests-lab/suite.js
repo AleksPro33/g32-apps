@@ -78,3 +78,16 @@ v.act('updates');assert.deepStrictEqual(v.list().map(r=>r.id),['bmrmodz-notifica
 v.act('next');eq(v.state.page,0);
 assert(!JSON.stringify(v.state).includes('userId'));
 console.log('Lab 36/36 fixture, denied, malformed, freshness, version floors, no downgrade, cancellation OK');
+
+for(const id of ['live_data','jap_ridetube']){
+    const uid=id==='live_data'?14000:14001;
+    files[registry(id+'2')]={userId:uid};
+    files[home(uid)]={name:id+'2',version:byId(id).version};
+}
+delete files[registry('live_data')];
+v.act('reload');flush();
+eq(entry('live_data'),undefined);
+eq(entry('live_data2').diff,0);
+assert(entry('jap_ridetube') && entry('jap_ridetube2'));
+eq(v.state.rows.length,37);
+console.log('G32 installed suffix 2 and two RideTube packages OK');

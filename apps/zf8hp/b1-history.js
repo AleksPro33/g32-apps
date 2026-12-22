@@ -69,9 +69,9 @@ class Archive {
     }
 }
 
-// Each cycle begins with identification. No old replies survive that boundary.
+// Only the display can keep a completed cycle. Never use it to assemble new data.
 class Cycle {
-    constructor(archive, start, mode) {
+    constructor(archive, start, mode, previous) {
         this.archive = archive;
         this.start = start;
         this.lastAt = start;
@@ -79,8 +79,19 @@ class Cycle {
         this.plan = mode === 'idle' ? [] : ['413A','4140','6000','DA12'];
         this.replies = {};
         this.sample = null;
+        this.display = previous && previous.sample.at <= start ? previous : null;
         this.error = '';
         this.next = 0;
+    }
+    presentation(now, pending, online, raw) {
+        const busy = pending || !!this.plan.length;
+        // On a failed pair the raw tab must explain the latest attempt, not the last success.
+        const result = raw && this.error && !pending ? null : this.display;
+        const sample = result && result.sample.at <= now ? result.sample : null;
+        const fresh = !!(sample && sample === this.sample && online && !busy &&
+            !this.error && now - sample.at < PERIOD);
+        const replies = sample ? result.replies : pending ? {} : this.replies;
+        return {busy, sample, fresh, replies};
     }
     due(now, auto) {
         if (this.error) return null;
@@ -112,6 +123,7 @@ class Cycle {
         const value = k => r[k] && r[k].ok ? r[k].values[0] : undefined;
         this.sample = Object.assign({at:t.at, pressure:p.values.slice(), time:t.values.slice()},
             oilFields(value('6000'), value('DA12')));
+        this.display = {sample:this.sample, replies:this.replies};
         this.archive.append(this.sample);
         this.next = t.at + PERIOD;
     }

@@ -395,17 +395,16 @@ mgu.run({
         /* ---------- Processes ---------- */
         // the list that scrolls: the Processes page's, or the processes in a group's details (as last drawn)
         const listGeo = { rowH: 46, count: 0, visible: 1 }, detailGeo = { rowH: 34, count: 0, visible: 1 };
-        let scrollAcc = 0;
-        ctx.onScroll((dy) => {
+        ctx.onScroll((dy, steps) => {
             const inDetail = !!detail;
             if (!inDetail && page !== PG_PROCS) return false;
             const geo = inDetail ? detailGeo : listGeo, at = inDetail ? detail.scroll : scroll;
             const max = Math.max(0, geo.count - geo.visible);
             if (!max) return false;
-            scrollAcc += dy;
-            const n = scrollAcc > 0 ? Math.floor(scrollAcc / geo.rowH) : Math.ceil(scrollAcc / geo.rowH);
+            const pixels = steps ? steps * geo.rowH : (geo.remainder || 0) + dy;
+            const n = Math.trunc(pixels / geo.rowH);
+            geo.remainder = pixels - n * geo.rowH;
             if (!n) return (dy > 0 && at < max) || (dy < 0 && at > 0);
-            scrollAcc -= n * geo.rowH;
             const next = Math.max(0, Math.min(max, at + n));
             if (inDetail) detail.scroll = next; else scroll = next;
             redraw();

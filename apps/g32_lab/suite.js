@@ -74,6 +74,20 @@ function evaluate(disk){
                 transfer?'Импорт с 0.6.16':auto?'Авто с Comfort 0.6.15':deps.length?'Минимум соблюдён':'—'});
     });
 }
+// Only the six additional package IDs verified on this head unit. Display only:
+// neither the compatibility gate nor the inventory of required tools is changed.
+const secondIds = ['ambient_config','dtc_scanner','live_data','sys_monitor','warmup','jap_ridetube'];
+function observed(disk) {
+    const rows = [];
+    for (const row of evaluate(disk)) {
+        const second = disk[row.id+'2'];
+        if (!second || !second.version) { rows.push(row); continue; }
+        if (row.current) rows.push(Object.assign({},row,{name:row.name+' · 1'}));
+        const variant = evaluate(Object.assign({},disk,{[row.id]:second})).find(x=>x.id===row.id);
+        rows.push(Object.assign({},variant,{id:row.id+'2', name:row.name+' · 2'}));
+    }
+    return rows;
+}
 // This is an offline comparison with this build, not a Store availability check.
 function updates(rows){
     const candidates=rows.filter(r=>r.diff!==null&&r.diff<0&&r.source!=='снимок');
@@ -107,9 +121,10 @@ function create(redraw,io,clock,defer){
             while(i<end){
                 const row=catalog.rows[i++];
                 disk[row.id]=read(io,row);
+                if(secondIds.indexOf(row.id)>=0)disk[row.id+'2']=read(io,{id:row.id+'2',kind:'app'});
             }
             if(i<catalog.rows.length)return defer(step);
-            state.rows=evaluate(disk);
+            state.rows=observed(disk);
             state.at=clock();state.busy=false;redraw();
         }
         defer(step);

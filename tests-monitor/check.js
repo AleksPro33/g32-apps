@@ -9,7 +9,7 @@ const spec = load('kit/app-spec.json'), proc = load('procs');
 const { Canvas } = load('kit/canvas'), { theme } = load('kit/themes');
 const { Recorder, play } = load('kit/record');
 const { SampleSampler } = require('./sample');
-assert.strictEqual(spec.version, '1.0.11');
+assert.strictEqual(spec.version, '1.0.12');
 assert.strictEqual(spec.title, 'Сила ГУ');
 assert(!fs.existsSync(path.join(stage, 'sample.js')));
 assert.strictEqual(proc.parseMeminfo('MemTotal: 4000 kB'), null);

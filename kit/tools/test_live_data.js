@@ -367,7 +367,7 @@ async function main() {
     assert.ok(val('tank', { fluidLevelFuelTank: 255 }).bad, 'tank 255 = no data');
     assert.strictEqual(val('tank', { fluidLevelFuelTank: '41' }).n, 41, 'numbers as strings');
     assert.ok(Math.abs(val('gLong', { longitudinalAccelerationCentreOfGravity: 32500 + 4903 }).n - 1) < 0.001, '1 g forward');
-    assert.ok(Math.abs(val('steer', { actualValueSteeringAngleDriver: 65536 - 1000 }).n + 43.95) < 0.001, 'steering: signed');
+    assert.deepStrictEqual(val('steer', { actualValueSteeringAngleDriver: 64536 }), {n:64536,raw:true,x:false}, 'G32: unconfirmed steering scale');
     assert.strictEqual(val('running', { statusEngineRunDrive: 'MOTOR_LAEUFT' }).text, 'running');
     assert.strictEqual(val('running', { statusEngineRunDrive: 2 }).text, 'running', 'enums as numbers');
     assert.ok(val('handbrake', { statusContactHandBrake: 'SIGNAL_UNGUELTIG' }).bad, 'invalid enum = no data');
@@ -453,7 +453,7 @@ assert.strictEqual(SCR.MAX_SLOTS, 6, 'a screen holds up to 6 gauges');
 }));
     assert.strictEqual(SCR.nextLayout(SCR.LAYOUTS[SCR.LAYOUTS.length - 1].id), SCR.LAYOUTS[0].id, 'Layout goes round');
     let sc = SCR.scale('sig:rpm', null, 'rpm', null);
-    assert.ok(sc.min === 0 && sc.max === 7000 && sc.red === 6500 && sc.zones.some((z) => z.color === 'crit' && z.from === 6500), 'rpm: 0-7000, red from 6500');
+    assert.ok(sc.min === 0 && sc.max === 6000 && sc.red == null, 'G32: diesel rpm axis without a guessed redline');
     sc = SCR.scale('18:useful:Engine oil (after filter)', 'Engine oil (after filter)', '°C', null);
     assert.ok(sc.min === 40 && sc.max === 150 && sc.zones.length === 2, 'oil: 40-150, warning and red');
     sc = SCR.scale('18:useful:Engine oil (after filter)', 'Engine oil (after filter)', '°F', null);

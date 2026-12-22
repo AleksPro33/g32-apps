@@ -20,7 +20,7 @@ function summary(obd) {
     const rows = [
         { header: 'Прогрев и питание' },
         { sig: 'oil', name: 'Масло двигателя · BMW CDS' },
-        { sig: 'oil2', name: 'Сигнал впрыска · CDS2 · шкала не подтверждена' },
+        { sig: 'range', name: 'Запас хода · приборка' },
     ];
     first.forEach(key => {
         const row = obd.find(r => r.key === key);

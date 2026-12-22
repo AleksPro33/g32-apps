@@ -19,7 +19,7 @@ module.exports={
       "kind": "app",
       "name": "Ошибки",
       "source": "G32",
-      "version": "2.15.15",
+      "version": "2.15.16",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"
@@ -30,7 +30,7 @@ module.exports={
       "kind": "app",
       "name": "Параметры",
       "source": "G32",
-      "version": "1.2.25",
+      "version": "1.2.26",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"
@@ -52,7 +52,7 @@ module.exports={
       "kind": "app",
       "name": "Прогрев",
       "source": "G32",
-      "version": "1.12.17",
+      "version": "1.12.18",
       "requires": {
         "idrive7-renderd": "2.1.15"
       }
@@ -62,7 +62,7 @@ module.exports={
       "kind": "app",
       "name": "АКПП",
       "source": "G32",
-      "version": "1.8.0",
+      "version": "1.8.1",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"
@@ -86,7 +86,7 @@ module.exports={
       "kind": "app",
       "name": "Сила ГУ",
       "source": "G32",
-      "version": "1.0.11",
+      "version": "1.0.12",
       "requires": {}
     },
     {
@@ -144,7 +144,7 @@ module.exports={
       "kind": "app",
       "name": "G32 Lab",
       "source": "G32",
-      "version": "0.8.9",
+      "version": "0.8.10",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"

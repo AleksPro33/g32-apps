@@ -84,8 +84,17 @@ async function gearbox() {
     assert.deepStrictEqual(requests,pair);
     now+=60001;
     await frame();
-    assert(!has('-120') && !has('71 °C') && has('устарел'));
-    await step(pair);
+    assert(has('-120') && has('71 °C') && has('устарел') && has('Предыдущий замер') && has('1 мин назад'));
+    // Same profile, second automatic cycle. The UI keeps the completed pair,
+    // but no saved value is copied into the in-progress cycle.
+    for (const did of pair.slice(0,4)) {
+        await step([did]);
+        assert(!reader.b1.sample);
+        await frame();
+        assert(has('-120') && has('71 °C') && has('Предыдущий замер') && has('Читаем EGS'));
+    }
+    await step(['DA12']);await frame();
+    assert(has('4 из 4') && !has('Предыдущий замер'));
     assert.strictEqual(archive.rows.length,1);
     assert.deepStrictEqual(requests,pair.concat(pair));
     now+=900000;
@@ -123,7 +132,10 @@ async function gearbox() {
     assert(!reader.b1.sample && reader.b1.error && !reader.b1.replies.DA12);
     assert.strictEqual(reader.nextDue(now+900000),null);
     await frame('gszfb1-partial');
-    assert(has('NRC 31') && !has('71 °C') && !has('-120'));
+    assert(has('NRC 31') && has('71 °C') && has('-120') && has('Предыдущий замер'));
+    ctx.display.onTab(3,true);await frame();
+    assert(has('NRC 31') && has('Последняя попытка') && !has('71 °C') && !has('00 77'));
+    ctx.display.onTab(0,true);
     assert.strictEqual(archive.rows.length,2);
     replies['4140']=goodTime;
     reader.refresh();await step(['F150','413A']);
@@ -154,7 +166,14 @@ async function gearbox() {
     ctx.display.onTab(0,true);
     assert.strictEqual(reader.nextDue(now+600000),null);
     now+=1000;reader.refresh();replies[6000]='7F2231';replies.DA12='62DA120078';
-    await step(pair);await frame();assert(has('72 °C') && !has('71 °C'));
+    await frame();assert(has('Предыдущий замер') && has('71 °C'));
+    await step(pair.slice(0,4));await frame();
+    assert(has('Предыдущий замер') && has('71 °C') && !has('72 °C'));
+    ctx.display.onTab(3,true);await frame();
+    assert(has('Предыдущий замер') && has('71 °C') && !has('NRC 31'));
+    await step(['DA12']);await frame();
+    assert(has('NRC 31') && has('72 °C') && !has('71 °C') && !has('Предыдущий замер'));
+    ctx.display.onTab(0,true);await frame();assert(has('72 °C') && !has('71 °C'));
     assert.strictEqual(reader.b1.sample.oil,72);
     now+=1000;reader.refresh();replies.DA12='';
     await step(pair);await frame('gszfb1-no-oil');
@@ -197,6 +216,7 @@ async function gearbox() {
     now+=61000;
     replies.F150='62F1500F21D000';await step(['F150']);
     assert(!reader.b1.sample && reader.b1.error && reader.nextDue(now)===null);
+    await frame();assert(!reader.b1.display && !has('Предыдущий замер') && has('Нет корректного ответа F150'));
     reader.refresh();replies.F150='62F1500F2FF0';await step(['F150']);
     assert(!reader.b1 && reader.nextDue(now)===null);
     // A generation change or loss of the link during the second reply cannot persist a partial pair.

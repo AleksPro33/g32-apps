@@ -102,14 +102,14 @@ const GROUPS = [
         { id: 'pedal', name: 'Accelerator pedal', i: PEDAL, f: 'AngleAcceleratorPedal', m: 'actualValueAngleAcceleratorPedal', k: 0.025, u: '%', d: 0, lim: [-2, 102], q: true },
         { id: 'coolant', name: 'Coolant', i: CDS, f: 'statusEngineTemperature', m: 'temperatureEngineDrive', o: -48, u: '°C', d: 0, bad: [255] },
         { id: 'oil', name: 'Engine oil', i: CDS, f: 'statusEngineTemperature', m: 'temperatureEngineOilDrive', o: -48, u: '°C', d: 0, bad: [255] },
-        { id: 'oil2', name: 'Температура CDS2 · сигнал впрыска, шкала не подтверждена', i: CDS2, f: 'statusInjectionVolume', m: 'oilTemperature', o: -48, u: '°C', d: 0, bad: [255], q: true },
+        { id: 'oil2', name: 'Код масла CDS2', i: CDS2, f: 'statusInjectionVolume', m: 'oilTemperature', raw: true, bad: [255] },
         { id: 'running', name: 'Engine', i: CDS, f: 'statusEngineStatus', m: 'statusEngineRunDrive', e: { MOTOR_AUS: 'off', MOTOR_STARTET: 'starting', MOTOR_LAEUFT: 'running', 0: 'off', 1: 'starting', 2: 'running', 3: null } },
         { id: 'msa', name: 'Auto start-stop', i: CDS2, f: 'statusPushButtonMSA2', m: 'statusFunctionMSA', e: { MSA_AKTIVIERT: 'on', MSA_DEAKTIVIERT: 'off', 0: 'off', 1: 'on', 3: null } },
     ] },
     { group: 'Fuel and trip', items: [
         { id: 'tank', name: 'Fuel in the tank', i: KOMBI, f: 'statusRangeTankStatus', m: 'fluidLevelFuelTank', u: 'l', d: 0, max: 255 },
-        { id: 'tankL', name: 'Fuel tank, left half', i: KOMBI, f: 'statusRangeTankStatus', m: 'fluidLevelFuelTankLeftHand', u: 'l', d: 0, max: 255, q: true },
-        { id: 'tankR', name: 'Fuel tank, right half', i: KOMBI, f: 'statusRangeTankStatus', m: 'fluidLevelFuelTankRightHand', u: 'l', d: 0, max: 255, q: true },
+        { id: 'tankL', name: 'Бак слева · код', i: KOMBI, f: 'statusRangeTankStatus', m: 'fluidLevelFuelTankLeftHand', raw: true, max: 255 },
+        { id: 'tankR', name: 'Бак справа · код', i: KOMBI, f: 'statusRangeTankStatus', m: 'fluidLevelFuelTankRightHand', raw: true, max: 255 },
         { id: 'range', name: 'Range', i: KOMBI, f: 'statusRangeTankStatus', m: 'range', u: 'km', d: 0, max: 4095 },
         { id: 'odo', name: 'Odometer', i: KOMBI, f: 'statusRangeTankStatus', m: 'mileageKilometre', u: 'km', d: 0, max: 16777215, alt: [{ i: VI, f: 'Range' }] },
         // the fuel injection signal: taken as a counter of injected fuel; l/h = its rate x a factor learned
@@ -144,12 +144,12 @@ const GROUPS = [
         { id: 'gLat', name: 'Acceleration, sideways', i: CDS2, f: 'statusLateralAccelerationMassCenter', m: 'lateralAccelerationCentreOfGravity', k: 0.002 / G0, o: -65 / G0, u: 'g', d: 2, bad: [65535] },
         { id: 'yaw', name: 'Yaw rate', i: CDS2, f: 'statusYawVelocityVehicle', m: 'yawVelocityVehicle', k: 0.005, o: -163.84, u: '°/s', d: 1, bad: [65535], q: true },
         { id: 'roll', name: 'Roll rate', i: CDS, f: 'datenFahrdynamiksensorErweitert', m: 'wankgeschwindigkeitSchwerpunkt', k: 0.005, o: -163.84, u: '°/s', d: 1, bad: [65535], q: true },
-        { id: 'pitch', name: 'Pitch rate', i: CDS, f: 'datenFahrdynamiksensorErweitert', m: 'nickgeschwindigkeitSchwerpunkt', k: 0.005, o: -163.84, u: '°/s', d: 1, bad: [65535], q: true },
-        { id: 'steer', name: 'Steering wheel angle', i: STEER, f: 'ActualSteeringAngleDriver', m: 'actualValueSteeringAngleDriver', s16: true, k: 0.04395, u: '°', d: 0, lim: [-900, 900], q: true,
+        { id: 'pitch', name: 'Тангаж · код', i: CDS, f: 'datenFahrdynamiksensorErweitert', m: 'nickgeschwindigkeitSchwerpunkt', raw: true, bad: [65535] },
+        { id: 'steer', name: 'Положение руля · код', i: STEER, f: 'ActualSteeringAngleDriver', m: 'actualValueSteeringAngleDriver', raw: true, bad: [65535],
             alt: [{ i: STEER, f: 'actualSteeringAngleDriverNoCRC' }] },
         { id: 'handbrake', name: 'Parking brake', i: CDS, f: 'statusHandBrake', m: 'statusContactHandBrake', e: { HANDBREMSE_ANGEZOGEN: 'applied', HANDBREMSE_GELOEST: 'released', NICHT_CODIERT: null, 1: 'released', 2: 'applied', 0: null, 3: null } },
         { id: 'outside', name: 'Outside temperature', i: ENV, f: 'ExteriorTemperature', m: 'temperatureExterior', k: 0.5, o: -40, u: '°C', d: 1, bad: [255] },
-        { id: 'battery', name: '12 V battery charge', i: CDS, f: 'statusBattery2', m: 'conditionBatteryChargingCondition', u: '%', d: 0, max: 151 },
+        { id: 'battery', name: '12 V battery charge', i: CDS, f: 'statusBattery2', m: 'conditionBatteryChargingCondition', u: '%', d: 0, max: 101 },
         { id: 'oilLevel', name: 'Engine oil level', i: V2, f: 'statusOilDipstick2', m: 'fluidLevelEngineOilRelative', e: { MOTOROELSTAND_UNTER_MINIMUM: 'below minimum', MOTOROELSTAND_AM_MINIMUM: 'at minimum', MOTOROELSTAND_1_4: '1/4',
             MOTOROELSTAND_2_4: '2/4', MOTOROELSTAND_3_4: '3/4', MOTOROELSTAND_4_4: 'full', MOTOROELSTAND_5_4: 'above full', MOTOROELSTAND_UEBERFUELLT: 'overfilled', MOTOROELSTAND_OK: 'OK', SERVICEFUNKTION_AKTIV: 'measuring',
             0: 'below minimum', 1: 'at minimum', 2: '1/4', 3: '2/4', 4: '3/4', 5: 'full', 6: 'above full', 7: 'overfilled', 13: 'OK', 14: 'measuring', 15: null } },
@@ -215,6 +215,7 @@ function value(it, src, v) {
     let raw = v[src.m];
     if (typeof raw === 'string' && /^\d+$/.test(raw)) raw = Number(raw);
     if (raw === undefined || raw === null) return { bad: true };
+    if (it.id === 'battery' && (!Number.isInteger(raw) || raw < 0 || raw > 100)) return { bad: true };
     if (it.e) {
         const t = it.e[raw];
         if (t === null || (t === undefined && NO_ENUM.test(String(raw)))) return { bad: true };

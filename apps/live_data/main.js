@@ -475,7 +475,7 @@ mgu.run({
         const sigLast = {}, sigDemoLast = {}, demoSt = {}, sim = new Sim();
         const storedFlow = readJson(SIG_FILE, null);
         const flow = new SIG.Flow(storedFlow && storedFlow.source === 'OBD 5E' ? storedFlow.fuelK : null), demoFlow = new SIG.Flow(0.0036);
-        let sigVer = 0, sigDrawn = 0, sigSubs = null, sigAny = false, learnT = 0;
+        let visibleState = '', sigSubs = null, sigAny = false, learnT = 0;
         const native = () => !!(ctx.signals.hasNative && ctx.signals.hasNative());
         const sigDemo = useDemo;
         const flowNow = () => (sigDemo() ? demoFlow : flow);
@@ -499,7 +499,6 @@ mgu.run({
                 sigLast[key] = { v, t }; sigAny = true;
             }
             if (f === 'statusInjectionVolume') (demo ? demoFlow : flow).feed(v.injectionVolumeFuelEngine, t);
-            sigVer++;
         }
         // The interfaces with a field of the trip computer or the fuel scaling (TRIP_IDS and the injection counter) are
         // watched whole whenever signals are wanted, the screen hidden too: letting go of one interface's other
@@ -668,7 +667,21 @@ mgu.run({
                     try { fs.writeFileSync(SIG_FILE, JSON.stringify({ at: Date.now(), source: 'OBD 5E', fuelK: flow.k })); } catch (e) { log.warn('save signals: ' + e); }
                 }
             }
-            if (shown && sigVer !== sigDrawn) { sigDrawn = sigVer; changed(); }
+            // The widget has its own loop. Compare only what these rows actually display,
+            // including freshness transitions even when the bus goes quiet.
+            if (!shown || !ui.isVisible('MAIN')) return;
+            const pg = current();
+            if (pg.screen && !inline) {
+                const state = JSON.stringify(screenItems(pg.screen).map(x => [x.k, itemNum(x), itemText(x)]));
+                if (state !== visibleState) { visibleState = state; changed(); }
+                return;
+            }
+            if (pg.group !== 'signals' && pg.group !== 'engine') return;
+            const state = JSON.stringify(shownRows(pg).map(r => {
+                const it = pg.group === 'engine' ? SIG.ITEMS[r.sig] : r.sig;
+                return it ? [it.id, sigText(it), details() ? sigSource(it) : ''] : null;
+            }));
+            if (visibleState !== state) { visibleState = state; changed(); }
         }
         // the raw numbers of the values whose scaling is still to be checked, every minute while shown
         setInterval(() => { try { sigLogRaw(); } catch (e) { log.warn('car signals raw: ' + e); } }, 60000);
@@ -727,7 +740,7 @@ mgu.run({
         const clock = (ms) => { const d = new Date(ms); return pad2(d.getHours()) + ':' + pad2(d.getMinutes()); };
         const day = (ms) => { const d = new Date(ms); return d.getDate() + ' ' + MON[d.getMonth()]; };
         const dur = (ms) => Math.floor(ms / 3600000) + ':' + pad2(Math.floor(ms / 60000) % 60);
-        const tripLine = (tr) => tr.km.toFixed(1) + ' km, ' + tr.l.toFixed(2) + ' l' + (TRIPS.per100(tr.km, tr.l) !== null ? ' (' + TRIPS.per100(tr.km, tr.l).toFixed(1) + ' l/100 km)' : '')
+        const tripLine = (tr) => tr.km.toFixed(1) + ' km, ' + (TRIPS.hasFuel(tr) ? tr.l.toFixed(2) + ' l' : 'fuel unavailable') + (TRIPS.hasFuel(tr) && TRIPS.per100(tr.km, tr.l) !== null ? ' (' + TRIPS.per100(tr.km, tr.l).toFixed(1) + ' l/100 km)' : '')
             + ', ' + dur(tr.driveMs) + ' h driving, ' + dur(tr.idleMs) + ' h standing, fuel from ' + (tr.src || 'nothing') + (tr.noFuelMs > 60000 ? ' (none for ' + dur(tr.noFuelMs) + ' h)' : '')
             + (tr.odo0 !== null ? ', odometer ' + tr.odo0 + '-' + tr.odo1 : '') + (tr.tank0 !== null ? ', tank ' + tr.tank0 + '-' + tr.tank1 + ' l' : '');
         function tripTick() {
@@ -740,7 +753,7 @@ mgu.run({
             if (r.started) driveReset('a new trip');
             if (r.started) log.info('trip started' + (tc.cur.odo0 !== null ? ' at ' + tc.cur.odo0 + ' km' : '') + ', fuel from ' + (f.src || 'nothing yet'));
             if (r.started || r.ended || (tc.ver !== tcSaved && now - tcSavedAt > 60000)) saveTrips();
-            if (tc.ver !== tcDrawn && ui.isVisible('MAIN')) { const pg = current(); if (pg.group === 'trips' || pg.group === 'gauges') { tcDrawn = tc.ver; changed(); } }
+            if (tc.ver !== tcDrawn && ui.isVisible('MAIN')) { const pg = current(); if (pg.group === 'trips') { tcDrawn = tc.ver; changed(); } }
         }
         setInterval(() => { try { tripTick(); } catch (e) { if (tcErrs++ % 600 === 0) log.warn('trip computer (' + tcErrs + 'x): ' + (e && e.stack || e)); } }, 500);
         /** the trip computer's values as car signals (signals.js "Trip computer"): the trip going on, else the last */
@@ -914,6 +927,7 @@ mgu.run({
             if (!slot) return { empty: true };
             const x = item(slot.k, slot.fav), v = itemText(x), num = itemNum(x);
             const useful = x.useful ? x.useful.item.name : slot.fav.useful || null;
+            if (x.isSig && x.sig && x.sig.raw) return {name: x.sig.name, text: v.text || '—', n:null, u:'', d:0, dim:false, sc:null};
             const s = { name: ascii(itemName(x)), text: ascii(v.text), dim: !!v.dim, warn: !!v.warn, n: null, u: ascii(shownUnit(slot.fav.u || '')), d: 0 };
             if (!num) { s.sc = SCR.scale(slot.k, useful, s.u, ranges.get(slot.k) || null); return s; }
             const now = Date.now(), n = num.n;
@@ -1570,7 +1584,7 @@ mgu.run({
                     notes.push(src.length ? 'fuel from the ' + src.map((x) => (x === 'signal' ? 'car signal' : x)).join(' and ') : 'no fuel figure yet');
                 }
                 cv.text(fit(cv, notes.join('  ·  '), 19, 1500), 48, 232, 19, t.dim);
-                if (tr.noFuelMs > 60000) cv.text('no fuel figure for ' + dur(tr.noFuelMs) + ' h (not counted)', 1552, 88, 20, t.warn, { align: 'right' });
+                if (tr.noFuelMs > 0) cv.text('Расход известен за ' + Math.floor(100 * Math.max(0, time - tr.noFuelMs) / Math.max(1, time)) + '% времени', 1552, 88, 20, t.warn, { align: 'right' });
             }
             G.panel(cv, t, 24, 260, 1552, 252, 'Last ' + TRIPS.KEEP + ' trips');
             const cols = [{ label: 'Started', w: 240 }, { label: 'Time', w: 130, align: 'right' }, { label: 'Distance', w: 190, align: 'right' },
@@ -1656,10 +1670,13 @@ mgu.run({
             return moved;
         });
         if (ctx.onLayout) ctx.onLayout(() => changed());
+        let glideUntil = 0;
         async function render(force) {
-            // a screen of your own every frame (its gauges glide), the rest when something changed (busy: the scan's moving bar)
+            // Let moving instruments settle. Idle screens still refresh freshness, peaks and traces.
             const pg0 = current();
-            if (!force && drawn === version && !busy && !gliding && !pg0.screen && Date.now() - drawnAt < 1000 && !(pg0.group === 'hunter' && hunterTab.animated(pg0.p)) && !(sweep && pg0.unit === sweep.u)) return;
+            const clock = Date.now();
+            if (pg0.screen && !inline && (clock < drawnAt || drawn !== version || force)) glideUntil = clock + 700;
+            if (!force && drawn === version && !busy && !gliding && !(pg0.screen && !inline && clock < glideUntil) && clock >= drawnAt && clock - drawnAt < 1000 && !(pg0.group === 'hunter' && hunterTab.animated(pg0.p)) && !(sweep && pg0.unit === sweep.u)) return;
             drawnAt = Date.now();
             drawn = version;
             gliding = false;

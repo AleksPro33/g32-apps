@@ -106,6 +106,22 @@ function smooth(key, target, w) {
     if (Math.abs(target - s.x) < 1e-6 * (Math.abs(target) + 1) && Math.abs(s.v) < 1e-4) s.x = target;
     return s.x;
 }
+// A list stops drawing when settled. Do not count the idle time as animation
+// time on the first input. A shorter list must never scroll past its last row.
+function scrollPosition(key, list) {
+    const s = springs.get(key), now = Date.now();
+    if (s && (s.x > list.max || s.x < 0)) springs.delete(key);
+    else if (s && (now < s.t || (now - s.t > 50 && Math.abs(s.v) < 1e-4))) {
+        s.t = now - 16;
+        s.v = 0;
+    } else if (s && now - s.t > 100) s.t = now - 100; // keep moving even on slow displays
+    const y = clamp(smooth(key, list.y, 22), 0, list.max);
+    if (Math.abs(y - list.y) >= 0.1) return y;
+    const settled = springs.get(key);
+    settled.x = list.y;
+    settled.v = 0;
+    return list.y;
+}
 /**
  * A readout that changes at most every `ms` (default 200 = 5 times a second, like the OEM
  * cluster's speed): the value of `key` sampled then and held in between. At 60 fps a number
@@ -718,6 +734,12 @@ function tabWidths(cv, names, size, opt, min, pad, room, pad0) {
     const p = Math.max(pad0, Math.min(pad, (room - tw.reduce((a, b) => a + b, 0)) / Math.max(1, names.length)));
     return tw.map((w) => w + p);
 }
+// Reserve the widest status in advance, so labels and touch targets stay put.
+function badgeWidth(cv, b, h, size, opt) {
+    const width = cv.textWidth(b.text, size, opt);
+    const reserve = b.reserveText ? cv.textWidth(nameCase(b.reserveText), size, opt) : 0;
+    return Math.max(h * 3.5, Math.max(width, reserve) + h);
+}
 function frame(cv, t, tabs, sel, badges) {
     badges = (badges || []).filter(Boolean).map((b) => Object.assign({}, b, { text: nameCase(b.text) }));
     if (cv.chrome) { cv.chrome.tabs = { tabs: tabs || [], sel, badges }; return; }
@@ -728,7 +750,7 @@ function frame(cv, t, tabs, sel, badges) {
     const opt = Object.assign({ align: 'center' }, LABEL);
     const live = badges;
     const labels = (tabs || []).map((n) => labelText(n));
-    const badgesW = live.reduce((a, b) => a + Math.max(24 * 3.5, cv.textWidth(b.text, 18, opt) + 24) + 24 * 0.4, 0);
+    const badgesW = live.reduce((a, b) => a + badgeWidth(cv, b, 24, 18, opt) + 24 * 0.4, 0);
     const widths = tabWidths(cv, labels, 22, opt, 150, 48, W - 32 - badgesW, 20);
     let x = 16;
     cv.tabRects = [];
@@ -748,7 +770,7 @@ function badgeRow(cv, t, xr, y, h, size, badges) {
     const opt = Object.assign({ align: 'center' }, LABEL);
     let bx = xr;
     badges.forEach((b) => {
-        const bw = Math.max(h * 3.5, cv.textWidth(b.text, size, opt) + h), c = t[b.color] || b.color || t.warn;
+        const bw = badgeWidth(cv, b, h, size, opt), c = t[b.color] || b.color || t.warn;
         cv.roundRect(bx - bw, y, bw, h, Math.min(6, h * 0.2), withAlpha(c, 0.2));
         cv.text(b.text, bx - bw / 2, y + h / 2 + size * 0.36, size, c, opt);
         bx -= bw + h * 0.4;
@@ -798,11 +820,12 @@ function headerCompact(cv, t, x, y, w, h, title, tabs, sel, badges) {
     const bopt = opt;
     const names = (tabs || []).map((n) => labelText(n));
     const bh = 30, bsize = 17;
-    const bws = (badges || []).map((b) => Math.max(bh * 3.5, cv.textWidth(b.text, bsize, bopt) + bh));
+    const bws = (badges || []).map((b) => badgeWidth(cv, b, bh, bsize, bopt));
     const badgesW = bws.reduce((a, b) => a + b + bh * 0.4, 0);
     const tsize = 32, titleW = title ? cv.textWidth(title, tsize) : 0;
     const room = w - 20 - (badgesW ? badgesW + 12 : 0);
-    const tw = tabWidths(cv, names, 21, opt, 132, 44, room - 20, 20);
+    // Leave one pixel for fractional font metrics in a fixed strip.
+    const tw = tabWidths(cv, names, 21, opt, 132, 44, room - 20 - ((badges || []).some(b => b.reserveText) ? 1 : 0), 20);
     const tabsW = tw.reduce((a, b) => a + b, 0);
     // the tabs start 20 px in: the name shows only where every tab still fits after it (else the last tab, Settings, drops)
     const showTitle = title && 20 + titleW + 32 + tabsW <= room;
@@ -1016,5 +1039,5 @@ function stripes(cv, t, x, y, w) {
 module.exports = {
     BAR_H, TOP, BOTTOM, pageBottom, MARGIN, toMargin, frame, header, layer, onLayerDrop, panel, segBar, radial, needle, ring, bar, stat, readout,
     shiftLights, gear, chart, table, pill, tyres, gmeter, menuBar, stripes, button, segment, chip, nameCase, picked, halo, glyph, onColour, onConfirm, smooth, hold, niceStep,
-    fmt, isNum, clamp, mix, zoneColor, withAlpha, ramp,
+    fmt, isNum, clamp, mix, zoneColor, withAlpha, ramp, scrollPosition,
 };

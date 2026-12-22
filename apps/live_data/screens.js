@@ -30,8 +30,8 @@ const KINDS = { dial: 'dial', bar: 'bar', num: 'number' };
 
 // [layout, car signals in its order] (signals.js ids)
 const DEFAULTS = [
-    ['bar3', ['rpm', 'oil', 'coolant', 'boost']],
-    ['dial3', ['flow', 'tcAvg', 'tcKm', 'tcCost']],
+    ['bar3', ['rpm', 'oil', 'coolant', 'gear']],
+    ['nums4', ['tank', 'range', 'battery', 'outside']],
 ];
 
 const layout = (id) => LAYOUTS.find((l) => l.id === id) || LAYOUTS[0];
@@ -39,7 +39,7 @@ const nextLayout = (id) => LAYOUTS[(LAYOUTS.indexOf(layout(id)) + 1) % LAYOUTS.l
 
 /* ---------- scales: [min, max, { warn, red (zones from there), div (dial numbers / div), grow }] ---------- */
 const OIL = [40, 150, { warn: 130, red: 140 }], COOLANT = [40, 130, { warn: 112, red: 120 }];
-const RPM = [0, 7000, { red: 6500, div: 1000 }];        // B58: limiter at about 7000 rpm
+const RPM = [0, 6000, { div: 1000 }]; // G32 B57 display range, no assumed limiter after tuning
 // torque, power and the tank start at a B58's and grow with what the car shows (a V8: 750 Nm, 460 kW, 68-83 l)
 const TQ = [0, 600, { grow: true }], KW = [0, 300, { grow: true }], TANK = [0, 59, { grow: true }];
 const BY_SIGNAL = {

@@ -412,7 +412,7 @@ class Display {
         // one row of places for the knob: the header's tabs, the page's buttons and rows, the bar
         const ring = this._ring();
         let i = ring.findIndex((p) => p.k === this.focusKey);
-        if (d && i >= 0 && ring[i].scroll && this._scrollBy(d * 70)) return;
+        if (d && i >= 0 && ring[i].scroll && this._scrollBy(d * 70, d)) return;
         if (d && ring.length) {
             // the first turn lands on the page shown (or the first place there is)
             const sel = this._tabList().sel;
@@ -428,9 +428,10 @@ class Display {
         }
     }
     /** A scrolling page (ctx.onScroll) moved by dy logical px; false when it was at its end already. */
-    _scrollBy(dy) {
+    _scrollBy(dy, steps) {
         let moved = false;
-        try { moved = !!this.onScroll(dy); } catch (e) { this.log.error('scroll', e); }
+        // A row-based list may use the actual knob detents. Touch still uses pixels.
+        try { moved = !!this.onScroll(dy, steps); } catch (e) { this.log.error('scroll', e); }
         if (moved) this.tickHandlers.forEach((fn) => fn());
         return moved;
     }

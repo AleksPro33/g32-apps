@@ -733,7 +733,7 @@ mgu.run({
             const end = p.y + p.h - 12;                  // the list's last row ends 12 over the panel's bottom
             s.max = Math.max(0, top + bottom - end);
             s.y = G.clamp(s.y, 0, s.max);
-            const sy = G.smooth('dtcScroll:' + key, s.y, 22);
+            const sy = G.scrollPosition('dtcScroll:' + key, s);
             if (sy !== s.y) gliding = true;
             cv.clip(p.x, clipTop, p.w, p.y + p.h - 4 - clipTop);
             draw(sy, clipTop, p.y + p.h - 4);

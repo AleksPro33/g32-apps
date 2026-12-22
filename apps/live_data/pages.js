@@ -39,7 +39,7 @@ function listPanel(cv, t, G, fit, o) {
         const s = o.scroll;
         s.max = Math.max(0, rows.length * ROW_H - 3 - (bottom - TOP));
         s.y = G.clamp(s.y, 0, s.max);
-        sy = G.smooth('liveData:' + o.key, s.y, 22);
+        sy = G.scrollPosition('liveData:' + o.key, s);
         gliding = sy !== s.y;
         cv.clip(p.x, clipTop, p.w, p.y + p.h - 4 - clipTop);
     }

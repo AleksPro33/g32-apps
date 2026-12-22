@@ -12,7 +12,7 @@
       "description": "Прогрев масла, антифриза и АКПП, охлаждение турбины и история поездок"
     }
   },
-  "version": "1.12.17",
+  "version": "1.12.18",
   "vendor": "custom",
   "loggingId": "OA9A",
   "iconGlyph": "temp",
@@ -204,6 +204,16 @@
         60,
         70,
         80
+      ]
+    },
+    {
+      "key": "egsProfile",
+      "label": "Профиль EGS для DA12",
+      "type": "choice",
+      "default": "0F21D0",
+      "options": [
+        ["0F21D0", "G32 · GSZFB1 (0F21D0)"],
+        ["off", "Без DA12"]
       ]
     },
     {

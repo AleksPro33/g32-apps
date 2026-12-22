@@ -71,13 +71,13 @@ class Reader {
     }
 
     identify(id, mode) {
-        const archive = this.b1 && this.b1.archive;
+        const previous = this.isB1 && this.b1;
         this.reset();
         this.sgbd = id;
         this.checked = true;
         if (this.isB1) {
-            this.b1 = new Cycle(archive || new Archive(this.ctx.dataDir),Date.now(),
-                mode || (this.autoB1 ? 'auto' : 'idle'));
+            this.b1 = new Cycle(previous ? previous.archive : new Archive(this.ctx.dataDir), Date.now(),
+                mode || (this.autoB1 ? 'auto' : 'idle'), previous && previous.display);
             return;
         }
         if (!this.supported) return;

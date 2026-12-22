@@ -9,7 +9,6 @@ const C = require('./catalog');
 const E = require('./egs');
 const Reader = require('./reader');
 const B1View = require('./b1-view');
-const { PERIOD } = require('./b1-history');
 const B1Tabs = ['Адаптации','Графики','История','Ответы EGS'];
 const DEMO = require('./demo');
 
@@ -152,9 +151,9 @@ mgu.run({
         wanted();
         reader.init().catch((e) => log.warn('EGS diagnostic link: ' + e));
 
-        function subtitle(cv, t, left, right) {
+        function subtitle(cv, t, left, right, color) {
             cv.text(left, 26, 76, 24, t.text, { font: 'bold' });
-            if (right) cv.text(right, 1574, 76, 19, t.dim, { align: 'right' });
+            if (right) cv.text(right, 1574, 76, 19, color || t.dim, { align: 'right' });
         }
         /** A dim note after the page's title head (the data's age, or the bar's hint where the HMI has the bar), cut at x end. */
         function afterHead(cv, t, head, note, end) {
@@ -542,28 +541,28 @@ mgu.run({
             const cycle=reader.b1, archive=cycle.archive, now=Date.now();
             const online=reader.diag && reader.diag.available && reader.visible;
             const pending=!!reader.b1Request || reader.current==='F150';
-            const busy=pending || !!cycle.plan.length, s=cycle.sample;
-            const fresh=online && !pending && s && now>=s.at && now-s.at<PERIOD;
-            const count=Object.keys(cycle.replies).filter(k=>cycle.replies[k].ok).length;
+            const {busy, sample:s, fresh, replies:r}=cycle.presentation(now,pending,online,page===3);
+            const count=Object.keys(r).filter(k=>r[k].ok).length;
             const label=!online?'Нет связи':busy?'Читаем EGS':cycle.error?'Опрос остановлен':
                 fresh?'Получено '+count+' из 4':s?'Замер устарел':'Ручной режим';
             G.frame(cv,t,B1Tabs,page,[{text:'GSZFB1   ·   0F21D0',color:BLUE},
                 {text:label,color:fresh?(count===4&&!s.mismatch?TEAL:t.warn):cycle.error||!online?t.warn:t.dim}]);
             view.fahr=fahr();
             if (page===1 || page===2) return B1View.draw(cv,t,page,archive,view);
-            const r=pending?{}:cycle.replies, rows=[r['6000'],r.DA12,r['413A'],r['4140']];
-            subtitle(cv,t,page?'Ответы EGS   /   Последний цикл':'Адаптации муфт A–E',
-                s&&!pending?'Замер   '+B1View.stamp(s.at):'Только чтение');
+            const rows=[r['6000'],r.DA12,r['413A'],r['4140']];
+            const stamp=s ? (fresh?'Замер   ':'Предыдущий замер   ')+B1View.stamp(s.at)+'   ·   '+age(s) :
+                cycle.error?'Последняя попытка':'Только чтение';
+            subtitle(cv,t,page?'Ответы EGS':'Адаптации муфт A–E',stamp,s&&!fresh?t.warn:t.dim);
             const txt = (s,x,y,size,color,align) => cv.text(s,x,y,size,color||t.text,{align:align||'left'});
             const error = r => r ? r.error : busy?'Ожидание':'Нет запроса';
             if (!page) {
-                oilPanel(cv,t,fresh?s:null);
+                oilPanel(cv,t,s);
                 G.panel(cv,t,534,99,1042,301,'Поправки наполнения');
                 PACKS.forEach((s,i)=>txt(s,917+i*144,201,25,BLUE,'center'));
                 ['Давление, мбар','Быстрое наполнение, мс'].forEach((title,i)=>{
                     const y=267+i*77;
                     txt(title,559,y,23,t.dim);
-                    PACKS.forEach((_,j)=>txt(fresh?signed((i?s.time:s.pressure)[j]):'—',917+j*144,y,32,i?TEAL:BLUE,'center'));
+                    PACKS.forEach((_,j)=>txt(s?signed((i?s.time:s.pressure)[j]):'—',917+j*144,y,32,i?TEAL:BLUE,'center'));
                 });
             } else {
                 G.panel(cv,t,24,99,1552,301,'Данные после заголовка ответа 62');

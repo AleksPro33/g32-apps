@@ -3,7 +3,7 @@
  * gearbox.js - the gearbox oil temperature for Warm-Up (issue #164), from the first source that has it:
  *
  *   1. the gearbox unit (EGS, 0x18), read only (kit/readonly-diag): 22 6000 (ZF 8HP, deg C + 40, read on a G22),
- *      else 22 DA12 (deg C + 48, not confirmed on a car: only once it has moved)
+ *      else 22 DA12 (two bytes on the selected GSZFB1 profile, accepted only once it has moved)
  *   2. the car's BasicDataSet signal, valueTemperatureTransmissionOil (deg C + 48, 255 = none): only once it has
  *      moved, as some cars leave it at one number
  *
@@ -16,8 +16,9 @@
  */
 const { ReadOnlyDiag } = require('./kit/readonly-diag');
 
+const B1 = require('./kit/gszfb1');
 const EGS = 0x18, POLL_MS = 5000, SLOW_MS = 30000, FRESH_MS = 20000;
-const DIDS = [{ did: 0x6000, offset: -40, sure: true }, { did: 0xDA12, offset: -48, sure: false }];
+const DIDS = [{ did: 0x6000, sure: true }, { did: 0xDA12, sure: false }];
 const ABSENT = [0x11, 0x12, 0x31];         // NRCs that mean "this unit has no such identifier"
 const MIN = -40, MAX = 160, MOVE = 1;
 
@@ -62,11 +63,19 @@ class Gearbox {
     stop() { this.stopped = true; clearTimeout(this.timer); this.timer = null; }
 
     temp() { const s = this._pick(); return s ? s.v : null; }
+    label() {
+        const s = this._pick();
+        return !s ? 'нет данных' : s.did ? 'EGS ' + s.did.toString(16).toUpperCase() : 'BasicDataSet';
+    }
     source() { const s = this._pick(); return s ? s.name : null; }
 
     _pick() {
         const now = Date.now();
-        for (const e of this.egs) { const v = e.val.get(now); if (v !== null) return { v, name: 'EGS' }; }
+        for (const e of this.egs) {
+            if (e.did === 0xDA12 && (!this.ctx.settings || this.ctx.settings.get('egsProfile') !== B1.index)) continue;
+            const v = e.val.get(now);
+            if (v !== null) return { v, name: 'EGS', did: e.did };
+        }
         const v = this.sig.get(now);
         return v !== null ? { v, name: 'signal' } : null;
     }
@@ -76,8 +85,10 @@ class Gearbox {
     async _poll() {
         clearTimeout(this.timer); this.timer = null;
         if (this.stopped) return;
-        const ask = this.egs.filter((e) => !e.gone);
-        if (!ask.length) { this.log.info('gearbox: the gearbox unit has no oil temperature identifier: the signal only'); return; }
+        // Profile chosen for this G32 build. No additional identification requests.
+        const b1 = this.ctx.settings && this.ctx.settings.get('egsProfile') === B1.index;
+        const ask = this.egs.filter((e) => !e.gone && (e.did !== 0xDA12 || b1));
+        if (!ask.length) { this._once('absent', 'gearbox: no enabled EGS source'); this._next(SLOW_MS); return; }
         if (!this.visible()) { this._next(POLL_MS); return; }
         // this module paces itself (SLOW_MS): the link's own "skip a silent unit" must not lock the unit out
         if (this.link.wake) this.link.wake(EGS);
@@ -97,8 +108,9 @@ class Gearbox {
         this.failed = 0;
         if (r && r[0] === 0x62 && r.length >= 4 && ((r[1] << 8) | r[2]) === e.did) {
             this.silent = 0;
-            e.val.put(r[3] + e.offset, now);
-            this._once('egs' + e.did, 'gearbox: EGS ' + e.did.toString(16).toUpperCase() + ' -> ' + (r[3] + e.offset) + ' deg C');
+            const reply = B1.decode(e.did.toString(16).toUpperCase(), r);
+            e.val.put(reply.ok ? reply.values[0] : null, now);
+            if (reply.ok) this._once('egs' + e.did, 'gearbox: EGS ' + e.did.toString(16).toUpperCase() + ' -> ' + reply.values[0] + ' deg C');
             this._next(POLL_MS);
         } else if (r && r[0] === 0x7F) {
             this.silent = 0;

@@ -22,14 +22,18 @@ Date.now = () => wall;
 
 let app = null, car = null;
 class FakeCar {
-    constructor() { car = this; this.d = {}; }
+    constructor(ctx) {
+        car = this; this.d = {};
+        const h = this.events = {statusEngineTemperature(){},statusEngineSpeed2(){},statusCarSpeed2(){},statusActualValueTorque2(){}};
+        ctx.signals.watch('test', '1', h, ctx.log);
+    }
     onSample(fn) { this.fn = fn; }
     data() { return this.d; }
     setRedline() {}   // the demo drive's rpm (engine.js profile)
 }
 // the gearbox oil (gearbox.js): set by hand here (gearC = null: the car has none); gearbox.js is tested on its own below
 let gearC = null;
-class FakeGearbox { start() { return this; } temp() { return gearC; } source() { return gearC === null ? null : 'EGS'; } }
+class FakeGearbox { label() { return 'EGS 6000'; } start() { return this; } temp() { return gearC; } source() { return gearC === null ? null : 'EGS'; } }
 const stubs = { './kit/mgu': { run(a) { app = a; } }, './kit/car': FakeCar, './gearbox': { Gearbox: FakeGearbox } };
 const load = Module._load;
 Module._load = function (req, parent, isMain) {
@@ -49,7 +53,7 @@ async function start(saved) {
     Object.assign(S, saved || {});
     let texts = [], frame = null;
     await app.start({
-        ui: { image: async () => {}, isVisible: () => true, onVisible: (fn) => { visible = fn; }, onClick: (b, fn) => { clicks[b] = fn; } }, signals: extra.signals, settings: { get: (k) => S[k], set: (k, v) => { S[k] = v; }, onChange() {} }, onTab: (fn) => { tab = fn; }, spec: SPEC,
+        ui: { image: async () => {}, isVisible: () => true, onVisible: (fn) => { visible = fn; }, onClick: (b, fn) => { clicks[b] = fn; } }, signals: extra.signals || {watch:async () => ({})}, settings: { get: (k) => S[k], set: (k, v) => { S[k] = v; }, onChange() {} }, onTab: (fn) => { tab = fn; }, spec: SPEC,
         widget: { loop: (fps, fn) => { widgetDraw = fn; }, onChange() {}, set: (id, k, v) => { cells[k] = v; } }, log: { info() {}, warn() {} },
         dataDir: fs.mkdtempSync(path.join(require('os').tmpdir(), 'warmup-')),   // engine.js keeps its profile here
         theme: () => themes.theme('m_tricolour'), loop: (name, fps, fn) => { frame = fn; },
@@ -64,7 +68,13 @@ async function start(saved) {
 }
 /** s seconds of samples 100 ms apart, both clocks running */
 function drive(d, s) {
-    for (let i = 0; i < s * 10; i++) { mono += 100; wall += 100; car.d = d; car.fn(d, wall); }
+    for (let i = 0; i < s * 10; i++) { mono += 100; wall += 100; car.d = d;
+        const h = car.events;
+        h.statusEngineTemperature({temperatureEngineOilDrive:d.oil+48,temperatureEngineDrive:d.coolant+48});
+        h.statusEngineSpeed2({actualValueRPMEngineCrankshaft:d.rpm*4});
+        h.statusCarSpeed2({speedVehicleCentreOfGravity:d.speed});
+        h.statusActualValueTorque2({actualValueTorqueCrankshaft:d.torque*2+2047});
+        car.fn(d, wall); }
 }
 const HARD = { rpm: 5000, torque: 300, oil: 95, coolant: 90, speed: 120 };
 const GENTLE = { rpm: 1500, torque: 50, oil: 95, coolant: 90, speed: 50 };
@@ -77,18 +87,18 @@ const checks = [
         drive(GENTLE, 1);
         const t = await render();
         const i = t.indexOf('Cool-down left');
-        assert(i >= 0 && t.indexOf('Turbo cool-down') >= 0, 'cooling down: ' + t.join(' | '));
+        assert(i >= 0 && t.indexOf('Охлаждение · расчёт') >= 0, 'cooling down: ' + t.join(' | '));
         assert.strictEqual(t[i + 1], '79', 'cool-down left after 11 s gentle of 90 s');
     }],
     ['"cooled" clears 20 s on after the clock jumps back', async () => {
         await start();
         drive(HARD, 20);
         drive(GENTLE, 91);                        // cooled
-        assert((await render()).indexOf('Cooled - OK to switch off') >= 0);
+        assert((await render()).indexOf('Расчётное время истекло') >= 0);
         wall -= 3 * 3600000;
         drive(GENTLE, 25);
         const t = await render();
-        assert(t.indexOf('Cooled - OK to switch off') < 0 && t.indexOf('Ready') >= 0, 'all clear: ' + t.join(' | '));
+        assert(t.indexOf('Расчётное время истекло') < 0 && t.indexOf('Нет свежих данных АКПП') >= 0, 'all clear: ' + t.join(' | '));
     }],
     ['"cooled" stays its 20 s after the clock jumps ahead', async () => {
         await start();
@@ -96,30 +106,30 @@ const checks = [
         drive(GENTLE, 91);                        // cooled
         wall += 3 * 3600000;
         drive(GENTLE, 5);
-        assert((await render()).indexOf('Cooled - OK to switch off') >= 0, 'still cooled 5 s on');
+        assert((await render()).indexOf('Расчётное время истекло') >= 0, 'still cooled 5 s on');
         drive(GENTLE, 20);
         const t = await render();
-        assert(t.indexOf('Cooled - OK to switch off') < 0 && t.indexOf('Ready') >= 0, 'all clear: ' + t.join(' | '));
+        assert(t.indexOf('Расчётное время истекло') < 0 && t.indexOf('Нет свежих данных АКПП') >= 0, 'all clear: ' + t.join(' | '));
     }],
     ['gearbox oil: a third gauge, its own "ready in", and READY waits for it', async () => {
         gearC = 35;
         await start();
         drive(GENTLE, 5);                         // oil 95: warm
         // the status line: the text just before the first "ready in" row
-        const status = (t) => t[t.findIndex((x) => / READY IN$/i.test(x)) - 1];
+        const status = (t) => t[t.indexOf('Масло · оценка') - 1];
         let t = await render();
-        assert(t.indexOf('Gearbox ready in') >= 0 && t.indexOf('Gearbox') >= 0, 'gearbox row and trend: ' + t.join(' | '));
+        assert(t.indexOf('АКПП · оценка') >= 0 && t.indexOf('АКПП') >= 0, 'gearbox row and trend: ' + t.join(' | '));
         assert.strictEqual(status(t), 'Gearbox warming up', 'oil warm, gearbox cold');
         gearC = 65;
         drive(GENTLE, 5);
         t = await render();
-        assert.strictEqual(status(t), 'Ready', 'both warm');
-        gearC = 130;
+        assert.strictEqual(status(t), 'Температуры в диапазоне', 'both warm');
+        gearC = 130; mono += 100;
         t = await render();
         assert.strictEqual(status(t), 'Gearbox hot - ease off', 'gearbox hot');
-        gearC = null;
+        gearC = null; mono += 100;
         t = await render();
-        assert(t.indexOf('Gearbox ready in') < 0 && t.indexOf('Coolant ready in') >= 0 && status(t) === 'Ready', 'no gearbox: as before: ' + t.join(' | '));
+        assert(t.indexOf('АКПП · оценка') >= 0 && t.indexOf('АКПП') >= 0 && t[t.indexOf('АКПП · оценка') + 2] === '--' && status(t) === 'Нет свежих данных АКПП', 'no gearbox: as before: ' + t.join(' | '));
     }],
     ['Drives tab: each drive, its lowest and highest temperatures (issue #235)', async () => {
         gearC = null;
@@ -223,14 +233,14 @@ const checks = [
         drive({ rpm: 1500, torque: 50, oil: 45, coolant: 70, speed: 40 }, 5);
         await tab(1);
         let t = await render();
-        assert(t.indexOf('Not yet') >= 0 && t.some((x) => /^The engine oil and coolant are still cold/.test(x)), 'cold: NOT YET and why: ' + t.join(' | '));
+        assert(t.indexOf('Not yet') >= 0 && t.some((x) => /^Ниже порога прогрева/.test(x)), 'cold: NOT YET and why: ' + t.join(' | '));
         // six cards (their titles are drawn as panel headers): the two temperatures, and four the stub car does not send
         assert(t.filter((x) => x === 'Cold').length === 2 && t.filter((x) => x === 'No data').length === 4, 'the cards: ' + t.join(' | '));
-        assert(t.some((x) => /^READY IN ABOUT \d+ MIN$/i.test(x)), 'ready in about: ' + t.join(' | '));
+        assert(t.some((x) => /^Прогноз до порога ~\d+ MIN$/i.test(x)), 'ready in about: ' + t.join(' | '));
         drive(HARD, 20); drive(GENTLE, 5);
         t = await render();
-        assert(t.indexOf('Ready') >= 0 && t.indexOf('After a hard drive') >= 0, 'warm, and the cool-down after the pull: ' + t.join(' | '));
-        assert(t.indexOf('s of gentle driving before switching off') >= 0, 'the countdown in words');
+        assert(t.indexOf('Нет данных') >= 0 && t.indexOf('Охлаждение · расчёт') >= 0, 'warm, and the cool-down after the pull: ' + t.join(' | '));
+        assert(t.indexOf('с по расчёту') >= 0, 'the countdown in words');
     }],
     ['home-screen widget: the big picture and the small one\'s text lines', async () => {
         gearC = null;
@@ -243,7 +253,7 @@ const checks = [
         widgetDraw({ spawnId: 2, big: false });
         assert.strictEqual(cells.Title, 'Warm-Up');
         assert(/^WARMING UP  oil 65°C$/i.test(cells.TextRecordings), 'small: state and oil: ' + cells.TextRecordings);
-        assert(/^ready in ~\d+ min$/.test(cells.TextCam), 'small: ready in: ' + cells.TextCam);
+        assert(/^масло ~\d+ min$/.test(cells.TextCam), 'small: ready in: ' + cells.TextCam);
         assert(cells.ProgressbarVisible === true && cells.Progress > 0 && cells.Progress < 1, 'small: the bar part way: ' + cells.Progress);
         assert.strictEqual(cells.TimeElapsed, 'Coolant 75°C');
     }],
@@ -264,9 +274,9 @@ const checks = [
         assert.strictEqual(g.temp(), 72); assert.strictEqual(g.source(), 'EGS');
         // no 6000: DA12, counted once it moved; the signal meanwhile
         asked = [];
-        const h = new Gearbox({}, quiet, () => true);
+        const h = new Gearbox({settings:{get:()=> "0F21D0"}}, quiet, () => true);
         let raw = 48 + 50;
-        h.link = { read: async (a, did) => { asked.push(did); return did === 0xDA12 ? [0x62, 0xDA, 0x12, raw] : [0x7F, 0x22, 0x31]; } };
+        h.link = { read: async (a, did) => { asked.push(did); return did === 0xDA12 ? [0x62, 0xDA, 0x12, 0, raw] : [0x7F, 0x22, 0x31]; } };
         await h._poll(); await h._poll();
         assert.deepStrictEqual(asked, [0x6000, 0xDA12], '6000 refused as missing: DA12 next');
         assert.strictEqual(h.temp(), null, 'DA12 not moved yet');
