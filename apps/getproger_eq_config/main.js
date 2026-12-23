@@ -23,10 +23,11 @@ mgu.run({ start(ctx) {
         Pictures.quietPress(ctx.display);
     }
     const audio = new Audio(ctx.signals, log), legacy = new Storage(ctx.dataDir, log);
-    let profiles, memory, toneMemory, history;
+    let profiles, memory, partialMemory, toneMemory, history;
     try { history = new BMW.History(ctx.dataDir); } catch (e) { log.warn(String(e)); }
     try { toneMemory = new Studio.Memory(ctx.dataDir, true); } catch (e) { log.warn(String(e)); }
     try { memory = new Studio.Memory(ctx.dataDir); } catch (e) { log.warn(String(e)); }
+    try { partialMemory = new Studio.Memory(ctx.dataDir,'partial'); } catch (e) { log.warn(String(e)); }
     try { profiles = new ProfileStore(ctx.dataDir); } catch (e) { log.warn(String(e)); }
     const bindings = Object.assign({}, Observed.bindings(), legacy.state.bindings);
     // A previous manual EQ mapping must never send a normalized value to the profile selector.
@@ -38,7 +39,12 @@ mgu.run({ start(ctx) {
         bmw:null, bmwLayout:false, switching:null, previous:null, history:!!history, undoUntil:0,
         reading: false, note: '', error: false, blocking: !!legacy.error || conflict};
     if (s.audioType === 'stereo') s.tab = 'Scene';
-    let loop, stamp = null, last = null, serial = 0, drag = null, eventTimer, panic = false;
+    let loop, stamp = null, last = null, serial = 0, drag = null, eventTimer, panic = false, refreshing;
+    let steps = [];
+    const bank = () => Studio.quickMode(s.ticks)==='tone' ? partialMemory : memory;
+    const profileId = () => s.bmw ? s.bmw.id : null;
+    const undoMatches = u => u && profileId() === u.profile &&
+        Object.keys(u.after).every(id => s.current[id] === u.after[id]);
     const visible = () => ui.isVisible('MAIN') && (!ui.hasFocus || ui.hasFocus('MAIN')) &&
         !panic && !(ctx.display && ctx.display.sheet);
     const kick = () => { if (loop) loop.kick(); };
@@ -48,10 +54,12 @@ mgu.run({ start(ctx) {
     const age = () => stamp === null ? Infinity : Date.now() - stamp;
     const fresh = () => age() >= 0 && age() < EXPIRE;
     const editable = () => !s.diag && visible() && fresh() && !s.writing && !s.blocking;
-    function discard() {
-        s.draft = {}; s.base = {}; s.arm = null; s.editing = null; drag = null;
+    function discard(keepSelection) {
+        s.draft = {}; s.base = {}; s.arm = null; drag = null;
+        if (!keepSelection) s.editing = null;
     }
     function invalidate() {
+        steps = [];
         s.bmw=null; s.previous=null;
         stamp = null; s.current = {}; s.ticks = {}; s.surroundReason = ''; discard();
     }
@@ -92,13 +100,20 @@ mgu.run({ start(ctx) {
         if(BMW.valid(s.confirmed) && (!s.bmw || s.bmw.id!==s.confirmed))note('');
         s.previous=s.bmw && history ? history.previous(s.bmw.id) : null;
         stamp = started; s.current = current; s.ticks = ticks;
+        const storage = bank();
+        s.slots = storage && storage.slots;
+        if (!s.writing && s.undo && !undoMatches(s.undo)) s.undo = null;
     }
     async function read(epoch) {
         const started = Date.now(), shot = await audio.snapshot();
         if (epoch === serial && visible()) accept(shot, started);
     }
-    async function refresh(manual) {
-        if (s.diag || !visible() || s.reading || s.writing) return;
+    function refresh(manual) {
+        if (s.diag || !visible() || s.reading || s.writing || drag || s.stepId) return;
+        refreshing = refreshNow(manual);
+        return refreshing;
+    }
+    async function refreshNow(manual) {
         s.reading = true; last = Date.now();
         const epoch = serial;
         try {
@@ -108,7 +123,7 @@ mgu.run({ start(ctx) {
             if (epoch !== serial || !visible()) return;
             accept(shot, started);
             if (Object.keys(s.base).some((k) => s.current[k] !== s.base[k])) {
-                discard(); note('Настройки BMW изменились. Черновик отменён', true);
+                discard(); note('Настройки BMW изменились. Выбор отменён', true);
             } else if (manual || s.note === 'Нет свежих данных аудиосистемы' || s.note === 'Показания устарели') note('');
         } catch (e) {
             if (epoch === serial) {
@@ -125,76 +140,85 @@ mgu.run({ start(ctx) {
             Math.max(-2, Math.min(2, Math.round(value))) : M.tick(value);
         note('');
     }
-    function stage(values) {
-        if (!editable() || !values || !Studio.available({values}, s.ticks)) return;
-        s.arm = null; s.editing = null;
-        if (values.surround===false && !('surroundLevel' in values)) {
-            delete s.draft.surroundLevel; delete s.base.surroundLevel;
-        }
+    function commit(values, recallMode) {
+        if (!editable() || drag || !values || !Studio.available({values}, s.ticks)) return;
+        discard();
         Object.keys(values).forEach(id => setValue(id, values[id]));
+        return apply({recallMode});
     }
     function legacyProfile(name) {
         if (!profiles || !names.includes(name)) return;
         const p = profiles.get(name), values = {};
         EQ.forEach(id => { values[id] = M.value(p,id); });
-        stage(values);
+        return commit(values);
     }
-    function save(key) {
-        if (s.reading || !editable() || !memory || !/^[123]$/.test(key) || !Studio.full(s.ticks)) return;
-        const mix = Object.assign({},s.ticks,s.draft);
-        if (s.slots[key] && (!s.arm || s.arm.key!==key || Date.now()>s.arm.until ||
+    function save(key, mode, confirmation) {
+        const storage = bank();
+        if (s.tab!=='Memory' || drag || s.reading || !editable() || !storage || !/^[123]$/.test(key) ||
+            !mode || mode!==Studio.quickMode(s.ticks)) return;
+        const mix = s.ticks;
+        if (s.slots[key] && (!s.arm || s.arm!==confirmation || s.arm.key!==key || Date.now()>s.arm.until ||
             JSON.stringify(mix)!==s.arm.mix)) {
             s.arm={key,until:Date.now()+5000,mix:JSON.stringify(mix)};
             return note('Ещё раз для замены M'+key+' · 5 с');
         }
         s.arm = null;
         try {
-            memory.save(key,mix); s.slots=memory.slots;
+            storage.save(key,mix); s.slots=storage.slots;
             note('M'+key+' сохранён в приложении');
         } catch(e) { log.warn(String(e)); note('Ошибка сохранения M'+key,true); }
     }
-    async function apply(profile, mode, restoreTone) {
-        if (!editable() || s.reading || drag) return;
+    async function apply(options) {
+        const {profile,mode,restoreTone,undo,recallMode} = options || {};
+        if (!editable() || drag) return;
         const pending = Object.keys(s.draft).length;
         const quick = !!profile || restoreTone;
-        if (quick && (pending || !memory || mode !== Studio.quickMode(s.ticks))) return;
+        if (quick && (pending || !bank() || mode !== Studio.quickMode(s.ticks))) return;
         if (restoreTone) {
             if (!mode || s.tab !== 'Memory' || !toneMemory || !toneMemory.slots.before) return;
         } else if (profile) {
             if (!mode || (mode === 'tone' && !toneMemory) || s.tab !== 'Studio' ||
                 s.audioType !== 'extended' || !Studio.hk.includes(profile)) return;
+        } else if (undo) {
+            if (undo!==s.undo || !undoMatches(undo) || pending) return;
         } else if (!pending) return;
         s.arm = null;
-        const epoch = serial, base = quick ? s.current : s.base;
+        const epoch = serial, base = undo ? undo.after : quick ? s.current : s.base;
+        const originalProfile = profileId();
         const toneOnly = restoreTone || mode === 'tone';
-        const edits = restoreTone ? toneMemory.slots.before : profile ?
+        const edits = undo ? undo.before : restoreTone ? toneMemory.slots.before : profile ?
             (toneOnly ? Studio.toneValues(profile.values) : profile.values) : s.draft;
         const request = {};
         const permitted = () => epoch === serial && visible() && fresh();
         s.writing = true; note('Проверяем настройки');
-        let backedUp = false;
+        let success = false;
         try {
+            if (s.reading) await refreshing;
+            if (!permitted()) throw Error('Доступ прерван');
             await read(epoch);
             if (!permitted()) throw Error('Доступ прерван');
+            if (profileId()!==originalProfile || (recallMode && recallMode!==Studio.quickMode(s.ticks)))
+                throw Error('Данные BMW изменились');
             if (quick && (mode !== Studio.quickMode(s.ticks) || ALL.some(id=>s.current[id]!==base[id])))
                 throw Error('Данные BMW изменились');
             for (const id of Object.keys(edits)) {
                 if (s.current[id] !== base[id]) throw Error('Данные BMW изменились');
-                request[id] = id === 'surround' ? Number(edits[id]) :
+                request[id] = undo ? edits[id] : id === 'surround' ? Number(edits[id]) :
                     C.rawFromNormalized(bindings[id], edits[id] / (id === 'surroundLevel' ? 2 : 10));
             }
             if (Object.keys(request).every(id=>request[id]===base[id])) {
-                note('Уже установлено в BMW'); return;
+                note('Уже установлено в BMW'); success = true; return true;
             }
             const prior = Object.assign({},s.current);
-            const captureKeys = toneOnly ? EQ : ALL;
-            const exact = (toneOnly || Studio.full(s.ticks)) && captureKeys.every(id => id==='surround' ||
+            const captureKeys = toneOnly ? EQ : Object.keys(s.ticks);
+            const exact = (toneOnly || !!Studio.quickMode(s.ticks)) && captureKeys.every(id => id==='surround' ||
                 C.rawFromNormalized(bindings[id], s.ticks[id] / (id==='surroundLevel'?2:10))===prior[id]);
             if (quick && !exact) throw Error('Невозможно сохранить точный снимок');
+            const storage = bank();
             if (toneOnly && !restoreTone) {
                 toneMemory.save('before',Studio.toneValues(s.ticks)); s.toneSlots=toneMemory.slots;
-            } else if (!toneOnly && exact && memory) {
-                memory.save('before',s.ticks); s.slots=memory.slots; backedUp=true;
+            } else if (!undo && !toneOnly && storage && exact) {
+                storage.save('before',s.ticks); s.slots=storage.slots;
             }
             await audio.apply(bindings, request, base, permitted);
             await read(epoch);
@@ -202,7 +226,15 @@ mgu.run({ start(ctx) {
                 throw Error('Итоговое чтение не совпало');
             if (Object.keys(prior).some(k=>!(k in request) && prior[k]!==s.current[k]))
                 throw Error('Связанные параметры изменились');
-            note(restoreTone?'Прежний тембр подтверждён BMW':toneOnly?'Тембр подтверждён · возврат в «Памяти»':backedUp?'BMW подтвердил · возврат в «Памяти»':'BMW подтвердил · без полного снимка');
+            if (profileId()!==originalProfile) throw Error('Профиль BMW изменился');
+            const before={}, after={};
+            for (const id of Object.keys(request)) if (request[id]!==prior[id]) {
+                before[id]=prior[id]; after[id]=request[id];
+            }
+            s.undo = undo ? null : {before,after,profile:originalProfile};
+            success = true;
+            note(undo?'BMW подтвердил возврат':restoreTone?'Прежний тембр подтверждён BMW':toneOnly?'Тембр подтверждён BMW':'BMW подтвердил изменение');
+            return true;
         } catch (e) {
             log.warn(String(e));
             invalidate();
@@ -211,7 +243,22 @@ mgu.run({ start(ctx) {
                 e.message === 'Данные BMW изменились' ? 'Настройки BMW изменились. Запись отменена' :
                 'Не подтверждено. Проверьте настройки BMW', true);
             last = null;
-        } finally { discard(); s.writing = false; kick(); }
+        } finally { discard(success); s.writing = false; kick(); }
+    }
+    // Keep repeated knob/touch steps in order, always based on confirmed values.
+    async function step(id, by) {
+        if (drag || id!==s.editing || !visible() || !fresh() || (by!==1 && by!==-1)) return;
+        if (s.stepId===id) { steps.push(by); return; }
+        if (!editable() || s.stepId || !(id in s.ticks)) return;
+        const epoch = serial;
+        s.stepId = id;
+        steps.push(by);
+        try {
+            while (steps.length && epoch===serial && editable() && s.editing===id) {
+                setValue(id,s.ticks[id]+steps.shift());
+                if (!await apply()) break;
+            }
+        } finally { steps=[]; s.stepId=null; kick(); }
     }
     const canChoose=()=>editable() && !s.reading && !drag && history && s.bmw && s.bmw.guard &&
         s.tab==='Studio' && s.audioType==='extended' && !Object.keys(s.draft).length;
@@ -227,6 +274,7 @@ mgu.run({ start(ctx) {
         let message, confirmed, error=false;
         try {
             confirmed=await BMW.change(audio,history,base,target,allowed);
+            s.undo=null;
             message='BMW подтвердил профиль «'+BMW.names[target]+'»';
         } catch(e) {
             error=true;
@@ -308,21 +356,25 @@ mgu.run({ start(ctx) {
             const target = Tabs.entries(s.audioType)[i];
             if (target && s.tab!==target && !s.writing && s.bmw) s.bmw=Object.assign({},s.bmw);
             if (target && s.diag) closeDiag();
-            if (target && s.tab !== target && !s.writing) { s.tab = target; drag = null; s.editing = null; if(s.arm) note(''); s.arm=null; kick(); }
+            if (target && s.tab !== target && !s.writing) { s.tab = target; if(!s.error) note(''); discard(); kick(); }
         },
-        stage, legacyProfile, save,
+        commit, legacyProfile, save,
         voiced(on) { if (!s.writing) { s.voiced=on; kick(); } },
         scene(i) {
             const values=Object.assign({},Studio.scenes[i].values,s.voiced?Studio.tones[i].values:{});
-            stage(values);
+            return commit(values);
         },
-        recall(key) { if (memory && s.slots[key]) stage(s.slots[key]); },
+        recall(key,mode,values) {
+            if (s.tab==='Memory' && mode && mode===Studio.quickMode(s.ticks) && s.slots && s.slots[key]===values)
+                return commit(values,mode);
+        },
         page(n) { s.page=n; kick(); },
-        toggleSurround() { setValue('surround', !view.value(s, 'surround')); },
+        toggleSurround() { return commit({surround:!s.ticks.surround}); },
         audioType(type) { if (!s.writing) { settings.set('audioType', type); switchMode(type); } },
         select(id) { if (editable() && id in s.ticks) { s.editing = id; kick(); } },
-        step(id, by) { if (id === s.editing) setValue(id, view.value(s, id) + by); },
-        refresh: () => refresh(true), apply: () => apply(), quick: (p,mode) => apply(p,mode), restoreTone: mode => apply(null,mode,true), clear
+        step, undo: snapshot => apply({undo:snapshot}),
+        refresh: () => refresh(true), quick: (profile,mode) => apply({profile,mode}),
+        restoreTone: mode => apply({mode,restoreTone:true})
     };
     ctx.onTab(actions.tab);
     if (ctx.onScroll) ctx.onScroll((dy) => {
@@ -333,19 +385,27 @@ mgu.run({ start(ctx) {
     });
     if (ctx.onTouch) ctx.onTouch((phase,x,y) => {
         if (phase === 1) {
+            if (drag) { discard(); kick(); }
             drag = s.targets.find((t) => t.slider && x >= t.x && x < t.x+t.w && y >= t.y && y < t.y+t.h);
-            if (drag && editable()) { if (drag.slider!=='map') actions.select(drag.slider); } else drag = null;
+            if (drag && editable()) {
+                s.arm=null;
+                if (drag.slider==='map') s.editing=null;
+                else actions.select(drag.slider);
+            } else drag = null;
         }
         if (!drag) return false;
-        if (editable() && Number.isFinite(x) && Number.isFinite(y)) {
-            if (drag.slider==='map') stage(view.position(x,y));
-            else setValue(drag.slider, drag.slider === 'surroundLevel' ? view.levelAt(x) : view.tickAt(y));
+        if (!editable() || !Number.isFinite(x) || !Number.isFinite(y) || ![1,2,3].includes(phase)) {
+            discard(); kick(); return true;
         }
-        if (phase !== 1 && phase !== 2) drag = null;
+        if (drag.slider==='map') {
+            const pos=view.position(x,y);
+            setValue('balance',pos.balance); setValue('fader',pos.fader);
+        } else setValue(drag.slider, drag.slider === 'surroundLevel' ? view.levelAt(x) : view.tickAt(y));
+        if (phase===3) { drag=null; apply(); }
         return true;
     });
     function leave() {
-        serial++; clearTimeout(eventTimer); invalidate(); last = null;
+        serial++; clearTimeout(eventTimer); invalidate(); last = null; s.undo=null;
         if (s.diag) {
             s.diag.resetUntil=0;
             if (s.reading) s.diag.message='Чтение прервано. Повторите снимок.';
@@ -356,7 +416,7 @@ mgu.run({ start(ctx) {
     ui.onVisible((screen,on) => { if (screen === 'MAIN') { if (on) enter(); else leave(); } });
     if (ui.onFocus) ui.onFocus((screen,on) => { if (screen === 'MAIN') { if (on) enter(); else leave(); } });
     if (ctx.onPanic) ctx.onPanic((on) => { panic = on; if (on) leave(); else enter(); });
-    if (ctx.onLayout) ctx.onLayout(() => { drag = null; kick(); });
+    if (ctx.onLayout) ctx.onLayout(() => { if (drag) discard(); kick(); });
     if (settings.onChange) settings.onChange((key) => { if (key === 'audioType') switchMode(settings.get(key)); });
     audio.onChange = () => {
         clearTimeout(eventTimer);

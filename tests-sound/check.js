@@ -6,7 +6,7 @@ let storageFault=false;
 const app = process.env.SOUND_STAGE || path.resolve(__dirname, '../dist/getproger_eq_config/source/javascript');
 const runtime = path.join(app, 'kit');
 const out = process.env.G32_PREVIEW;
-assert.strictEqual(require(path.join(runtime, 'app-spec.json')).version,'0.1.10');
+assert.strictEqual(require(path.join(runtime, 'app-spec.json')).version,'0.1.11');
 const files = {}, fake = {
     readFileSync(name) { if (files[name]) return files[name]; throw Object.assign(Error(), {code:'ENOENT'}); },
     openSync(name){return name;}, writeFileSync(name,data){files[name]=data;},
@@ -46,12 +46,12 @@ const signals={
         level[q.type]=q.value;return {amError:0};
     }
 };
-let frame,render,onFocus,visible,onTab,change,onPanic;
+let frame,render,onFocus,visible,onTab,change,onPanic,onLayout;
 const noop=()=>{};
 const ctx={dataDir:'/virtual',display,log:{warn:noop},settings:{get:()=> 'hk',set:noop,onChange:(fn)=>{change=fn;}},
     signals, theme, ui:{isVisible:()=>true,hasFocus:()=>focus,onVisible(fn){visible=fn;},onFocus(fn){onFocus=fn;},
         image(name,cv){frame=cv;display.pageTargets=cv.targets;display.pageScroll=cv.scroll;}},
-    onTab(fn){onTab=fn;},onPanic(fn){onPanic=fn;},onScroll(fn){display.onScroll=fn;},onTouch(fn){display.onTouch=fn;},
+    onTab(fn){onTab=fn;},onPanic(fn){onPanic=fn;},onLayout(fn){onLayout=fn;},onScroll(fn){display.onScroll=fn;},onTouch(fn){display.onTouch=fn;},
     loop(name,fps,fn){render=fn;return {kick:noop};},
     canvas(w,h){
         const r=new Recorder(w,h), text=r.text.bind(r);r.labels=[];r.own=true;
@@ -78,11 +78,12 @@ function png(name){
     c.text('СТЕНД',1560,26,19,'#ffb96a',{literal:true,align:'right'});
     fs.writeFileSync(path.join(out,'sound-'+name+'.png'),c.png());
 }
-function swipe(key,dest){
+function move(key,dest){
     const t=target(key);assert(t,key);
     display._touch(1,t.x+t.w/2,t.y+t.h/2);
-    display._touch(2,dest[0],dest[1]);display._touch(3,dest[0],dest[1]);
+    display._touch(2,dest[0],dest[1]);
 }
+function swipe(key,dest){move(key,dest);display._touch(3,dest[0],dest[1]);}
 function knob(key){
     display.tabInfo={tabs:[],sel:-1};
     const ring=display._ring(), i=ring.findIndex((t)=>t.k==='tgt:'+key);
@@ -95,7 +96,6 @@ const S=require(path.join(app,'studio'));
 async function tab(i){onTab(i);await draw();}
 async function tap(id){await run(id);await draw();}
 (async()=>{
-    const initial=JSON.stringify(level);
     impl.start(ctx);await draw();eq(has('13 из 13'),true);eq(writes.length,0);png('start');
     eq(S.genres.length,12);eq(S.scenes.length,6);eq(S.seats.length,5);
     for(const g of S.genres)for(const p of S.scenes)for(const b of S.seats){
@@ -110,30 +110,36 @@ async function tap(id){await run(id);await draw();}
         eq(S.matches([S.tones[i]],saved),S.tones[i]);eq(S.matches(S.scenes,saved),S.scenes[i]);eq(saved.fader,-4);
         await tab(0);
     }
-    await tap('space-only');await tap('cancel');eq(writes.length,0);
+    await tap('space-only');assert(writes.length>0);
+    eq(has('Применить'),false);eq(has('Отмена'),false);
     await tap('scene-5');await tab(1);await tap('profile-1');png('eq');
     await tab(2);await tap('seat-1');png('cabin');await tab(0);png('studio');
     eq(has('Хип-хоп'),true);eq(has('Водитель'),true);eq(has('Стадион'),true);
-    await tab(4);await tap('save-1');eq(writes.length,0);eq(has('сохранён'),true);
+    const savedCount=writes.length;
+    await tab(4);await tap('save-1');eq(writes.length,savedCount);eq(has('сохранён'),true);
     const memory=()=>JSON.parse(files['/virtual/studio-v1.json']).slots;
     eq(memory()[1].balance,-2);eq(memory()[1].fader,2);eq(memory()[1].eq100,3);
-    await tap('apply');eq(has('BMW подтвердил'),true);eq(level[6],3);eq(level[5],-2);eq(level[4],-2);
+    eq(level[6],3);eq(level[5],-2);eq(level[4],-2);
     eq(level[15],2);eq(level[14],1);eq(memory().before.fader,-4);
     await tab(0);await tap('scene-2');await tab(1);await tap('next');await tap('profile-6');
     await tab(2);await tap('seat-0');await tab(4);await tap('save-2');png('memory');
+    const oldSave=target('save-1');
     await tap('save-1');eq(has('Подтвердить'),true);eq(memory()[1].balance,-2);
-    await tap('cancel');await tap('load-before');await tap('apply');eq(JSON.stringify(level),initial);
-    await tap('load-1');await tap('apply');eq(level[15],2);eq(level[6],3);
+    oldSave.run();await draw();eq(memory()[1].balance,-2);eq(has('Подтвердить'),true);
+    const previous=JSON.stringify(level);
+    await tap('load-1');eq(level[15],2);eq(level[6],3);
+    eq(has('Подтвердить'),false);await tap('undo');eq(JSON.stringify(level),previous);
+    eq(!!target('undo'),false);await tap('load-1');eq(level[6],3);
     // Independent raw expectations: bass, seven bands, treble, balance, inverse fader, surround, intensity.
     const raw=()=>[2,6,7,8,9,10,11,12,3,4,5,14,15].map(k=>level[k]).join(',');
     const userSlots=()=>JSON.stringify([memory()[1],memory()[2],memory()[3]]);
     const stored=userSlots(), original=raw();
     await tab(0);
     const quick=target('hk-0').run;
-    await tap('scene-0');
+    await tab(1);move('slider-bass',[500,186]);
     let mark=writes.length;
-    await quick();eq(!!target('hk-0'),false);eq(writes.length,mark);eq(has('Черновик'),true);
-    await tap('cancel');
+    await quick();eq(!!target('hk-0'),false);eq(writes.length,mark);
+    await tab(0);display._touch(3,500,186);await draw();eq(writes.length,mark);
     storageFault=true;await tap('hk-0');storageFault=false;eq(writes.length,mark);eq(raw(),original);
     const intensity=level[15];delete level[15];
     await tap('hk-2');eq(writes.length,mark);eq(!!target('hk-2'),false);
@@ -143,11 +149,11 @@ async function tap(id){await run(id);await draw();}
     eq(has('BMW подтвердил'),true);png('premium');
     const backup=JSON.stringify(memory().before);
     mark=writes.length;await tap('hk-0');eq(writes.length,mark);eq(JSON.stringify(memory().before),backup);
-    await tab(4);await tap('load-before');await tap('apply');eq(raw(),original);
+    await tab(4);await tap('load-before');eq(raw(),original);
     await tab(0);await tap('hk-1');eq(raw(),'3,4,2,-2,-1,1,2,3,1,0,0,1,1');png('club');
     mark=writes.length;await tap('hk-2');eq(raw(),'1,2,0,-1,0,1,1,2,0,1,-2,0,1');png('hifi');
     eq(writes.slice(mark).some(p=>p.type===15),false);eq(userSlots(),stored);
-    await tab(4);await tap('load-1');await tap('apply');eq(raw(),original);
+    await tab(4);await tap('load-1');eq(raw(),original);
     // 21 December head-unit screenshots: all nine tone values, centred focus,
     // intensity zero, unknown switch, one unrelated read error.
     const previousLevels = Object.assign({}, level);
@@ -209,8 +215,9 @@ async function tap(id){await run(id);await draw();}
     eq(has('Применить'),false);eq(has('Отмена'),false);
     const stale=target('bmw-2').run;
     await tab(2);await tab(0);await stale();eq(writes.length,oldWrites);
-    await tab(1);await tap(frame.targets.find(t=>t.key.startsWith('profile-')).key);await tab(0);
-    eq(!!target('bmw-2'),false);eq(!!target('cancel'),true);await tap('cancel');
+    await tab(1);move('slider-bass',[484,175]);await draw();
+    eq(!!target('apply'),false);eq(!!target('cancel'),false);onLayout();display._touch(3,484,175);
+    await tab(0);eq(!!target('bmw-2'),true);eq(writes.length,oldWrites);
     level[37]=4;await tap('bmw-3');eq(writes.length,oldWrites);eq(level[37],4);
     eq(has('Выбор отменён'),true);
     level[37]=1;await tap('refresh');storageFault=true;await tap('bmw-2');
@@ -295,9 +302,19 @@ async function tap(id){await run(id);await draw();}
     delete level[60000];await tap('diag-back');eq(writes.length,mark);
     eq(JSON.stringify(level),photographed);eq(files['/virtual/studio-v1.json'],fullMemory);
     await tap('stereo');await tab(1);await tap('diagnostic');await tap('diag-back');await tap('extended');
-    await tab(1);await tap('next');swipe('slider-bass',[484,175]);await tab(5);
-    eq(!!target('diagnostic'),false);await tap('cancel');eq(!!target('diagnostic'),true);
-    await tab(4);eq(!!target('save-1'),false);eq(!!target('load-before'),false);
+    await tab(1);await tap('next');move('slider-bass',[484,175]);await tab(5);
+    eq(!!target('diagnostic'),true);eq(writes.length,mark);
+    await tab(4);eq(!!target('save-1'),true);eq(!!target('load-1'),false);
+    await tap('save-1');eq(writes.length,mark);
+    const partialSlots=()=>JSON.parse(files['/virtual/studio-12-v1.json']).slots;
+    eq(Object.keys(partialSlots()[1]).length,12);eq('surround' in partialSlots()[1],false);
+    await tab(2);await tap('seat-1');eq(level[4],-2);eq(level[5],-2);
+    await tap('undo');eq(JSON.stringify(level),photographed);
+    await tab(1);await tap('profile-6');await tab(4);png('memory-12');
+    await tap('save-1');eq(has('Подтвердить'),true);
+    await tap('load-1');eq(JSON.stringify(level),photographed);
+    eq(files['/virtual/studio-v1.json'],fullMemory);
+    eq(writes.slice(mark).some(p=>p.type===14||p.type===37),false);
     await tab(0);
     mark=writes.length;
     storageFault=true;await tap('hk-0');storageFault=false;eq(writes.length,mark);
@@ -321,35 +338,63 @@ async function tap(id){await run(id);await draw();}
     level[14]=7;await tap('refresh');await tab(3);eq(has('значение 7'),true);
     delete level[14];level=previousLevels;fail=false;await tap('refresh');
     const prev=writes.length;
-    await tab(0);await tap('scene-2');await tap('scene-0');await tap('apply');
-    eq(level[14],0);eq(level[15],2);eq(writes.length,prev+1);eq(level[6],3);
+    await tab(0);await tap('scene-2');eq(level[15],-1);await tap('scene-0');
+    eq(level[14],0);eq(level[15],-1);eq(writes.length,prev+2);eq(level[6],3);
     await tab(3);await tap('surround');swipe('slider-surroundLevel',[768,302]);await draw();png('surround');
-    await tap('apply');eq(level[15],-2);eq(level[14],1);
-    await tap('surround');badWrite=true;await tap('apply');eq(level[14],1);eq(has('Не подтверждено'),true);
+    eq(level[15],-2);eq(level[14],1);
+    badWrite=true;await tap('surround');eq(level[14],1);eq(has('Не подтверждено'),true);
     await tab(1);await tap('prev');swipe('slider-eq100',[609,164]);await draw();eq(has('+10'),true);
-    knob('minus');await draw();eq(has('+9'),true);png('draft');
-    await tap('apply');eq(level[6],9);eq(has('BMW подтвердил'),true);
+    knob('minus');await draw();eq(has('+9'),true);png('instant');
+    eq(level[6],9);eq(has('BMW подтвердил'),true);
     knob('slider-eq100');await draw();knob('plus');await draw();eq(has('+10'),true);
-    const n=writes.length;level[6]=3;await tap('apply');eq(writes.length,n);eq(has('отменена'),true);
-    await tab(2);swipe('map',[670,108]);await draw();await tap('apply');eq(level[4],-10);eq(level[5],-10);
-    swipe('map',[910,382]);await draw();await tap('apply');eq(level[4],10);eq(level[5],10);
-    swipe('slider-fader',[460,164]);await draw();await tap('apply');eq(level[5],-10);
+    const n=writes.length;level[6]=3;await tap('undo');eq(writes.length,n);eq(has('отменена'),true);
+    await tab(2);move('map',[670,108]);await draw();eq(writes.length,n);
+    display._touch(3,670,108);await draw();eq(level[4],-10);eq(level[5],-10);
+    swipe('map',[910,382]);await draw();eq(level[4],10);eq(level[5],10);
+    swipe('slider-fader',[460,164]);await draw();eq(level[5],-10);
     await tab(1);for(let i=0;i<4;i++)await tap('next');
-    await tap('profile-24');eq(has('Черновик'),true);await tap('cancel');eq(!!files['/virtual/profiles-v2.json'],false);
+    const archived=raw();
+    await tap('profile-24');eq(has('BMW подтвердил'),true);await tap('undo');eq(raw(),archived);eq(!!files['/virtual/profiles-v2.json'],false);
     for(let i=0;i<4;i++)await tap('prev');
     partial=true;fail=true;await tap('refresh');eq(!!target('slider-eq100'),false);
     eq(has('ошибки чтения'),true);eq(!!target('profile-0'),false);png('partial');
     await tab(0);eq(!!target('scene-0'),false);await tab(4);eq(!!target('load-1'),false);
-    await tab(1);swipe('slider-bass',[500,186]);await draw();
-    const count=writes.length;delay=true;const job=run('apply');focus=false;onFocus('MAIN',false);release();await job;eq(writes.length,count);
+    await tab(1);move('slider-bass',[500,186]);await draw();
+    const count=writes.length;delay=true;display._touch(3,500,186);
+    focus=false;onFocus('MAIN',false);release();await new Promise(r=>setImmediate(r));eq(writes.length,count);
     focus=true;onFocus('MAIN',true);offline=true;await draw();eq(!!target('slider-bass'),false);eq(has('Нет показаний'),true);png('offline');
     offline=false;partial=false;fail=false;await tap('refresh');eq(!!target('slider-bass'),true);
     await tab(5);png('settings');await tap('stereo');await tab(0);eq(!!target('slider-balance'),true);
     await tab(1);await tap('extended');await tab(1);eq(!!target('slider-bass'),true);
-    swipe('slider-bass',[484,175]);await draw();level[2]=-1;
-    await tap('refresh');eq(!!target('apply'),false);eq(writes.length,count);
+    move('slider-bass',[484,175]);await draw();level[2]=-1;display._touch(3,484,175);await draw();
+    await draw();eq(has('отменена'),true);eq(!!target('apply'),false);eq(writes.length,count);
     level[2]=500;await tap('refresh');eq(!!target('slider-bass'),false);
     level[2]=0;await tap('refresh');eq(!!target('slider-bass'),true);
+    // A lost finger-up cannot leak an abandoned bass change into another band.
+    const anchor=writes.length;
+    move('slider-bass',[500,175]);await draw();eq(writes.length,anchor);
+    swipe('slider-eq100',[609,255]);await draw();eq(level[2],0);eq(level[6],0);
+    eq(writes.slice(anchor).every(p=>p.type===6),true);
+    // A second +/- tap must still reach a hit target during a slow first write.
+    const burst=writes.length;
+    delay=true;const pumping=run('plus');await draw();
+    await run('plus');await run('minus');eq(writes.length,burst);
+    release();await pumping;await draw();
+    assert.deepStrictEqual(writes.slice(burst).map(p=>[p.type,p.value]),[[6,1],[6,2],[6,1]]);
+    await tap('undo');eq(level[6],2);eq(!!target('undo'),false);
+    await tap('plus');eq(level[6],3);
+    const again=writes.length;
+    delay=true;const halt=run('plus');await draw();await run('plus');
+    onPanic(true);release();await halt;onPanic(false);await draw();
+    eq(writes.length,again);eq(level[6],3);
+    // The automatic read started before the drag, so wait and check its base.
+    delay=true;const delayedRead=run('refresh');await new Promise(r=>setImmediate(r));
+    move('slider-bass',[500,230]);display._touch(3,500,219);
+    eq(writes.length,again);release();await delayedRead;await draw();
+    eq(level[2],4);eq(writes.length,again+1);
+    swipe('slider-bass',[500,219]);await draw();eq(writes.length,again+1);
+    await tap('undo');eq(level[2],0);
+    move('slider-bass',[500,175]);display._touch(3,NaN,175);await draw();eq(level[2],0);
     const now=Date.now;Date.now=()=>now()+20000;delay=true;await render();eq(!!target('slider-bass'),false);
     Date.now=now;await new Promise((r)=>setImmediate(r));release();await draw();
     visible('MAIN',false);onPanic(true);await render();eq(!!target('apply'),false);

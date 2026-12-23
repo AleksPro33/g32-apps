@@ -188,7 +188,7 @@ function draw(r,t,s,a){
         const quick=enabled&&!s.reading&&toneReady;
         const lit=quick || (native ? toneReady&&!s.blocking : s.reading);
         text(native?'Тембр · EQ':mode==='tone'?'Только тембр':'Профили звука',35,79,27,gold);
-        text(pending?'Есть черновик':!mode?'Мало данных':!s.slots||mode==='tone'&&!s.toneSlots?'Нет памяти':mode==='tone'&&!native?'9 регуляторов':'В одно касание',36,108,20,dim);
+        text(pending?'Меняем звук…':!mode?'Мало данных':!s.slots||mode==='tone'&&!s.toneSlots?'Нет памяти':mode==='tone'&&!native?'9 регуляторов':'В одно касание',36,108,20,dim);
         S.hk.forEach((p,i)=>{
             const x=248+i*259,on=liveProfile===p;
             const color=on?pale:lit?ink:quiet;
@@ -246,7 +246,7 @@ function draw(r,t,s,a){
         items.forEach((p,j)=>{
             const name=old?p.replace('Custom ','Свой '):p.name;
             keycap('profile-'+(page*6+j),name,35+(j%2)*195,115+Math.floor(j/2)*73,183,
-                enabled&&complete,()=>old?a.legacyProfile(p):a.stage(p.values),!old&&name===genre?'selected':'',60);
+                enabled&&complete,()=>old?a.legacyProfile(p):a.commit(p.values),!old&&name===genre?'selected':'',60);
         });
         keycap('prev','Назад',35,343,183,page>0,()=>a.page(page-1));
         keycap('next','Далее',230,343,183,page<max,()=>a.page(page+1));
@@ -271,7 +271,7 @@ function draw(r,t,s,a){
             if(on){rect(35,y,405,54,'#2c251d');rect(35,y+7,4,40,gold,2);check(407,y+27,gold);}
             else line(49,y+55,434,y+55,'#25282d');
             text(p.name,60,y+36,26,on?pale:ready(p)?ink:quiet);
-            if(ready(p))hit('seat-'+i,35,y,405,54,()=>a.stage(p.values));
+            if(ready(p))hit('seat-'+i,35,y,405,54,()=>a.commit(p.values));
         });
         if(axes){
             if(!photos)for(const x of [677,821])for(const y of [146,277])border(x,y,82,89,quiet,2,20);
@@ -323,34 +323,35 @@ function draw(r,t,s,a){
             }
         }
     }else if(s.tab==='Memory'){
-        const ok=enabled&&S.full(s.ticks)&&!!s.slots;
+        const ok=enabled&&!!mode&&!!s.slots;
         text('Память',36,94,35);
         ['Тембр','Сцена','Фокус'].forEach((n,j)=>text(n,297+j*192,93,22,gold));
-        right(ok?'Сохранение не меняет звук в BMW':'Для M1–M3 нужны 13 регуляторов',1564,91,22,ok?dim:warning);
+        right(!mode?'Недостаточно данных BMW':mode==='tone'?'Отдельная память · 12 без переключателя Surround':'Выбор сразу меняет звук в BMW',1564,91,22,mode?dim:warning);
         slots.forEach((k,i)=>{
-            const v=s.slots&&s.slots[k],y=117+i*75,armed=s.arm&&s.arm.key===k;
+            const v=s.slots&&s.slots[k],y=117+i*75,armed=s.arm&&s.arm.key===k?s.arm:null;
             line(35,y-5,1565,y-5);
             if(!v||!photos||which(v)<0)ring(70,y+32,20,quiet,1.5);
             text(i<3?'M'+k:'До записи',128,y+42,i<3?30:23,i<3?gold:cool);
             const names=[S.colors,S.scenes,S.seats].map(bank=>v?describe(bank,v,'Вручную'):'');
             if(v){
+                if(mode==='tone')names[1]='Уровень '+sign(v.surroundLevel);
                 const saved=S.matches(S.hk,v);
                 if(saved)names[0]=saved.name;
                 names.forEach((n,j)=>text(n,297+j*192,y+41,25,j?dim:ink));
                 const points=M.controls.map((id,j)=>[875+j*20,y+32-2.5*v[id]]);
                 line(870,y+32,1040,y+32,rule,1);curve(points,2,gold);
             }else text('Свободно',297,y+41,24,quiet);
-            keycap('load-'+k,'Выбрать',1082,y+5,213,ok&&v,()=>a.recall(k));
+            keycap('load-'+k,i<3?'Включить':'Восстановить',1082,y+5,213,ok&&v,()=>a.recall(k,mode,v));
             if(i===3 && s.toneSlots && s.toneSlots.before)
                 keycap('restore-tone','Вернуть тембр',1310,y+5,255,enabled&&mode&&s.slots&&!pending&&!s.reading,()=>a.restoreTone(mode));
-            if(i<3)keycap('save-'+k,armed?'Подтвердить':'Сохранить',1310,y+5,255,ok&&!s.reading,()=>a.save(k),armed?'primary':'');
+            if(i<3)keycap('save-'+k,armed?'Подтвердить':'Сохранить',1310,y+5,255,ok&&!s.reading,()=>a.save(k,mode,armed),armed?'primary':'');
         });
     }else{
         if(!photos)wave(46,195,296,52,12);
         keycap('diagnostic','Диагностика профилей',34,334,335,!pending&&!s.writing,a.openDiag,'selected',65);
         line(393,65,393,398);
         text('Вид панели',455,98,37);
-        right('Смена вида сбросит черновик',1550,94,22,pending?gold:dim);
+        right('Настройки звука применяются сразу',1550,94,22,dim);
         ['extended','stereo'].forEach((key,i)=>{
             const y=126+i*136,on=s.audioType===key;
             rect(455,y,1094,115,on?'#25211c':panel,10);
@@ -365,7 +366,7 @@ function draw(r,t,s,a){
     const state=count?'BMW  ·  '+count+' из 13  ·  '+s.age+' с'+(s.errors?'  ·  ошибки чтения '+s.errors:''):
         s.reading?'Чтение BMW':'Нет показаний BMW';
     const hint=native&&(!native.guard?'Неполные данные. Смена профиля недоступна':
-        !s.history?'Память возврата недоступна':pending?'Завершите или отмените настройку тембра':
+        !s.history?'Память возврата недоступна':pending?'Меняем тембр…':
         'Коснитесь карточки, чтобы сменить профиль BMW');
     const note=s.blocking?'Проверьте привязки':s.note||hint||(!s.slots?'Память недоступна':
         !count?'Проверьте соединение с аудиосистемой':mode==='tone'&&s.tab==='Studio'?'Профили меняют только тембр. Сцена и фокус сохраняются.':count<13?'Часть функций недоступна':
@@ -373,24 +374,18 @@ function draw(r,t,s,a){
     r.circle(44,449,5,!count||s.errors?warning:cool);
     text(state,62,456,20,dim);
     if(native && BMW.valid(native.id))text('В BMW  ·  '+BMW.names[native.id],532,456,22,gold);
-    else if(pending)text('Черновик',437,456,21,gold);
-    if(pending&&!s.editing&&['Scene','Profiles','Surround'].includes(s.tab)&&count===13){
-        r.circle(693,469,5,cool);text('В BMW',709,476,21,dim);
-        r.circle(832,469,5,gold);text('Выбрано',848,476,21,dim);
-    }
-    text(note,37,495,22,s.error||s.blocking?warning:ink);
+    text(pending&&!s.writing?'Отпустите для изменения звука':note,37,495,22,s.error||s.blocking?warning:ink);
     if(s.editing&&field(s.editing)){
         const id=s.editing;
-        keycap('minus','',590,441,76,enabled,()=>a.step(id,-1));
+        const canStep=enabled||s.stepId===id;
+        keycap('minus','',590,441,76,canStep,()=>a.step(id,-1));
         mid(labels[id]+'  '+sign(mix[id]),782,478,22,ink);
-        keycap('plus','',896,441,76,enabled,()=>a.step(id,1));
+        keycap('plus','',896,441,76,canStep,()=>a.step(id,1));
     }
     const canRefresh=!s.reading&&!s.writing;
-    keycap('refresh','Обновить',native&&!pending?1391:1000,438,174,native||canRefresh,canRefresh?a.refresh:null,'',63);
-    if(!native || pending){
-        keycap('cancel','Отмена',1187,438,149,!!pending&&!s.writing,a.clear,'',63);
-        keycap('apply','Применить',1349,438,216,enabled&&pending&&!s.reading,a.apply,'primary',63);
-    }
+    keycap('refresh','Обновить',1391,438,174,native||canRefresh,canRefresh?a.refresh:null,'',63);
+    const snapshot=s.undo;
+    keycap('undo','Вернуть',1124,438,245,enabled&&!pending&&!!snapshot,()=>a.undo(snapshot),'primary',63);
     r.targets=targets;s.targets=targets;
     G.frame(r,palette(t),tabs.map(k=>title[k]),tabs.indexOf(s.tab),[]);
 }

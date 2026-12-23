@@ -11,7 +11,8 @@ const run=`
         for(let i=0;i<6;i++)await tap('tab'+i);
         await tap('tab0');assert(bitmaps.size===8,'textures');
         await tap('scene-5');await tap('tab1');await tap('profile-1');await tap('tab2');await tap('seat-1');
-        await tap('tab4');await tap('save-1');await tap('apply');await tap('tab0');
+        assert(!frame.targets.some(x=>x.key==='apply'),'one-touch');
+        await tap('tab4');await tap('save-1');await tap('tab0');
         assert(level[6]===3&&level[4]===-2&&level[5]===-2&&level[15]===2,'mix');
         byId('beat').click();await wait();
         assert(source&&buffer&&buffer.getChannelData(0).some(v=>v>.1)&&filters.length===9,'audio');

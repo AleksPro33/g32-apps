@@ -83,9 +83,10 @@ function validTone(values) {
         M.controls.every(key => Number.isInteger(values[key]) && Math.abs(values[key]) <= 10);
 }
 class Memory {
-    constructor(dir, toneOnly) {
-        this.file=path.join(dir,toneOnly ? 'tone-before-v1.json' : 'studio-v1.json');
-        this.valid = toneOnly ? validTone : full;
+    constructor(dir, kind) {
+        const toneOnly = kind === true, partial = kind === 'partial';
+        this.file=path.join(dir,toneOnly ? 'tone-before-v1.json' : partial ? 'studio-12-v1.json' : 'studio-v1.json');
+        this.valid = toneOnly ? validTone : partial ? v => !!v && quickMode(v)==='tone' : full;
         this.keys = toneOnly ? /^before$/ : /^([123]|before)$/;
         this.slots={};
         try {
