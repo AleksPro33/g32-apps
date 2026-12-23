@@ -1,0 +1,62 @@
+'use strict';
+const assert = require('assert');
+const {monitor} = require('../../apps/dtc_scanner/blind-monitor');
+let t = 1700000000000, visible = false, calls = 0, reply = null, last;
+const m = monitor(null,()=>visible,()=>t);
+const diag = {available:true, stateSeen:true, ignitionUntil:Infinity, parked:()=>false,
+    physical(addr,sid,bytes,timeout,accept,opts){
+        assert.deepStrictEqual([addr,sid,bytes],[64,34,[211,71]]);
+        assert(!accept([98,211,70,0,0]) && accept([98,211,71,0,0]));
+        assert(!accept([127,25,49]) && accept([127,34,49]));
+        assert.strictEqual(opts.maxRetries,0);
+        last = opts;
+        calls++;
+        return reply;
+    }};
+async function step(u,delta){
+    t+=delta===undefined?500:delta;
+    reply=u;
+    await m.tick(diag);
+}
+const off=[98,211,71,0,0], warn=[98,211,71,2,0];
+(async()=>{
+    await step(off);
+    visible=true;
+    diag.parkedSince=t;await step(off);diag.parkedSince=0;
+    diag.ignitionUntil=0;await step(off);diag.ignitionUntil=Infinity;
+    diag.available=false;await step(off);diag.available=true;
+    assert.strictEqual(calls,0);
+    await step(off);
+    await step(warn,200);
+    assert.strictEqual(calls,1);
+    await step(warn);
+    await step([98,211,71,4,0]);
+    assert.deepStrictEqual(m.history.rows.map(r=>[r.partial,r.level]),[[false,4]]);
+    await step(null);
+    assert.strictEqual(m.pair,null);
+    await step(warn,1100);
+    assert(m.history.rows[0].partial);
+    await step([98,211,71,255,1]);
+    assert.strictEqual(m.history.rows[0].side,'right');
+    assert.strictEqual(m.history.rows[0].partial,false);
+    await step(warn,2000);
+    assert(m.history.rows[0].partial);
+    let resolve;
+    const pending=step(new Promise(r=>{resolve=r;}));
+    const n=calls;
+    await step(off);
+    assert.strictEqual(n,calls);
+    visible=false;m.stop();visible=true;
+    assert.strictEqual(last.current(),false);
+    resolve(off);await pending;
+    assert.strictEqual(m.pair,null);
+    await step([98,211,71,0]);
+    assert.strictEqual(m.pair,null);
+    await step([127,34,49],2000);
+    const rejected=calls;
+    await step(off,30000);
+    assert.strictEqual(rejected,calls);
+    m.stop();await step(off);
+    assert.deepStrictEqual(m.pair,[0,0]);
+    console.log('PASS BDC D347, gaps, stale data, cancellation, overlapping reads, refusal and sleep');
+})().catch(e=>{console.error(e);process.exitCode=1;});

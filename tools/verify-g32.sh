@@ -13,7 +13,7 @@ node tests-comfort/transfer.js
 TRANSFER_PREVIEW="$PWD/preview/mgu-090/transfer"
 mkdir -p "$TRANSFER_PREVIEW"
 TRANSFER_PREVIEW="$TRANSFER_PREVIEW" node tests-comfort/transfer-screen.js
-for suite in tests-comfort/{monitor,climate,drive,drive-input,presets,capabilities,preview,climate-screen}.js kit/tools/test_{dtc_g32,dtc_idle,dtc_texts,dtc_driver_ru,dtc_plausibility_ru,live_data,live_data_g32}.js tests-dpf/g32.js; do echo "$suite"; node "$suite"; done
+for suite in tests-comfort/{monitor,climate,drive,drive-input,presets,capabilities,preview,climate-screen}.js kit/tools/test_{dtc_g32,dtc_idle,dtc_texts,dtc_driver_ru,dtc_plausibility_ru,blind_history,blind_monitor,live_data,live_data_g32}.js tests-dpf/g32.js; do echo "$suite"; node "$suite"; done
 node kit/tools/test_live_data_b57.js
 node tests-dpf/g32.js --unknown
 node tests-warmup/g32.js

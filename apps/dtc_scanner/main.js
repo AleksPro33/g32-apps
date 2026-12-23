@@ -59,9 +59,11 @@ const DEV = require('./devreport');
 const { ReadOnlyDiag } = require('./kit/readonly-diag');
 const { Sanity } = require('./plausibility');
 const PV = require('./plausibility_view');
+const Blind = require('./blind-monitor');
+const MirrorView = require('./blind-view');
 
 const W = 1600, H = 520, PER_PAGE = 6;
-const TAIL = 6;                  // pages after the fault pages: Check Control, Control units, Bus, Plausibility x3
+const TAIL = 7;                  // Check Control, Control units, Bus, Plausibility x3, Blind spots
 const GO = '#2fd27a';
 
 // diagnostic addresses -> control unit (unknown ones show as "ECU 0x..")
@@ -213,8 +215,10 @@ mgu.run({
         ids = readJson(IDS);
         let phase = 'idle', msg = '', replies = 0, busy = false, version = 0;
         let demoMode = useDemo();
+        let mirrors;
         const changed = () => {
             if (!busy && demoMode !== useDemo()) resetMode();
+            if (mirrors && !mirrorEnabled()) mirrors.stop();
             version++; loop && loop.kick();
         };
 
@@ -411,7 +415,8 @@ mgu.run({
                 log.warn('scan failed: ' + e);
                 phase = 'error'; msg = '';
             } finally {
-                busy = false; page = 0;
+                const keepMirrors = page === pageCount() - 1;
+                busy = false; page = keepMirrors ? pageCount() - 1 : 0;
                 if (demoMode !== useDemo()) resetMode();
                 ui.text('BTN_SCAN', 'Scan again');
                 changed();
@@ -644,10 +649,17 @@ mgu.run({
                 },
             });
         }
-        // after the fault pages: Check Control, Control units, Bus, then the three Plausibility pages
+        // The last page is always the blind spot monitor, including on the paged HMI.
         const pageCount = () => (scrolls ? 1 : Math.max(1, Math.ceil(listed().length / perPage))) + TAIL;
+        const mirrorScroll = {y:0, max:0};
+        let mirrorIndex = 0;
+        let mirrorFilter = 0;
+        const filterMirrors = i => { mirrorFilter = i; mirrorScroll.y = mirrorIndex = 0; changed(); };
+        const onMirrors = () => page === pageCount() - 1;
+        const mirrorEnabled = () => !away && !busy && !useDemo() && !demoMode && onMirrors();
+        mirrors = Blind.monitor(ctx.dataDir, mirrorEnabled);
         const NOSCROLL = { y: 0, max: 0 };
-        const shownList = () => { const fp = pageCount() - TAIL; return page < fp ? scroll.faults : page === fp ? scroll.cc : page === fp + 1 ? scroll.ecus : NOSCROLL; };
+        const shownList = () => { const fp = pageCount() - TAIL; return page < fp ? scroll.faults : page === fp ? scroll.cc : page === fp + 1 ? scroll.ecus : onMirrors() ? mirrorScroll : NOSCROLL; };
         // a finger dragged on the page or the controller turned on it (cv.scroll): the list shown moves
         ctx.onScroll((dy) => {
             const s = shownList(), y = G.clamp(s.y + dy, 0, s.max), moved = y !== s.y;
@@ -683,10 +695,11 @@ mgu.run({
 
         /** G20-style frame: tab bar with the page names along the top (fault pages share one tab). */
         function header(cv, t) {
-            const fp = pageCount() - TAIL, sel = page < fp ? 0 : page <= fp + 2 ? page - fp + 1 : 4, pl = page - fp - 3;
+            const fp = pageCount() - TAIL, sel = page < fp ? 0 : page <= fp + 2 ? page - fp + 1 : onMirrors() ? 5 : 4;
+            const pl = sel === 4 ? page - fp - 3 : -1;
             const demoBadge = pl >= 0 ? plDemo() : (scan && scan.demo || (!scan && useDemo()));
             G.frame(cv, t, ['Ошибки' + (fp > 1 ? '  ' + (Math.min(page, fp - 1) + 1) + '/' + fp : ''), 'Check Control', 'Блоки', 'Шина',
-                'Сверка' + (pl >= 0 ? '  ' + (pl + 1) + '/3' : '')], sel, [demoBadge && { text: (russian() ? 'ДЕМО' : 'DEMO') }]);
+                'Сверка' + (pl >= 0 ? '  ' + (pl + 1) + '/3' : ''), 'Контроль слепых зон'], sel, [demoBadge && { text: (russian() ? 'ДЕМО' : 'DEMO') }]);
         }
 
         function tiles(cv, t) {
@@ -984,10 +997,16 @@ mgu.run({
                 .forEach((x, i) => cv.text(x, 1064, 384 + i * 26, 17, i === 4 ? t.text : t.dim));
         }
 
-        let drawn = -1;
+        let drawn = -1, mirrorDrawAt = 0;
         async function render(force) {
-            const onPl = page >= pageCount() - TAIL + 3;          // (the Plausibility pages move with the car: drawn every loop)
-            if (!force && !onPl && drawn === version && !gliding && phase !== 'scanning' && phase !== 'clearing') return;
+            const live = page >= pageCount() - TAIL + 3;
+            if (onMirrors()) {
+                mirrors.tick(diag);
+                const now = Date.now();
+                if (!force && !gliding && version === drawn && now >= mirrorDrawAt && now - mirrorDrawAt < 200) return;
+                mirrorDrawAt = now;
+            }
+            if (!force && !live && drawn === version && !gliding && phase !== 'scanning' && phase !== 'clearing') return;
             drawn = version;
             gliding = false;
             const t = ctx.theme();
@@ -1001,6 +1020,10 @@ mgu.run({
             if (fp !== fp0) page = page >= fp0 ? fp + page - fp0 : Math.min(page, fp - 1);
             page = Math.min(page, pageCount() - 1);
             if (detail && page < fp) drawDetail(cv, t);
+            else if (onMirrors()) {
+                MirrorView.draw(cv,t,mirrors,{scan:lastReal, busy, demo:useDemo(), when, scrolled, scroll:mirrorScroll,
+                    index:mirrorIndex, filter:scrolls ? mirrorFilter : 0, select:filterMirrors});
+            }
             else if (page >= fp + 3) { const p = plCurrent(), d = plDemo(); PV.draw(cv, t, page - fp - 3, p, { now: d ? p.now : Date.now(), demo: d }); }
             else if (page === fp + 2) drawBus(cv, t);
             else {
@@ -1026,12 +1049,14 @@ mgu.run({
             const fp = pageCount() - TAIL;
             if (i === 0 && detail) detail = null;                 // Faults again: back to the list
             else if (i === 0 && page < fp) page = (page + 1) % fp;
-            else if (i === 4) page = page >= fp + 3 ? fp + 3 + (page - fp - 2) % 3 : fp + 3;
+            else if (i === 4) page = page >= fp + 3 && !onMirrors() ? fp + 3 + (page - fp - 2) % 3 : fp + 3;
+            else if (i === 5) { page = fp + 6; mirrorScroll.y = mirrorIndex = 0; }
             else page = i === 0 ? 0 : fp + i - 1;
             if (i !== 0) detail = null;
             changed();
         });
         ui.onClick('BTN_DETAIL', () => {
+            if (onMirrors()) { mirrorIndex++; changed(); return; }
             // the first fault on the page, then the next one each press; on another page: the Faults page's first
             const fp = pageCount() - TAIL, l = listed();
             if (!l.length) { msg = scan ? 'Нет записей для просмотра' : 'Scan first'; changed(); return; }
@@ -1053,6 +1078,7 @@ mgu.run({
         const redraw = () => { changed(); setTimeout(changed, 600); };
         const shown = (on) => {
             away = !on; listen(on); plListen(plWanted());
+            if (!on) mirrors.stop();
             if (!on && phase === 'done') { phase = 'idle'; msg = ''; }
             if (on) { getDiag(); maybeAuto(); redraw(); }
         };

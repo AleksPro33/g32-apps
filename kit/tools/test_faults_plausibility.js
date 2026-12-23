@@ -134,7 +134,8 @@ ok(new Sanity(saved).events.length === saved.events.length, 'and they load back'
     await new Promise((r) => setTimeout(r, 30));
     ok(PL.every((i) => on().indexOf(i) >= 0) && watching.get('de.bmw.infotainment.vehicle.CDS') === 2, 'page shown: the four passive Plausibility watches, beside Check Control\'s (' + on().join(', ') + ')');
     await frame(); let all = texts.join(' | ');
-    ok(frameTabs && frameTabs.length === 5 && /^Сверка/.test(frameTabs[4]) && frameTabs[0].indexOf('Ошибки') === 0, 'five tabs, Plausibility last (' + frameTabs + ')');
+    ok(frameTabs && frameTabs.length === 6 && /^Сверка/.test(frameTabs[4]) && frameTabs[5] === 'Контроль слепых зон' &&
+        frameTabs[0].indexOf('Ошибки') === 0, 'six tabs, Plausibility followed by Blind spots (' + frameTabs + ')');
     ok(frameSel === 0, 'opens on the faults');
     await tab(4); await frame(); all = texts.join(' | ');
     ok(frameSel === 4 && /1\/3/.test(frameTabs[4]), 'Plausibility tab: its first page (' + frameTabs[4] + ')');

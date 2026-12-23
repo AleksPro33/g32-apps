@@ -15,7 +15,12 @@ const ids = { '60': '0F2710', '40': '0F2680' };
 const entry = (p) => ({code: p[0], status: p[0] === 'E12CA6' ? 4 : 9, mem: 'fault'});
 const saved = {at: Date.UTC(2026, 11, 21, 15, 33, 12), mask: 12, ecus: [
     {addr: 0x60, faultOK: true, dtcs: sample.slice(0, 6).map(entry)},
-    {addr: 0x40, faultOK: true, dtcs: sample.slice(6).map(entry)}
+    {addr: 0x40, faultOK: true, dtcs: sample.slice(6).map(entry)},
+    {addr: 0x22, faultOK: true, dtcs: []},
+    {addr: 0x28, faultOK: true, dtcs: []},
+    {addr: 0x20, faultOK: true, dtcs: []},
+    {addr: 0x2A, faultOK: true, dtcs: []},
+    {addr: 0x08, faultOK: false, dtcs: []}
 ]};
 const disk = { readFileSync(f) {
     if (f.endsWith('last_scan.json')) return JSON.stringify(saved);
@@ -23,14 +28,26 @@ const disk = { readFileSync(f) {
     throw Error('missing');
 }};
 const noop = () => {}, watches = {}, buttons = {}, settings = [], load = Module._load;
-let impl, render, tab, latest, own = true;
+let impl, render, tab, latest, visibility, own = true, mirrorMode = false, calls = 0, scroll, demo = 'off', modeChanged;
+let stub;
+const archive = require(path.join(stage, 'blind-history')).create(null);
 const real = kit('diag');
 class Stub {
-    async init() { this.available = false; return this; }
-    async physical(addr, service) { assert.strictEqual(service, 0x19); return [0x7F, 0x19, 0x22]; }
+    async init() { stub=this; this.available = false; return this; }
+    parked() { return false; }
+    async physical(addr, service, bytes) {
+        if (service===0x22) {
+            assert(mirrorMode);
+            assert.deepStrictEqual([addr,bytes],[64,[211,71]]);
+            calls++;
+            return [98,211,71,0,0];
+        }
+        assert.strictEqual(service, 0x19); return [0x7F, 0x19, 0x22];
+    }
 }
 Module._load = function (name, parent, main) {
     if (name === './kit/mgu') return { run(obj) { impl = obj; } };
+    if (name === './blind-history') return {create:()=>archive};
     if (name === './kit/diag') return Object.assign({}, real, {Diag: Stub});
     if (name === 'fs' && parent.filename === path.join(stage, 'app.js')) return disk;
     return load.call(this, name, parent, main);
@@ -39,12 +56,12 @@ const app = require(path.join(stage, 'app'));
 Module._load = load;
 const ctx = {
     spec, dataDir: '/virtual', log: {info: noop, warn: console.warn, error: console.error},
-    settings: {get: (k) => k === 'demo' ? 'off' : false, onChange: noop},
+    settings: {get: (k) => k === 'demo' ? demo : false, onChange: f=>{modeChanged=f;}},
     signals: {watch: async (name, id, handlers) => { Object.assign(watches, handlers); return {shutdown: noop}; }},
     loop: (key, fps, fn) => { render = fn; return {kick: noop}; },
-    onTab: (fn) => { tab = fn; }, onLayout: noop, onScroll: noop, hideButton: noop,
+    onTab: (fn) => { tab = fn; }, onLayout: noop, onScroll: fn=>{scroll=fn;}, hideButton: noop,
     settingsRow: (r) => settings.push(r), theme: kit('themes').theme,
-    ui: {isVisible: () => true, onVisible: noop, onClick: (name, fn) => { buttons[name] = fn; },
+    ui: {isVisible: () => true, onVisible: fn=>{visibility=fn;}, onClick: (name, fn) => { buttons[name] = fn; },
         text: noop, image: async (name, cv) => { latest = cv; }},
     canvas(w, h) {
         const cv = new Recorder(w, h + (own ? 56 : 0)), draw = cv.text.bind(cv);
@@ -124,5 +141,43 @@ async function page(i, name) {
     app.setIds({});
     assert(app.explanation(0x60, 'E114D0').includes('несколько значений'));
     own = false; await page(0); await page(1); await page(2);
+    // Synthetic mirror events stay on the bench, outside the installed app.
+    mirrorMode=true;
+    Object.assign(stub,{available:true,stateSeen:true,ignitionUntil:Infinity});
+    await page(5);
+    assert((await page(null,'blind-empty')).includes('Срабатываний пока нет'));
+    assert.strictEqual(calls,1);
+    for(let i=0;i<11;i++){
+        const stamp=saved.at + (i+1)*77000;
+        if(i===7) archive.gap(); else archive.sample(0,0,stamp-500);
+        archive.sample(i%2?0:1,i%2?2+i%3:0,stamp);
+    }
+    archive.sample(0,0,saved.at+950000);
+    const first=await page(5,'blind-hmi');
+    assert(first.includes('Уже горел') && first.includes('Включился'));
+    buttons.BTN_DETAIL();
+    assert(!(await page(null)).includes('Уже горел'));
+    own=true;
+    const full=await page(5,'blind');
+    assert(full.includes('Слева') && full.includes('Справа') && full.includes('Погашен'));
+    assert(full.includes('Кодов 0') && full.includes('Активных 0') && full.includes('Нет данных'));
+    for (const i of [1,2,0]) {
+        latest.targets.find(r=>r.key==='blind-side-'+i).run();
+        await page(null);
+        const sides=latest.labels.filter(l=>l.y>150 && l.left>950).map(l=>l.label);
+        assert.strictEqual(sides.includes('Слева'),i!==2);
+        assert.strictEqual(sides.includes('Справа'),i!==1);
+    }
+    assert(scroll(200));
+    visibility('MAIN',false);
+    const before=calls;
+    await render();
+    assert.strictEqual(calls,before);
+    mirrorMode=false;
+    demo='on';modeChanged();visibility('MAIN',true);
+    assert((await page(5)).includes('История скрыта'));
+    assert.strictEqual(calls,before);
+    assert.strictEqual(archive.rows.length,11);
+    console.log('PASS mirror screen, D347 read, empty state, history, paging, scroll, hide and demo');
     console.log('PASS staged RU · 7 photo codes, saved scan, details, 11 warnings, variants, blocks, bus, both QR reports, two layouts');
 })().catch((e) => { console.error(e); process.exitCode = 1; });
