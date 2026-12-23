@@ -15,6 +15,48 @@ function elapsed(duration) {
     return m ? (+m[1]*60 + +m[2])*60 + +(m[3] || 0) : -1;
 }
 const valid = b => b && key(b.start) && elapsed(b.duration)>=0 && measured(b.km);
+
+// BMW gives local civil dates. Count calendar days, including today, even
+// across a change in UTC offset. Never parse a DD.MM.YYYY string as an ISO date.
+function totals(data,now,currency) {
+    const local=new Date(now);
+    const today=Date.UTC(local.getFullYear(),local.getMonth(),local.getDate());
+    const day=86400000;
+    function age(row) {
+        if (!saneTime(now) || !valid(row)) return Infinity;
+        const k=key(row.start);
+        const y=+k.slice(0,4), m=+k.slice(4,6), d=+k.slice(6,8);
+        const stamp=Date.UTC(y,m-1,d);
+        if (m<1 || m>12 || d<1 || new Date(stamp).getUTCDate()!==d ||
+            +k.slice(8,10)>23 || +k.slice(10,12)>59 || +k.slice(12)>59 || stamp>today) return Infinity;
+        return (today-stamp)/day;
+    }
+    const current=Number.isFinite(age(data.current)) ? [data.current] : [];
+    const seen=new Set(current.map(x=>x.start));
+    const done=[];
+    for (let i=data.trips.length-1;i>=0;i--) {
+        const x=data.trips[i];
+        if (!Number.isFinite(age(x)) || seen.has(x.start)) continue;
+        seen.add(x.start);
+        done.push(x);
+    }
+    const all=current.concat(done);
+    const recent=days=>all.filter(x=>age(x)<days);
+    function sum(rows) {
+        const add=field=>rows.reduce((n,x)=>n+x[field],0);
+        const km=add('km');
+        // An unknown reading is not zero. Never reprice a past trip or
+        // combine costs from different currencies.
+        const fuel=rows.length && rows.every(x=>measured(x.litres));
+        const paid=fuel && rows.every(x=>measured(x.cost) && x.currency===currency);
+        const litres=fuel ? add('litres') : null;
+        return {n:rows.length,km:rows.length ? km : null,litres,
+            avg:fuel && km>0 ? litres*100/km : null,cost:paid ? add('cost') : null};
+    }
+    return {current:sum(current),last:sum(done.slice(0,5)),today:sum(recent(1)),
+        week:sum(recent(7)),month:sum(recent(30)),all:sum(all)};
+}
+
 function update(row, b, x) {
     const seconds = elapsed(b.duration);
     const v = Object.assign({vmax:null,tank0:null,tank1:null},row);
@@ -109,4 +151,4 @@ function open(dir, legacy, log) {
     }
     return {data,save};
 }
-module.exports={open,History,saneTime};
+module.exports={open,History,saneTime,totals};

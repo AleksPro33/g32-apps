@@ -1,18 +1,19 @@
 'use strict';
 
 const TRIPS = require('./trips');
+const {saneTime} = require('./trip-history');
 const PAGE = 5;
 const pad = n => (n < 10 ? '0' : '') + n;
 const num = (n, digits) => Number.isFinite(n) ? n.toFixed(digits).replace('.', ',') : '—';
 
 // Only the old recorder used epoch timestamps. BMW supplies local calendar time.
 function archived(x) {
-    const d = new Date(x.start);
+    const d = saneTime(x.start) && (!Number.isFinite(x.end) || x.start<=x.end) ? new Date(x.start) : null;
     const s = Math.floor((x.driveMs + x.idleMs) / 1000);
     const fuel = TRIPS.hasFuel(x);
     return {
-        start: pad(d.getDate()) + '.' + pad(d.getMonth() + 1) + '.' + d.getFullYear() +
-            '  ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()),
+        start: d ? pad(d.getDate()) + '.' + pad(d.getMonth() + 1) + '.' + d.getFullYear() +
+            '  ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()) : 'Дата неизвестна',
         duration: Number.isFinite(s) ? pad(Math.floor(s / 3600)) + ':' + pad(Math.floor(s / 60) % 60) + ':' + pad(s % 60) : null,
         km: x.km, precise: true, speed: null, vmax: x.vmax, tank0: x.tank0, tank1: x.tank1,
         litres: fuel ? x.l : null, avg: fuel ? TRIPS.per100(x.km, x.l) : null,

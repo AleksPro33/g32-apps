@@ -55,7 +55,34 @@ function save(name) {
     c.text('СТЕНД',1500,28,18,'#ffb060',{literal:true});
     fs.writeFileSync(path.join(process.env.G32_PREVIEW,name+'.png'),c.png());
 }
+function checkTyres() {
+    const values = {avgCons1:{n:11.2,u:'l/100km'},pFL:{n:2.44},ptFL:{n:2.41},
+        pFR:{n:2.4},ptFR:{n:2.5},pRL:{n:2.6},ptRL:{n:2.5},pRR:{n:2.0},ptRR:{n:2.7}};
+    const snapshot = unit => dash.snapshot(id=>values[id],{},unit,'');
+    assert(snapshot('UNKNOWN').tyres.every(v=>v.p===null && v.pt===null));
+    const rows = [], noop = () => {};
+    const cv = {roundRect:noop,strokeRoundRect:noop,quad:noop,polyline:noop,fillRect:noop,
+        textWidth:()=>10,text:(s,x,y,size,c,opts)=>rows.push({s,x,c,opts})};
+    const G = load('kit/gauges');
+    draw(cv,{text:'#ffffff'},Object.assign({},G,{panel:noop}),snapshot('PSI'));
+    assert(!rows.some(r=>r.s==='Сверить с БК 1'));
+    const actual = rows.filter(r=>r.x>1092 && r.opts.font==='num');
+    assert.deepStrictEqual(actual.map(r=>r.s),['2,4','2,4','2,6','2,0']);
+    assert.deepStrictEqual(rows.filter(r=>r.s.startsWith('Цель ')).map(r=>r.s),
+        ['Цель 2,4 бар','Цель 2,5 бар','Цель 2,5 бар','Цель 2,7 бар']);
+    assert.strictEqual(actual[0].c,'#ffffff');
+    assert.notStrictEqual(actual[1].c,actual[0].c);
+    assert.deepStrictEqual(actual[1].c,actual[2].c);
+    assert.notDeepStrictEqual(actual[1].c,actual[3].c);
+    for (const value of [undefined,{n:0},{n:-1},{n:10},{n:2.5,bad:true},{n:2.5,stale:true},{n:2.5,raw:true}]) {
+        values.ptFL=value;
+        const tyre=snapshot('BAR').tyres[0];
+        assert.strictEqual(tyre.p,2.4);
+        assert.strictEqual(tyre.pt,null);
+    }
+}
 async function run(){
+    checkTyres();
     const values={flow:{n:2},speed:{n:0},torque:{n:-10},rpm:{n:1200},pFL:{n:2.5},tank:{n:0}};
     const snapshot=()=>dash.snapshot(id=>values[id],{},null,'');
     assert.strictEqual(snapshot().instant,2);
@@ -93,7 +120,14 @@ async function run(){
     assert.deepStrictEqual([last.battery,last.tank,last.range,last.avg,last.instant],[95,43,527,10.4,null]);
     assert.strictEqual(last.soot.toFixed(2),'8.55');
     assert.deepStrictEqual(last.tyres.map(v=>[v.p,v.t]),[[2.5,14],[2.5,16],[2.7,12],[2.7,13]]);
+    assert(last.tyres.every(v=>v.pt===null));
     save('dashboard');
+    handlers.statusTyrePressure({actualValuePressureTyreFLH:24,actualValuePressureTyreFRH:24,actualValuePressureTyreRLH:20,actualValuePressureTyreRRH:26});
+    handlers.statusTargetTyrePressure({targetPressureTyreFLH:25,targetPressureTyreFRH:25,targetPressureTyreRLH:27,targetPressureTyreRRH:27});
+    handlers.statusTyreTemperature({actualValueTemperatureTyreFLH:45,actualValueTemperatureTyreFRH:45,actualValueTemperatureTyreRLH:44,actualValueTemperatureTyreRRH:44});
+    await tick(200);
+    assert.deepStrictEqual(last.tyres.map(v=>[v.p,v.pt,v.t]),[[2.4,2.5,5],[2.4,2.5,5],[2,2.7,4],[2.6,2.7,4]]);
+    save('tyres');
     async function refresh() {
         now+=10000;
         handlers.statusActualValueTorque2({actualValueTorqueCrankshaft:2470});
@@ -112,12 +146,14 @@ async function run(){
     save('active');
     handlers.statusNewCurrentUnitsStatusExt({unitOfMeasurementAirPressure:2});
     await tick(200);
-    assert(last.tyres.every(v=>v.p===null));
+    assert(last.tyres.every(v=>v.p===null && v.pt===null));
     handlers.statusTyrePressure({actualValuePressureTyreFLH:2500,actualValuePressureTyreFRH:65535});
+    handlers.statusTargetTyrePressure({targetPressureTyreFLH:2600,targetPressureTyreFRH:2500,targetPressureTyreRLH:65535,targetPressureTyreRRH:0});
     handlers.statusActualValueTorque2({actualValueTorqueCrankshaft:-1});
     await tick(200);
     assert.strictEqual(last.tyres[0].p,2.5);
     assert.strictEqual(last.tyres[1].p,null);
+    assert.deepStrictEqual(last.tyres.map(v=>v.pt),[2.6,2.5,null,null]);
     assert.strictEqual(last.torque,null);
     assert.strictEqual(last.power,null);
     const count=reads.length;
@@ -125,6 +161,7 @@ async function run(){
     assert.strictEqual(reads.length,count);
     visible=true; await tick(100);
     assert.deepStrictEqual([last.atf,last.soot,last.power,last.gear,last.battery],[null,null,null,null,null]);
+    assert(last.tyres.every(v=>v.p===null && v.pt===null));
     save('dashboard-expired');
     assert.strictEqual(last.regen,null);
     assert.strictEqual(fuelRows.length,0);

@@ -12,7 +12,7 @@
       "description": "Сводка B57, данные DDE и OBD-II, поездки и экраны приборов"
     }
   },
-  "version": "1.2.36",
+  "version": "1.2.37",
   "vendor": "custom",
   "loggingId": "OA9D",
   "iconGlyph": "gauge",

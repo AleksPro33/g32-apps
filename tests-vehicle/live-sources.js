@@ -22,6 +22,8 @@ const dataDir = fs.mkdtempSync(path.join(stage,'sources-test-'));
 const trip = {start:1798002246832, end:1798002729339, driveMs:389227, idleMs:93280, noFuelMs:482507,
     km:2.726, l:0, lIdle:0, vmax:58.73, odo0:null, odo1:null, tank0:34, tank1:34, src:{}};
 const legacy=Array.from({length:5},(_,i)=>Object.assign({},trip,{start:trip.start-(5-i)*3600000,src:null}));
+legacy[4].start=Date.UTC(2179,5,5);
+legacy[4].km=10.804;
 const damaged=Object.assign({},trip,{start:Date.UTC(2179,5,5),end:Date.UTC(2179,5,5)});
 fs.writeFileSync(path.join(dataDir,'trips.json'),JSON.stringify({v:2,price:92,cur:damaged,trips:legacy}));
 const hu = require('../kit/tools/hu-stub').headUnit(stage, {fresh:true, dataDir,
@@ -132,7 +134,7 @@ async function run(){
     assert.strictEqual(shown['Топливо · расчёт'],null);
     assert.strictEqual(fs.readFileSync(path.join(dataDir,'trips.json'),'utf8'),before);
     G.readout=original;
-    hu.display.onTab(1); await tick(300);save('totals');
+    hu.display.onTab(1); await tick(300);save('totals-empty');
     assert(!bcWatch.closed);
     assert(history.every(w=>!w.closed));
     assert.strictEqual(watches.filter(w=>w.iface.endsWith('.ResetLogic2')).length,1);
@@ -181,10 +183,11 @@ async function run(){
     assert.strictEqual(row.tank1,34);
     assert.strictEqual(row.tank0,null);
     assert.deepStrictEqual(stored().legacy,legacy);
-    const table=G.table;let rows;
+    const table=G.table;let rows,totals;
     const tap=key=>frame.targets.find(t=>t.key===key).run();
     G.table=(c,t,x,y,w,cols,data,opts)=>{
         if(cols.length===9) rows=data;
+        if(cols.length===6) totals=data;
         return table(c,t,x,y,w,cols,data,opts);
     };
     visible=true;
@@ -197,9 +200,19 @@ async function run(){
     tap('trip-newer');await tick(1100);
     tap('trip-archive');await tick(1100);save('archive');
     assert.strictEqual(rows.length,5);
+    assert.strictEqual(rows[0][0],'Дата неизвестна');
+    assert.strictEqual(rows[0][2],'10,8');
+    assert(rows[1][0].includes('2026'));
     assert.deepStrictEqual(rows[0].slice(4,7),['—','—','—']);
     tap('trip-bmw');await tick(1100);
     assert.strictEqual(rows[0][2],'36,0');
+    tap('totals');await tick(1100);save('totals');
+    assert.deepStrictEqual(totals.map(r=>r[1]),['1','5','8','8','8','8']);
+    assert.deepStrictEqual(totals[0].slice(2),['36,1','3,57','9,9','329']);
+    assert.deepStrictEqual(totals[2].slice(2),['286,0','28,31','9,9','2605']);
+    assert(frame.targets.some(t=>t.key==='price'));
+    tap('trips');await tick(1100);
+    assert.deepStrictEqual(stored().legacy,legacy);
     hu.display.onTab(5);await tick(1100);
     const active=name=>watches.filter(w=>w.iface.endsWith('.'+name) && !w.closed);
     assert.strictEqual(active('ResetLogic2').length,1);

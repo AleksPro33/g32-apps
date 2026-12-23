@@ -10,7 +10,7 @@
  *            one starts on the page after the last. data/screens.json. The one Settings names is the
  *            home-screen widget.
  *   Trips    BMW STARTOFDRIVING, last 30 confirmed periods and the original archive
- *            (bmw-trips.json). Local gauge counters and totals still use trips.json.
+ *            (bmw-trips.json). Only BMW periods enter Totals. Local gauges still use trips.json.
  *   Signals  what the car sends the head unit on its own over SOME/IP (signals.js: rpm, torque, tank,
  *            range, board computer, speed, gear, accelerations, tyres ...): no request to any unit, as fast
  *            as the car sends them. Subscribed while shown (and in the background for the trip computer).
@@ -784,9 +784,7 @@ mgu.run({
             if (d && d.got && now - d.got.t < 3000) return { lph: d.got.lph, src: 'engine unit' };
             return { lph: null, src: null };
         }
-        const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
         const pad2 = (n) => (n < 10 ? '0' : '') + n;
-        const day = (ms) => { const d = new Date(ms); return d.getDate() + ' ' + MON[d.getMonth()]; };
         const dur = (ms) => Math.floor(ms / 3600000) + ':' + pad2(Math.floor(ms / 60000) % 60);
         const tripLine = (tr) => tr.km.toFixed(1) + ' km, ' + (TRIPS.hasFuel(tr) ? tr.l.toFixed(2) + ' l' : 'fuel unavailable') + (TRIPS.hasFuel(tr) && TRIPS.per100(tr.km, tr.l) !== null ? ' (' + TRIPS.per100(tr.km, tr.l).toFixed(1) + ' l/100 km)' : '')
             + ', ' + dur(tr.driveMs) + ' h driving, ' + dur(tr.idleMs) + ' h standing, fuel from ' + (tr.src || 'nothing') + (tr.noFuelMs > 60000 ? ' (none for ' + dur(tr.noFuelMs) + ' h)' : '')
@@ -1645,8 +1643,7 @@ mgu.run({
             }) || gliding;
         }
 
-        /** Page 1: BMW trip, history and archive. Page 2: local totals and fuel price. */
-        const f2 = (x) => (x === null || x === undefined ? '--' : x.toFixed(2));
+        /** Page 1: BMW trip, history and archive. Page 2: BMW totals and fuel price. */
         /** buttons right of a panel's title; y: the panel's top (each panel's own row, not the first one's) */
         function titleButtons(cv, t, title, list, y) {
             let bx = 42 + cv.textWidth(title, 26, { font: 'bold' }) + 28;
@@ -1659,13 +1656,6 @@ mgu.run({
             const v = U.shown({ n: c.value, u: c.unit, d: c.decimals });
             return Object.assign({}, c, { value: v.n, unit: v.u, decimals: v.d });
         };
-        function boardAverage() {
-            const values = ['avgCons1', 'avgCons2'].map(id => {
-                const v = realValue(id);
-                return v && Number.isFinite(v.n) && v.u ? unitText(v.n, v.u, 1).replace('l/100km','л/100 км') : '—';
-            });
-            return 'Приборка сейчас · БК 1  ' + values[0] + '    БК 2  ' + values[1] + '    ·    масштаб не проверен';
-        }
         function drawTrips(cv, t, pg) {
             const now = Date.now(), cu = currency();
             if (pg.p === 1) { drawTotals(cv, t, now, cu); return; }
@@ -1705,33 +1695,43 @@ mgu.run({
             drawHistory(cv, t, G, titleButtons, history.data, cu, changed);
         }
         function drawTotals(cv, t, now, cu) {
-            const title = 'Итоги локального счётчика · отдельно от истории BMW';
+            const title = 'Итоги поездок BMW';
             G.panel(cv, t, 24, 52, 1552, 300, title);
             titleButtons(cv, t, title, [{ label: 'Поездка BMW', run: () => turnPage(-1), key: 'trips' }]);
-            const cur = tc.cur, row = (name, x) => {
-                if (!x || !x.n) return [name, '0', '--', '--', '--', '--'];
-                const avg = x.l === null ? null : TRIPS.per100(x.km, x.l);
-                return [name, String(x.n), unitText(x.km, 'km', 1), x.l === null ? '--' : unitText(x.l, 'l', 2), avg === null ? '--' : U.shown({ n: avg, u: 'l/100 km', d: 1 }).n.toFixed(1),
-                    x.cost === null ? '--' : f2(x.cost) + ' ' + cu];
+            cv.text('До 30 завершённых поездок и текущая',1552,89,20,t.dim,{align:'right'});
+            const money = cu === 'RUB' ? 'руб.' : cu;
+            const totals = HISTORY.totals(history.data, now, cu);
+            const fmt = (n,d) => Number.isFinite(n) ? n.toFixed(d).replace('.',',') : '—';
+            const value = (n,u,d) => {
+                if (!Number.isFinite(n)) return '—';
+                const v = U.shown({n,u,d});
+                return fmt(v.n,v.d);
             };
+            const row = (label,x) => [label,String(x.n),value(x.km,'km',1),value(x.litres,'l',2),
+                value(x.avg,'l/100 km',1),fmt(x.cost,cu==='RUB' ? 0 : 2)];
             const rows = [
-                row('Текущая запись', cur ? { n: 1, km: cur.km, l: TRIPS.hasFuel(cur) ? cur.l : null, cost: tc.cost(cur) } : null),
-                row('Last ' + TRIPS.KEEP + ' trips', tc.total('last', now)),
-                row('Today', tc.total('today', now)),
-                row('Last 7 days', tc.total('week', now)),
-                row('Last 30 days', tc.total('month', now)),
-                row('All recorded' + (tc.all.since ? ' (since ' + day(tc.all.since) + ' ' + new Date(tc.all.since).getFullYear() + ')' : ''), tc.total('all', now)),
+                row('Текущая поездка', totals.current),
+                row('Последние 5 завершённых', totals.last),
+                row('Сегодня', totals.today),
+                row('За 7 дней', totals.week),
+                row('За 30 дней', totals.month),
+                row('Все сохранённые', totals.all)
             ];
-            G.table(cv, t, 48, 108, 1504, [{ label: '', w: 470 }, { label: 'Trips', w: 130, align: 'right' }, { label: 'Distance', w: 220, align: 'right' },
-                { label: 'Fuel', w: 200, align: 'right' }, { label: shownUnit('l/100 km'), w: 200, align: 'right' }, { label: 'Cost', w: 284, align: 'right' }], rows, { rowH: 36, size: 24 });
-            G.panel(cv, t, 24, 364, 1552, 148, 'Fuel price');
-            titleButtons(cv, t, 'Fuel price', [{ label: 'Change', run: openPrice, key: 'price' }], 364);
-            G.readout(cv, t, 48, 414, { text: tc.price ? tc.price.toFixed(2) : 'not set', unit: tc.price ? cu + ' a litre' : '', size: 56 });
-            const tx = 560;
-            cv.text('Цена задаётся вручную. Стоимость считается по литрам за поездку.', tx, 426, 20, t.dim);
-            const fuel = tripFuel(now);
-            cv.text(fuel.src === 'signal' ? 'Расход · сигнал BMW, расчёт по OBD 5E' : fuel.src ? 'Расход · OBD 5E' : fuelReason() + ' · среднее БК в расчёт не входит', tx, 458, 20, t.dim);
-            cv.text(fit(cv, boardAverage(), 20, 980), tx, 490, 20, t.warn);
+            const unit = u => ({km:'км',l:'л','l/100 km':'л/100 км'})[shownUnit(u)] || shownUnit(u);
+            const cols = [{label:'Период',w:380},{label:'Поездки',w:150,align:'right'},
+                {label:'Путь, '+unit('km'),w:220,align:'right'},
+                {label:'Топливо, '+unit('l'),w:226,align:'right'},
+                {label:'Расход, '+unit('l/100 km'),w:242,align:'right'},
+                {label:'Стоимость, '+money,w:286,align:'right'}];
+            G.table(cv,t,48,108,1504,cols,rows,{rowH:35,size:24});
+            G.panel(cv, t, 24, 364, 1552, 148, 'Цена топлива');
+            titleButtons(cv, t, 'Цена топлива', [{ label: 'Изменить', run: openPrice, key: 'price' }], 364);
+            G.readout(cv, t, 48, 414, { text: tc.price ? fmt(tc.price,2) : 'Не задана',
+                unit: tc.price ? money+'/л' : '', size:56 });
+            cv.text('Поездки учитываются по дате начала. Архив приложения исключён.',520,409,20,t.dim);
+            cv.text('Расход за период рассчитан по сумме литров и общему пути.',520,447,20,t.dim);
+            cv.text(HISTORY.saneTime(now) ? 'Цена сохраняется для каждой поездки. Прочерк означает, что данных недостаточно.' :
+                'Проверьте дату МГУ. Расчёт итогов приостановлен.',520,485,20,t.dim);
         }
 
         /** a screen of your own: its gauges (the one chosen marked while browsing) */

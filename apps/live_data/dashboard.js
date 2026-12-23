@@ -12,16 +12,22 @@ function snapshot(read, diag, pressureUnit, reason) {
     const avg = read('avgCons1'), flow = n('flow'), speed = n('speed');
     const perHour = finite(speed) && speed < 5;
     const instant = finite(flow) && finite(speed) ? (perHour ? flow : flow * 100 / speed) : null;
+    const unit = ['BAR','KPA','PSI'].includes(pressureUnit) ? pressureUnit : null;
+    // Both TPMS signals are decoded to bar upstream. Compare exactly what is displayed.
+    const pressure = id => {
+        const v = n(id);
+        return unit && finite(v) && v >= 0 && v < 10 ? Math.round(v*10)/10 : null;
+    };
     return {
         torque, power, gear: gear && !gear.dim && !gear.bad && !gear.stale ? gear.text : null,
         oil: n('oil'), coolant: n('coolant'), atf: diag.atf, soot: diag.soot, regen: diag.regen,
         battery: n('battery'), tank: n('tank'), range: n('range'),
         avg: avg && avg.u === 'l/100km' ? number(avg) : null,
         instant, perHour, reason: finite(flow) ? 'Нет скорости' : reason,
-        pressureUnit,
+        pressureUnit: unit,
         tyres: corners.map(k => {
-            const p = n('p'+k);
-            return {p: pressureUnit && finite(p) && p >= 0 && p < 10 ? p : null, t:n('t'+k)};
+            const pt = pressure('pt'+k);
+            return {p:pressure('p'+k), pt:pt > 0 ? pt : null, t:n('t'+k)};
         })
     };
 }
@@ -58,14 +64,14 @@ function draw(cv, t, G, d) {
     const hair = G.withAlpha(ink,0.17);
     const text = (s,x,y,size,c,align,font) => cv.text(s,x,y,size,c||ink,{literal:true, align:align||'left',font:font||'bold'});
     const fmt = (n,dec) => finite(n) ? n.toFixed(dec || 0).replace('.',',') : '—';
-    function metric(n,unit,x,y,w,size,dec) {
+    function metric(n,unit,x,y,w,size,dec,color) {
         const label = fmt(n,dec), us = Math.min(24, Math.round(size*0.49));
         if (!finite(n)) { text('—',x,y,size*0.72,dim); return; }
         const space = cv.textWidth(unit,us,{font:'bold'})+10;
         let sz = size;
         while (sz > 23 && cv.textWidth(label,sz,{font:'num'}) + space > w) sz-=2;
         const numW = cv.textWidth(label,sz,{font:'num'});
-        text(label,x,y,sz,ink,'left','num');
+        text(label,x,y,sz,color || ink,'left','num');
         text(unit,x+numW+8,y,us,dim);
     }
     function rail(x,y,w,n,limit) {
@@ -114,8 +120,7 @@ function draw(cv, t, G, d) {
         text('—',606,279,33,dim);
         text(d.reason==='Нет OBD 5E в списке блока'?'Нет данных от DDE':d.reason,606,314,18,dim);
     }
-    metric(d.avg,'л/100 км',852,289,210,45,1);
-    if (finite(d.avg)) text('Сверить с БК 1',852,319,18,t.warn);
+    metric(d.avg,'л/100 км',852,297,210,48,1);
 
     G.panel(cv,t,584,lower,242,162,'Сажа DPF');
     G.panel(cv,t,838,lower,242,162,'Заряд АКБ');
@@ -137,8 +142,12 @@ function draw(cv, t, G, d) {
     text('Зад',1334,cy+166,20,dim,'center');
     d.tyres.forEach((v,i)=>{
         const x = i%2 ? 1424 : 1112, y = cy+(i<2?-85:85);
-        metric(v.p,'бар',x,y,138,46,1);
-        text(fmt(v.t)+(finite(v.t)?' °C':''),x,y+39,29,dim);
+        // A continuous visual comparison in either direction, without a safety threshold.
+        const steps = finite(v.p) && finite(v.pt) ? Math.round(Math.abs(v.p-v.pt)*10) : 0;
+        const color = steps ? G.mix('#ffd17c','#ff6143',1-1/steps) : ink;
+        metric(v.p,'бар',x,y-12,138,46,1,color);
+        text('Цель '+fmt(v.pt,1)+(finite(v.pt)?' бар':''),x,y+19,22,dim);
+        text(fmt(v.t)+(finite(v.t)?' °C':''),x,y+54,29,dim);
     });
     if (!d.pressureUnit) text('Единица давления неизвестна',1334,500+extra,19,t.warn,'center');
 }
