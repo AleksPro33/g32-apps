@@ -1,6 +1,7 @@
 'use strict';
 // G32: the cluster reports whole kilometres and minutes. ResetLogic2 supplies
-// seconds and averages for a named period. Neither source writes to trips.json.
+// seconds and averages for a named period. ConsumptionHistory may report a
+// finer distance for that period. None of these sources writes to trips.json.
 const {fresh} = require('./g32');
 const BC = require('./fuel-check');
 const iface = BC.interfaces[1];
@@ -32,7 +33,31 @@ function decode(v) {
         speed:metric && valid(row.speedAverage,3501) ? row.speedAverage/10 : null,
         avg:data.avgUnit==='CONSUMPTION_KM' && valid(digit,999) ? digit/10 : null};
 }
-function snapshot(now, sample, signals, price) {
+const history = ['de.bmw.infotainment.ConsumptionHistory2','de.bmw.infotainment.ConsumptionHistory3'];
+const fields = ['counterDistance','resetOption','unitDistance'];
+const currentDrive = x => x===4 || x==='STARTOFDRIVING';
+const kilometres = x => x===0 || x==='KM';
+
+// The catalogue declares a UInt32, not a resolution. Require one unambiguous
+// decimal scale consistent with the cluster. Never use digits of the odometer.
+function finer(now,km,counters) {
+    if (!(km>0) || !counters) return null;
+    let result=null;
+    for (const c of counters) {
+        if (!fields.every(f=>fresh(c[f],now,8000)) ||
+            !currentDrive(c.resetOption.v) || !kilometres(c.unitDistance.v)) continue;
+        const raw=c.counterDistance.v;
+        if (!valid(raw,4294967295)) continue;
+        const candidates=[10,100,1000].map(scale=>raw/scale)
+            .filter(x=>Math.floor(x)===km || Math.round(x)===km);
+        if (candidates.length!==1) continue;
+        const value=Math.round(candidates[0]*10)/10;
+        if (result!==null && value!==result) return null;
+        result=value;
+    }
+    return result;
+}
+function snapshot(now, sample, signals, price, counters) {
     const b=fresh(sample,now,8000) ? sample.v : null;
     const start=signals[startKey], travel=signals[dataKey];
     // KombiIF is already polled every 10 s by the recorder.
@@ -48,36 +73,70 @@ function snapshot(now, sample, signals, price) {
     const match=matchStart && (mins===b.minutes || rollover);
     const conflict=!!(b && k && (!matchStart || (mins!==null && !match)));
     const clusterOnly=!b && !!k && mins!==null;
-    const distance=clusterOnly || (match && b.metric) ? km : null;
+    const refined=match && b.metric ? finer(now,km,counters) : null;
+    const distance=refined!==null ? refined : clusterOnly || (match && b.metric) ? km : null;
     const minutes=b ? b.minutes : clusterOnly ? mins : null;
     const duration=minutes===null ? null : hm(Math.floor(minutes/60),minutes%60)+
         (b && valid(b.seconds,60)?':'+pad(b.seconds):'');
     const litres=b && b.avg!==null && distance>0 ? b.avg*distance/100 : null;
     return {start:b ? b.start : k || null,duration,km:distance,speed:b ? b.speed : null,
         avg:b ? b.avg : null,litres,cost:litres!==null && Number.isFinite(price) && price>0 ? litres*price : null,
-        conflict,clusterOnly,hasBoard:!!b};
+        conflict,clusterOnly,hasBoard:!!b,precise:refined!==null};
 }
 
-// Scope ResetLogic2 to the visible summary. Ignore late replies from a previous view.
+// Scope the watches to the visible summary. Ignore late replies from a previous view.
 function create(signals,log) {
     let active=null;
     const close=s=>{if (s && s.shutdown) Promise.resolve(s.shutdown()).catch(()=>{});};
+    function watch(session,name,handlers,onService) {
+        Promise.resolve(signals.watch(name,'1',handlers,log,{pollMs:5000,onService}))
+            .then(s=>{if (active===session) session.subs.push(s); else close(s);})
+            .catch(e=>log.warn('BMW trip: '+e));
+    }
     function sync(show) {
         if (!!active===show) return;
         const old=active;
         active=null;
-        if (old) close(old.sub);
+        if (old) old.subs.forEach(close);
         if (!show) return;
-        const session=active={};
+        const session=active={subs:[],counters:history.map(()=>({})),next:0,remaining:6};
+        const clear=()=>{session.counters=history.map(()=>({}));};
         const receive=v=>{
             if (session!==active) return;
-            session.sample={t:Date.now(),v:decode(v)};
+            const next=decode(v), prev=session.sample && session.sample.v;
+            if (!next || (prev && (prev.start!==next.start || next.minutes<prev.minutes))) clear();
+            session.sample={t:Date.now(),v:next};
         };
-        const offline=state=>{if (state==='offline' || state==='error') session.sample=null;};
-        Promise.resolve(signals.watch(iface,'1',{bcDataAll:receive},log,{pollMs:5000,onService:offline}))
-            .then(s=>{if (active===session) session.sub=s; else close(s);})
-            .catch(e=>log.warn('BMW trip: '+e));
+        watch(session,iface,{bcDataAll:receive},state=>{
+            if (state==='offline' || state==='error') {session.sample=null;clear();}
+        });
+        history.forEach((name,index)=>{
+            const handlers={};
+            fields.forEach(f=>{handlers[f]=value=>{
+                if (active!==session) return;
+                const c=session.counters[index];
+                const x=value && typeof value==='object' ? value[f] : value;
+                const v=valid(x,4294967295) || ['STARTOFDRIVING','KM','MLS'].includes(x) ? x : null;
+                if ((f==='resetOption' && !currentDrive(v)) || (f==='unitDistance' && !kilometres(v)))
+                    delete c.counterDistance;
+                c[f]={v,t:Date.now()};
+            };});
+            watch(session,name,handlers,state=>{
+                if (state==='offline' || state==='error') session.counters[index]={};
+            });
+        });
     }
-    return {sync,read:(now,last,price)=>snapshot(now,active && active.sample,last,price)};
+    function read(now,last,price) {
+        const out=snapshot(now,active && active.sample,last,price,active && active.counters);
+        if (active && active.remaining && now>=active.next && log.info) {
+            active.next=now+5000; active.remaining--;
+            const values=active.counters.map(c=>fields.map(f=>fresh(c[f],now,8000)?c[f].v:null));
+            const travel=last[dataKey];
+            log.info('BMW trip distance '+JSON.stringify({values,whole:fresh(travel,now,15000)?travel.v.wayPassed:null,
+                km:out.km,precise:out.precise,conflict:out.conflict}));
+        }
+        return out;
+    }
+    return {sync,read};
 }
-module.exports={create,decode,snapshot,startKey,dataKey,departure};
+module.exports={create,decode,snapshot,startKey,dataKey,departure,finer};

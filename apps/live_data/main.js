@@ -1648,7 +1648,7 @@ mgu.run({
             const money = cu === 'RUB' ? 'руб.' : cu;
             const units = {km:'км','km/h':'км/ч','l/100 km':'л/100 км',l:'л'};
             const cells = [
-                { label: 'Путь', value: b.km, unit: 'km', decimals: 0 },
+                { label: 'Путь', value: b.km, unit: 'km', decimals: b.precise ? 1 : 0 },
                 { label: 'Длительность', text: b.duration },
                 { label: 'Средняя скорость', value: b.speed, unit: 'km/h', decimals: 1 },
                 { label: 'Средний расход', value: b.avg, unit: 'l/100 km', decimals: 1 },
@@ -1669,9 +1669,8 @@ mgu.run({
                 b.clusterOnly ? 'Данные приборки. Нет свежих средних значений БК.' :
                 !b.hasBoard ? 'Ожидание данных бортового компьютера BMW' :
                 b.km===null ? 'Ожидание пути за тот же период' :
-                b.avg===null || b.speed===null ? 'Часть средних значений БК недоступна' :
-                'Средняя скорость и расход требуют сверки с приборкой';
-            cv.text(msg,48,230,20,t.warn);
+                b.avg===null || b.speed===null ? 'Часть средних значений БК недоступна' : '';
+            if (msg) cv.text(msg,48,230,20,t.dim);
             const price = tc.price ? 'Цена топлива  '+tc.price.toFixed(2).replace('.',',')+' '+money+'/л' : 'Задайте цену топлива в итогах';
             cv.text(price,1552,230,20,t.dim,{align:'right'});
             cv.text(b.hasBoard ? 'БК BMW  ·  С начала поездки' : b.clusterOnly ? 'Приборка BMW' : '',1552,88,21,t.dim,{align:'right'});

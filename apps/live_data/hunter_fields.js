@@ -23,6 +23,16 @@ module.exports = {
   "de.bmw.chassis.VehicleStabilizationManagement": [
    "StabilizationManagement"
   ],
+  "de.bmw.infotainment.ConsumptionHistory2": [
+   "counterDistance",
+   "resetOption",
+   "unitDistance"
+  ],
+  "de.bmw.infotainment.ConsumptionHistory3": [
+   "counterDistance",
+   "resetOption",
+   "unitDistance"
+  ],
   "de.bmw.infotainment.KombiIF": [
    "statusBordcomputerAverage",
    "statusBordcomputerTravelData",

@@ -47,24 +47,50 @@ assert.strictEqual(check(null,null,null,92,t-5000).duration,null);
 assert.strictEqual(B.decode({bcData:[drive,drive]}),null);
 assert.strictEqual(B.decode({activeResetLogic:4,bcData:[{resetOption:'REFUEL'}]}),null);
 assert.strictEqual(B.decode(packet).avg,9.9);
+const counter=(v,unit='KM',period='STARTOFDRIVING',when=t)=>({
+    counterDistance:{t:when,v},unitDistance:{t,v:unit},resetOption:{t,v:period}
+});
+for (const raw of [1116,11160,111600]) assert.strictEqual(B.finer(t,111,[counter(raw)]),111.6);
+assert.strictEqual(B.finer(t,112,[counter(1116,0,4)]),111.6);
+assert.strictEqual(B.finer(t,111,[{},counter(1110)]),111);
+assert.strictEqual(B.finer(t,111,[counter(1116),counter(1117)]),null);
+assert.strictEqual(B.finer(t,111,[counter(1116),counter(111600)]),111.6);
+assert.strictEqual(B.finer(t,0,[counter(4)]),null);
+for (const c of [counter(111),counter(2948780),counter(1116,'MLS'),counter(1116,1),
+    counter(1116,0,1),counter(1116,0,4,t-8000),counter(1116,0,4,t+1),
+    counter(null),counter(4294967295),counter('1116'),{},counter(0)]) {
+    assert.strictEqual(B.finer(t,111,[c]),null);
+}
 async function run(){
     const pending=[];
     const board=B.create({watch:(i,n,h,l,o)=>new Promise(resolve=>{
-        const w={receive:h.bcDataAll,opts:o};
+        const w={receive:h.bcDataAll,h,opts:o};
         w.ready=()=>resolve({shutdown:()=>{w.closed=true;}});
         pending.push(w);
     })},console);
     board.sync(true);board.sync(true);board.sync(false);board.sync(true);
-    assert.strictEqual(pending.length,2);
+    assert.strictEqual(pending.length,6);
     pending.forEach(w=>w.ready());
     await new Promise(resolve=>setImmediate(resolve));
-    assert(pending[0].closed && !pending[1].closed);
-    const read=()=>board.read(Date.now(),{},92);
+    assert(pending.slice(0,3).every(w=>w.closed) && pending.slice(3).every(w=>!w.closed));
+    const last={[B.startKey]:{t:Date.now(),v:start},[B.dataKey]:{t:Date.now(),v:travel}};
+    const read=()=>board.read(Date.now(),last,92);
     pending[0].receive(packet);assert.strictEqual(read().avg,null);
-    pending[1].receive(packet);assert.strictEqual(read().avg,9.9);
-    pending[1].opts.onService('offline');assert.strictEqual(read().avg,null);
-    board.sync(false);assert(pending[1].closed);
-    pending[1].receive(packet);assert.strictEqual(read().avg,null);
+    pending[3].receive(packet);assert.strictEqual(read().avg,9.9);
+    const send=w=>{w.h.counterDistance(904);w.h.unitDistance(0);w.h.resetOption(4);};
+    send(pending[1]);assert.strictEqual(read().km,90);
+    send(pending[4]);assert.strictEqual(read().km,90.4);
+    pending[4].h.resetOption(2);pending[4].h.resetOption(4);
+    assert.strictEqual(read().km,90);
+    send(pending[4]);pending[4].opts.onService('offline');
+    assert.strictEqual(read().km,90);
+    send(pending[5]);assert.strictEqual(read().km,90.4);
+    pending[3].receive({bcUnits:units,bcData:[Object.assign({},drive,{
+        dateTimeReset:Object.assign({},drive.dateTimeReset,{second:41})})]});
+    assert.strictEqual(read().km,90);
+    pending[3].opts.onService('offline');assert.strictEqual(read().avg,null);
+    board.sync(false);assert(pending.every(w=>w.closed));
+    pending[3].receive(packet);assert.strictEqual(read().avg,null);
     console.log('BMW board trip: matching, rollover, expiry, isolates, price and subscription lifetime OK');
 }
 run().catch(e=>{console.error(e);process.exit(1);});

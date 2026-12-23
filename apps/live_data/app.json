@@ -12,7 +12,7 @@
       "description": "Сводка B57, данные DDE и OBD-II, поездки и экраны приборов"
     }
   },
-  "version": "1.2.33",
+  "version": "1.2.34",
   "vendor": "custom",
   "loggingId": "OA9D",
   "iconGlyph": "gauge",
@@ -67,6 +67,18 @@
       "statusLongitudinalAccelerationMassCenter": "rs",
       "statusLateralAccelerationMassCenter": "rs",
       "statusYawVelocityVehicle": "rs"
+    },
+    "de.bmw.infotainment.ConsumptionHistory2": {
+      "_optional": "BMW trip distance in tenths of a kilometre",
+      "counterDistance": "rs",
+      "resetOption": "rs",
+      "unitDistance": "rs"
+    },
+    "de.bmw.infotainment.ConsumptionHistory3": {
+      "_optional": "BMW trip distance in tenths of a kilometre",
+      "counterDistance": "rs",
+      "resetOption": "rs",
+      "unitDistance": "rs"
     },
     "de.bmw.infotainment.KombiIF": {
       "statusRangeTankStatus": "rs",

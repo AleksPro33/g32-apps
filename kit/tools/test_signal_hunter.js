@@ -103,7 +103,8 @@ ok(new Windows(path.join(dir, 'windows')).list()[0].at === T && ws.load(ws.list(
     tab.sync(true);
     await new Promise((r) => setImmediate(r));
     const fields = require(path.join(APP, 'hunter_fields')).fields;
-    const demoInterfaces=Object.keys(fields).filter(i=>fields[i].some(f=>!['bcDataAll','gwsz','statusBordcomputerTravelStart'].includes(f))).length;
+    const demoInterfaces=Object.keys(fields).filter(i=>!i.match(/\.ConsumptionHistory[23]$/) &&
+        fields[i].some(f=>!['bcDataAll','gwsz','statusBordcomputerTravelStart'].includes(f))).length;
     ok(tab.on() && !bcInDemo && watched === demoInterfaces, 'demo: normal watches without bcDataAll (' + watched + ')');
     tab.sync(false);
     await new Promise((r) => setImmediate(r));

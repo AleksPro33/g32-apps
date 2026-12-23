@@ -42,7 +42,7 @@ hu.ctx.widget = null;
 Object.assign(hu.settings.values,{trips:true,autoScan:false,demo:'off',language:'ru',details:false,hunter:true,advanced:true});
 hu.ctx.signals.hasNative = () => true;
 hu.ctx.signals.watch = async (i,n,h,log,opts) => {
-    const w={iface:i,available:true,opts,shutdown(){w.closed=true;}};
+    const w={iface:i,available:true,opts,h,shutdown(){w.closed=true;}};
     watches.push(w); Object.assign(handlers,h); return w;
 };
 hu.ui.isVisible = () => true;
@@ -103,9 +103,20 @@ async function run(){
         bcData:[{resetOption:'REFUEL',consumptionCombustionAverageDigit:92},
             {resetOption:'STARTOFDRIVING',dateTimeReset:{year:26,month:12,day:23,hour:7,minute:50,second:26},
              dateTimeTrip:{day:0,hour:1,minute:49,second:16},speedAverage:512,consumptionCombustionAverageDigit:99}]});
-    await tick(1100);save('trip');
+    await tick(1100);save('whole');
     assert.deepStrictEqual([shown['Путь'],shown['Длительность'],shown['Средняя скорость'],shown['Средний расход'],
         shown['Топливо · расчёт'],shown['Стоимость · расчёт']],['90','01:49:16','51,2','9,9','8,91','820']);
+    const history=watches.filter(w=>w.iface.includes('ConsumptionHistory'));
+    assert.strictEqual(history.length,2);
+    const manifest=require(path.join(stage,'source/manifest.json'));
+    for (const w of history) {
+        assert.deepStrictEqual(manifest.proxies[w.iface].attributes,{counterDistance:'rs',resetOption:'rs',unitDistance:'rs'});
+        assert.strictEqual(w.opts.pollMs,5000);
+    }
+    const h=history[0].h;
+    h.resetOption('STARTOFDRIVING');h.unitDistance('KM');h.counterDistance(906);
+    await tick(1100);save('trip');
+    assert.deepStrictEqual([shown['Путь'],shown['Топливо · расчёт'],shown['Стоимость · расчёт']],['90,6','8,97','825']);
     sendStart(51);sendPath(); await tick(1100);save('trip-conflict');
     assert.strictEqual(shown['Путь'],null);
     assert.strictEqual(shown['Стоимость · расчёт'],null);
@@ -119,6 +130,7 @@ async function run(){
     G.readout=original;
     hu.display.onTab(1); await tick(300);save('totals');
     assert(bcWatch.closed);
+    assert(history.every(w=>w.closed));
     hu.display.onTab(2); await tick(300);
     assert(panel.rows.some(row=>row.sourceWarn && row.source.includes('Масштаб?')));
     assert(panel.rows.some(row=>row.source==='BMW CDS' && row.text==='62 °C'));

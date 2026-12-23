@@ -105,6 +105,7 @@ function create(ctx, opts) {
         real = new Hunter(); seen = false; demoH = new Hunter({ now: () => Date.now() }); demoStart = Date.now(); cache = null;
         if (ctx.signals && ctx.signals.watch) {
             ifaces.forEach((iface) => {
+                if (!fuelCheck && /\.ConsumptionHistory[23]$/.test(iface)) return;
                 const h = {};
                 const watchOptions = fuelCheck && fuelCheck.options(iface);
                 fields[iface].forEach((f) => {
