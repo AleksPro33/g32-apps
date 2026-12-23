@@ -31,7 +31,12 @@ load('kit/readonly-diag').ReadOnlyDiag = class {
 hu.ctx.widget = null;
 Object.assign(hu.settings.values,{trips:true,autoScan:false,demo:'off',language:'ru',details:false,hunter:true,advanced:true,theme:'m_tricolour'});
 hu.ctx.signals.hasNative = () => true;
-hu.ctx.signals.watch = async (i,n,h) => { Object.assign(handlers,h); return {iface:i,available:true}; };
+const bcWatch = {};
+hu.ctx.signals.watch = async (i,n,h,log,opts) => {
+    if (h.bcDataAll) bcWatch[i]={receive:h.bcDataAll,opts,n};
+    Object.assign(handlers,h);
+    return {iface:i,available:true,shutdown(){delete bcWatch[i];}};
+};
 hu.ui.isVisible = () => visible;
 hu.ui.text = hu.ui.selected = () => {};
 hu.ui.image = async (n,c) => { frame=c; };
@@ -123,16 +128,34 @@ async function run(){
     save('dashboard-expired');
     assert.strictEqual(last.regen,null);
     assert.strictEqual(fuelRows.length,0);
+    assert.deepStrictEqual(Object.keys(bcWatch),[]);
     hu.display.onTab(5);
     await tick(100);
+    const manifest = require(path.join(stage,'source/manifest.json'));
+    const names = ['ResetLogic','ResetLogic2','ResetLogic3'];
+    assert.strictEqual(Object.keys(bcWatch).length,3);
+    names.forEach((name,index)=>{
+        const iface='de.bmw.infotainment.resetlogic.'+name;
+        const w=bcWatch[iface];
+        assert.strictEqual(w.n,'1');
+        assert.strictEqual(manifest.proxies[iface].attributes.bcDataAll,'rs');
+        assert.strictEqual(w.opts.pollMs,5000);
+        w.opts.onService('online');
+        w.opts.onSubscription('bcDataAll','ok');
+        const row = {resetOption:'STARTOFDRIVING',currentConsumption:42,consumptionCombustionCurrentDigit:50+index};
+        w.receive(index===2 ? {bcData3:[row]} : {bcData:[row]});
+    });
     handlers.currentConsumption({consumptionCombustionCurrentDigit:81,consumptionCombustionCurrentScale:80,combustionUnit:1});
     handlers.statusCarSpeed2({speedVehicleCentreOfGravity:3200});
     const timer=timers.filter(pair=>pair[0]===250).pop()[1];
     timer();
     assert.strictEqual(fuelRows.length,1);
     assert.strictEqual(fuelRows[0].current.digit,81);
+    assert.deepStrictEqual(names.map(k=>fuelRows[0].bc[k].data.rows[0][1]),[42,51,52]);
+    assert(names.every(k=>fuelRows[0].bc[k].sub==='ok' && fuelRows[0].bc[k].service==='online'));
     assert.strictEqual(fuelRows[0].speed64.raw,3200);
     hu.display.onTab(0); await tick(1100); timer();
+    assert.deepStrictEqual(Object.keys(bcWatch),[]);
     assert.strictEqual(fuelRows.length,1);
     assert.strictEqual(last.instant,null);
     console.log('Dashboard: G32 replay, metric power, consumption, four tyres, hidden page and expiry OK');

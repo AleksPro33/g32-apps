@@ -89,7 +89,14 @@ module.exports = {
   ],
   "de.bmw.infotainment.resetlogic.ResetLogic": [
    "averageConsumption",
+   "bcDataAll",
    "currentConsumption"
+  ],
+  "de.bmw.infotainment.resetlogic.ResetLogic2": [
+   "bcDataAll"
+  ],
+  "de.bmw.infotainment.resetlogic.ResetLogic3": [
+   "bcDataAll"
   ],
   "de.bmw.infotainment.vehicle.CDS": [
    "datenFahrdynamiksensorErweitert",
@@ -177,8 +184,6 @@ module.exports = {
   "de.bmw.infotainment.misc.ComfortFunctionIuK.statusAmbientLightInteriorColour",
   "de.bmw.infotainment.misc.MDrive.dataDisplayGearbox",
   "de.bmw.infotainment.misc.MDrive.statusMSystem",
-  "de.bmw.infotainment.resetlogic.ResetLogic.averageConsumption",
-  "de.bmw.infotainment.resetlogic.ResetLogic.currentConsumption",
   "de.bmw.infotainment.vehicle.Vehicle.statusDayNightChangeOver",
   "de.bmw.infotainment.vehicle.Vehicle2.highVoltageStorageInfoToExternal",
   "de.bmw.infotainment.vehicle.Vehicle2.statusLightStatus",

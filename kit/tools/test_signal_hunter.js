@@ -88,12 +88,12 @@ ok(new Windows(path.join(dir, 'windows')).list()[0].at === T && ws.load(ws.list(
     const { Recorder } = require(path.join(KIT, 'record'));
     const themes = require(path.join(KIT, 'themes'));
     const noop = () => {};
-    let watched = 0, shut = 0, texts = [];
+    let watched = 0, shut = 0, texts = [], bcInDemo = false;
     const appDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hunter-app-'));
     const tab = require(path.join(APP, 'hunter_tab')).create({
         log: { info: noop, warn: noop, error: noop }, dataDir: appDir, spec,
         settings: { get: (k) => S[k], set: (k, v) => { S[k] = v; } },
-        signals: { watch: async () => { watched++; return { shutdown: async () => { shut++; } }; } },
+        signals: { watch: async (i,n,h) => { watched++; if (h.bcDataAll) bcInDemo=true; return { shutdown: async () => { shut++; } }; } },
     }, { native: () => false });
     tab.sync(true);
     ok(!tab.on() && watched === 0, 'off: nothing watched');
@@ -103,13 +103,14 @@ ok(new Windows(path.join(dir, 'windows')).list()[0].at === T && ws.load(ws.list(
     tab.sync(true);
     await new Promise((r) => setImmediate(r));
     const fields = require(path.join(APP, 'hunter_fields')).fields;
-    ok(tab.on() && watched === Object.keys(fields).length, 'on and a Hunter page shown: one read-only watch per interface (' + watched + ')');
+    const demoInterfaces=Object.keys(fields).filter(i=>fields[i].some(f=>f!=='bcDataAll')).length;
+    ok(tab.on() && !bcInDemo && watched === demoInterfaces, 'demo: normal watches without bcDataAll (' + watched + ')');
     tab.sync(false);
     await new Promise((r) => setImmediate(r));
     ok(shut === watched && tab._state().subs === 0, 'the page left or the screen hidden: every watch let go (' + shut + ')');
     tab.sync(true);
     await new Promise((r) => setImmediate(r));
-    ok(watched === 2 * Object.keys(fields).length && tab._state().subs === Object.keys(fields).length, 'shown again: watched again');
+    ok(!bcInDemo && watched === 2 * demoInterfaces && tab._state().subs === demoInterfaces, 'shown again: demo still excludes bcDataAll');
     const t = themes.theme('m_tricolour');
     const canvas = (own) => { const cv = new Recorder(1600, 520), text = cv.text.bind(cv); texts = []; cv.text = (s, ...a) => { texts.push(String(s)); return text(s, ...a); }; if (own) cv.own = true; return cv; };
     const demoH = tab._state().demoH;

@@ -106,15 +106,19 @@ function create(ctx, opts) {
         if (ctx.signals && ctx.signals.watch) {
             ifaces.forEach((iface) => {
                 const h = {};
+                const watchOptions = fuelCheck && fuelCheck.options(iface);
                 fields[iface].forEach((f) => {
+                    if (f === 'bcDataAll' && !watchOptions) return;
                     h[f] = (v) => {
                         if (g !== gen) return;                      // a watch from an earlier start, still being let go
-                        if (fuelCheck && !demoOn()) fuelCheck.feed(f, v, Date.now());
+                        const fuel = fuelCheck && !demoOn() && fuelCheck.feed(f, v, Date.now(), iface);
+                        if (f === 'bcDataAll' && !fuel) return;
                         if (!seen) { seen = true; log.info('signal hunter: the car answers (' + iface + ')'); }
-                        real.update(iface + '|' + f, v);
+                        real.update(iface + '|' + f, f === 'bcDataAll' ? fuel : v);
                     };
                 });
-                Promise.resolve(ctx.signals.watch(iface, '1', h, log)).then((s) => {
+                if (!Object.keys(h).length) return;
+                Promise.resolve(ctx.signals.watch(iface, '1', h, log, watchOptions || undefined)).then((s) => {
                     if (!s) return;
                     // stopped, or stopped and started again, while this watch was being set up: let it go
                     if (listening && g === gen) subs.push(s); else if (s.shutdown) Promise.resolve(s.shutdown()).catch(() => {});

@@ -270,7 +270,10 @@ class Flow {
         }
         if (this.last && t > this.last.t) {
             const d = (raw - this.last.raw + 65536) % 65536, dt = t - this.last.t;
-            if (dt > 5000 || d > 40000) { this.acc = 0; this.accT = 0; }               // a gap or a reset: start again
+            if (dt > 5000 || d > 40000) {
+                this.acc = this.accT = 0;
+                this.rate = this.rateT = null;
+            }
             else {
                 this.acc += d; this.accT += dt;
                 if (this.accT >= 1000) { this.rate = this.acc / this.accT * 1000; this.rateT = t; this.acc = 0; this.accT = 0; }
