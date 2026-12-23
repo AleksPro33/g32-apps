@@ -1,6 +1,6 @@
 'use strict';
-// Comfort 0.6.13 sends a single JSON line immediately on accept, before
-// re-probing seats. Never write, poll, subscribe or start a diagnostic client.
+// Legacy service sends cached status on accept. Only an explicit user check
+// on a supporting service asks for a fresh read via the shared queue.
 const net = require('net');
 const SOCKET = '/run/iteriodev-comfort/ctl.sock';
 const AXES = ['SLV','SHV','LNV','SNV','KHV','STV','LBV','LKV'];
@@ -92,7 +92,7 @@ function create(changed, connect, clock) {
         const wait = last === null ? 0 : Math.max(0, Math.ceil((RETRY-(t-last))/1000));
         return Object.assign({age:stamp === null ? null : Math.floor((t-stamp)/1000),wait},result);
     }
-    function start() {
+    function start(refresh) {
         if (active || snapshot().wait) return false;
         last = now();
         stamp = null;
@@ -115,13 +115,31 @@ function create(changed, connect, clock) {
             socket.setEncoding('utf8');
             socket.on('data', chunk => {
                 if (active !== job) return;
-                const end = chunk.indexOf('\n');
-                line += end < 0 ? chunk : chunk.slice(0,end);
-                if (line.length > LIMIT) return finish({state:'invalid'});
-                if (end < 0) return;
-                let parsed;
-                try { parsed = decode(line); } catch (_) { parsed = {state:'invalid'}; }
-                finish(parsed);
+                line+=chunk;
+                while(active===job){
+                    const end=line.indexOf('\n');
+                    if((end<0?line.length:end)>LIMIT)return finish({state:'invalid'});
+                    if(end<0)return;
+                    const frame=line.slice(0,end);
+                    line=line.slice(end+1);
+                    try{
+                        const msg=JSON.parse(frame);
+                        if(job.requested){
+                            if(!msg.axesRead)continue; // unrelated status broadcast
+                            if(msg.axesRead!=='ok')return finish({state:['busy','stationary'].includes(msg.axesRead)?msg.axesRead:'unavailable'});
+                        }else if(refresh===true&&msg.state&&msg.state.seats&&msg.state.seats.g32ReadAxes===1){
+                            const s=msg.state.seats;
+                            if(s.moving||s.job||s.stopUnconfirmed)return finish({state:'busy'});
+                            if(s.stationary!==true)return finish({state:'stationary'});
+                            job.requested=true;
+                            clearTimeout(job.timer);
+                            job.timer=setTimeout(()=>finish({state:'timeout'}),7000);
+                            socket.write('{"op":"readAxesG32"}\n');
+                            continue;
+                        }
+                        return finish(decode(frame));
+                    }catch(_){return finish({state:'invalid'});}
+                }
             });
         } catch (e) { finish(failure(e)); }
         return true;

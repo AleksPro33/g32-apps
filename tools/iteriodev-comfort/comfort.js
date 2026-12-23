@@ -840,7 +840,7 @@ function main() {
     const status = (client) => ({ state: {
         parked: stationary(), carOn: car.on, ambient: { settings: data.ambient, carOn: car.ambientOn, lit, mode: car.mode,
             modules: (mods || []).map((m) => ({ id: amb.key(m), name: m.name, zone: m.zone, fault: m.fault })) },
-        seats: { g32Exit: 1, exitRevision, exitReady:per(exitReady), exitOwned: !!exitClient && client === exitClient,
+        seats: { g32ReadAxes: 1, g32Exit: 1, exitRevision, exitReady:per(exitReady), exitOwned: !!exitClient && client === exitClient,
             g32Room: 1, roomRevision, roomOwned: !!roomClient && client === roomClient,
             occupancySchema: confidence !== null, passengerEmpty:passengerEmpty(),
             g32Guard: 1, g32Restore: 1, exitPositions: data.exit, seatMemory: true, stationary: stationary(), pos: mover.pos,
@@ -870,7 +870,32 @@ function main() {
             Object.keys(mover.probing).some(s => mover.probing[s])) return 'busy';
         return null;
     }
+    let lastAxesRead = null;
+    async function readAxes(c) {
+        const answer = state => {
+            if (!c.destroyed) c.write(JSON.stringify(Object.assign({axesRead:state},state==='ok'?status(c):{}))+'\n');
+        };
+        const unavailable = () => shuttingDown || restoreUncertain || seatWork() || mover.motion ||
+            mover.failed || mover.stopUnconfirmed || writing || c.destroyed ||
+            Object.keys(mover.probing || {}).some(s=>mover.probing[s]);
+        const now = Date.now();
+        if (unavailable() || snapshotReads || (lastAxesRead!==null && now-lastAxesRead<5000)) return answer('busy');
+        if (!stationary()) return answer('stationary');
+        lastAxesRead = now;
+        snapshotReads++;
+        try {
+            for (const key of SEATS) {
+                if (unavailable()) return answer('busy');
+                if (!stationary()) return answer('stationary');
+                await mover.read(key,true);
+            }
+            if (unavailable()) return answer('busy');
+            answer(stationary()?'ok':'stationary');
+        } catch (_) { answer('unavailable'); }
+        finally { snapshotReads--; }
+    }
     function request(c, q) {
+        if(q.op==='readAxesG32'){readAxes(c).catch(()=>{});return;}
         if (q.op === 'restoreG32') {
             const error = require('./restore').apply(q, data, DATA, restoreGuard, () => { restoreUncertain = true; });
             const result = { id:typeof q.id === 'string' && q.id.length === 16 ? q.id : null, ok:!error };

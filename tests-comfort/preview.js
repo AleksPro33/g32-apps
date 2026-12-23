@@ -68,7 +68,7 @@ async function run() {
     inputs.statusSeatHeatingDRR({statusSeatHeaterDRR:3});
     inputs.statusSeatHeatingPSR({statusSeatHeaterPSR:1});
     await frame('all-seats','all-seats');
-    assert.deepStrictEqual(recorder.targets.map(v=>v.key),['all-back']);
+    assert.deepStrictEqual(recorder.targets.map(v=>v.key),['rear-arm','all-back']);
     await frame('all-back','home');
     await frame('climate-0','climate-bmw');
     assert(target('compare')&&!target('temp-0-0'));

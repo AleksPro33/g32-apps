@@ -5,7 +5,8 @@ const owners = ['Водитель','Пассажир'];
 const blue='#65c9ff', green='#71e7c2', white='#eff6ff', muted='#a5bdd4', amber='#ffc583';
 const errors = {
     idle:'Проверка двух передних кресел', reading:'Получаем ответ Comfort…',
-    busy:'Сейчас выполняется регулировка', stationary:'Comfort не подтвердил остановку',
+    busy:'Служба занята', stationary:'Comfort не подтвердил P и 0 км/ч',
+    unavailable:'Не удалось обновить положения кресел',
     timeout:'Comfort не ответил вовремя', lost:'Соединение прервано',
     invalid:'Не удалось разобрать ответ', denied:'Нет доступа к службе Comfort',
     offline:'Служба Comfort недоступна', expired:'Срок показа снимка истёк'
@@ -72,7 +73,8 @@ function panel(cv,text,hit,probe,details) {
             AXES.forEach((code,n)=>{
                 const u=x+24+Math.floor(n/4)*363,y=234+(n%4)*53;
                 const count=s.drives[code];
-                text(code,u,y,26,count===undefined?muted:blue);
+                const title=code==='KHV'?'Подголовник':code==='LKV'&&i===0?'Верх спинки':code;
+                text(title,u,y,title===code?26:20,count===undefined?muted:blue);
                 const sample=s.samples&&s.samples[code];
                 const dt=sample&&sample.at?Date.now()-sample.at:-1;
                 const age=dt<0?'нет даты':dt<60000?Math.floor(dt/1000)+' с':dt<3600000?Math.floor(dt/60000)+' мин':'> 1 ч';

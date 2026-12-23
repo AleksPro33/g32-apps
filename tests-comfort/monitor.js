@@ -33,6 +33,8 @@ async function run() {
             Object.assign(attrs,{statusSeatAdjustmentDR:'rs',statusSeatAdjustmentPS:'rs',statusSeatAdjustment:'rs',statusConfigSMFAMode:'rs'});
         if(iface==='de.bmw.infotainment.misc.ComfortFunctionIuK')
             Object.assign(attrs,{statusMemoryModeDR:'rs',statusMemoryModePS:'rs',statusSeatAdditionalFunctionSeatDR:'rs',statusSeatAdditionalFunctionSeatPS:'rs'});
+        if(/\.(ComfortFunctionIuK|SeatFunction)$/.test(iface))
+            Object.assign(attrs,{statusSeatAdjustmentDRR:'rs',statusSeatAdjustmentPSR:'rs'});
         if(iface===FIELDS[0].iface)Object.assign(attrs,{statusACFunctionsAvailibility:'rs',operationStratificationSeatHeating:'w',statusSeatHeatingDRR:'rs',statusSeatHeatingPSR:'rs'});
         if(iface===FIELDS[2].iface)Object.assign(attrs,{seatMassageFL:'w',seatMassageFR:'w'});
         if(iface==='de.bmw.infrastructure.VehicleInformation')Object.assign(attrs,{statusGearboxDrive:'rs',DataPowerTrain2:'rs'});
@@ -110,12 +112,13 @@ async function run() {
     cl.handlers.statusSeatHeatingDR(0);
     eq(row(0).label, 'Выкл.');
     cl.handlers.statusSeatHeatingDR(0);
-    eq(mon.snapshot().history.length, 0);
+    eq(mon.snapshot().history.length, 1);
+    eq(mon.snapshot().history[0].field.name, 'statusSeatHeatingDRR');
     cl.handlers.statusSeatHeatingDR(3);
     eq(row(0).label, 'Ступень 3');
     eq(row(0).data.level, 3);
     eq(row(3).data, null);
-    eq(mon.snapshot().history.length, 1);
+    eq(mon.snapshot().history.length, 2);
     mass.handlers.statusSeatMassageFR('MASSAGE_ACTIVE');
     eq(row(5).label, 'Вкл.');
     cl.available = false;

@@ -33,13 +33,28 @@ function accepts(d,value){
     if(d.type!=='enum'||!d.items)return false;
     return Object.prototype.hasOwnProperty.call(d.items,value)||Object.keys(d.items).some(k=>d.items[k]===value);
 }
+// Two known formats only. On ID7 all additional channels must be present
+// and explicitly support a neutral value; never guess a numeric default.
+function neutralMassage(members,pos){
+    if(Object.keys(members).length===3)return {};
+    if(Object.keys(members).length!==17)return null;
+    const idle={
+        ['operationPopUp'+pos]:'KEINE_AKTION',
+        ['operationVelocityPneumaticSeat'+pos]:'SIGNAL_UNBEFUELLT',
+        ['operationAdjustmentLumbar'+pos]:'KEINE_AKTION',
+        ['operationIndividualDuration'+pos]:'SIGNAL_UNBEFUELLT'
+    };
+    for(let n=1;n<=5;n++)for(const type of ['Activation','Adjustment'])
+        idle['operation'+type+'IndividualStep'+n+pos]='NO_CHANGE';
+    return Object.keys(idle).every(k=>accepts(members[k],idle[k]))?idle:null;
+}
 function inspect(db){
-    const {FIELD,CHANNELS,encode}=require('./climate-control');
+    const {FIELD,HEAT_AND_VENT,encode}=require('./climate-control');
     const out={};
     if(!db||!db.interfaces||!db.datatypes)throw Error('catalog');
-    for(const i of CHANNELS){
+    for(const i of HEAT_AND_VENT){
         try {
-            const members=shape(db,FIELDS[i].iface,FIELD);
+            const members=shape(db,FIELDS[0].iface,FIELD);
             if(Object.keys(members).length!==17)continue;
             out[i]=[0,1,2,3].every(n=>{
                 const v=encode(i,n);
@@ -50,14 +65,15 @@ function inspect(db){
     for(const i of [2,5]){
         try {
             const pos=FIELDS[i].pos, members=shape(db,FIELDS[i].iface,'seatMassage'+pos.slice(0,2));
-            if(Object.keys(members).length!==3)continue;
+            const idle=neutralMassage(members,pos);
+            if(!idle)continue;
             const on='operationMassage'+pos;
             const strength=['operationPneumaticSeat'+pos+'Intensity','operationIntensityPneumaticSeat'+pos].find(k=>members[k]);
             const program=['operationPneumaticSeat'+pos+'Program','operationProgramPneumaticSeat'+pos].find(k=>members[k]);
             if(!strength||!program||!['MASSAGE_ACTIVE','MASSAGE_INACTIVE'].every(v=>accepts(members[on],v)))continue;
             if(![1,2,3].every(n=>accepts(members[strength],'STUFE_'+n)))continue;
             const programs=[1,2,3,4,5,6,7,8].filter(n=>accepts(members[program],'PROGRAMM_'+n));
-            if(programs.length)out[i]={on,strength,program,programs};
+            if(programs.length)out[i]={on,strength,program,programs,idle};
         }catch(_){out[i]=false;}
     }
     return out;

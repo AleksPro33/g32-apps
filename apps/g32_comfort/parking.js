@@ -6,6 +6,9 @@ const FIELDS = [
     ['de.bmw.infotainment.vehicle.Vehicle2','statusCarSpeed2','speedVehicleCentreOfGravity']
 ];
 const FRESH=800, STABLE=1000;
+// DataPowerTrain2 is a 1 Hz subscription on this ID7. Speed and the primary
+// selector retain their 800 ms deadline. Never hold P across a conflicting value.
+const POWERTRAIN_FRESH=1150;
 function time(){
     const t=process.hrtime();
     return t[0]*1000+Math.floor(t[1]/1000000);
@@ -24,12 +27,12 @@ function monitor(signals, invalid, clock, comfortOnly=false){
     function status(){
         const t=now();
         const values=(group||[null,null]).map(r=>{
-            if(!r||!r.sub||r.sub.error||r.sub.available!==true||r.at===null||t<r.at||t-r.at>FRESH){
-                if(r)r.at=null;
+            if(!r||!r.sub||r.sub.error||r.sub.available!==true||r.at===null||t<r.at||t-r.at>(r.limit||FRESH)){
+                if(r){r.at=null;r.selector=null;}
                 return null;
             }
             if (comfortOnly && r.selector) {
-                const recent = Object.keys(r.selector).map(k=>r.selector[k]).filter(v=>t>=v.at&&t-v.at<=FRESH);
+                const recent = Object.keys(r.selector).map(k=>r.selector[k]).filter(v=>t>=v.at&&t-v.at<=v.limit);
                 return recent.length ? recent.every(v=>v.parked) : null;
             }
             return r.value;
@@ -46,14 +49,17 @@ function monitor(signals, invalid, clock, comfortOnly=false){
             function receive(v,alt=false){
                 if(group!==g)return;
                 const t=now();
-                if(r.at===null||t<r.at||t-r.at>FRESH)since=null;
+                if(r.at===null||t<r.at||t-r.at>(r.limit||FRESH))since=null;
                 const x=v&&typeof v==='object'?v[member]:undefined;
                 r.value=i===0?(x==='P'||x===1?true:['D','R','N',2,3,4].includes(x)?false:null):
                     Number.isInteger(x)&&x>=0&&x<65535?x===0:null;
                 if (comfortOnly && i===0) {
                     const stage=v && v.statusGearSelectionDrive;
                     if(!r.selector)r.selector={};
-                    r.selector[alt?'secondary':'main']={at:t,parked:alt?(stage==='P'||stage===3):r.value===true};
+                    r.limit=alt?POWERTRAIN_FRESH:FRESH;
+                    const parked=alt?(stage==='P'||stage===3):r.value===true;
+                    if(!parked)r.selector={};
+                    r.selector[alt?'secondary':'main']={at:t,parked,limit:r.limit};
                 }
                 r.at=t;
                 if(!status().ready)invalid();

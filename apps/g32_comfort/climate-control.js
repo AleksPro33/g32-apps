@@ -1,15 +1,18 @@
 'use strict';
 // A single transaction for both control screens. Never queue another write
 // behind a pending one or treat a successful setter as physical feedback.
-const { FIELDS, FRESH_SECONDS } = require('./monitor');
+const monitor = require('./monitor');
+const FIELDS = monitor.FIELDS.concat(monitor.REAR), FRESH_SECONDS=monitor.FRESH_SECONDS;
 const { time } = require('./parking');
 const FIELD = 'operationStratificationSeatHeating';
 const CHANNELS = [0,1,3,4];
-const ALL=CHANNELS.concat([2,5]);
+const HEAT_AND_VENT=CHANNELS.concat([6,7]), ALL=HEAT_AND_VENT.concat([2,5]);
+const expand=s=>Object.assign({},s,{rows:s.rows.concat(s.rear||[])});
+const checked=i=>i>=6?HEAT_AND_VENT:CHANNELS;
 const valid = n => Number.isInteger(n) && n >= 0 && n <= 3;
 
 function encode(index, level) {
-    if (!CHANNELS.includes(index) || !valid(level)) throw Error('Invalid climate request');
+    if (!HEAT_AND_VENT.includes(index) || !valid(level)) throw Error('Invalid climate request');
     const value = {}, idle = 'KEINE_AKTION';
     for (const zone of ['Driver','Passenger','DriverRear','PassengerRear']) {
         value['oPStratificationSeatHeaterAIC'+zone] = 31;
@@ -20,7 +23,8 @@ function encode(index, level) {
         value['oPFunctionNeckHeaterAIC'+zone] = idle;
     }
     value.operationSeatHeaterAIC3Tier = idle;
-    const name = 'oPFunctionStageSeat'+(index%3 ? 'Climate' : 'Heater')+'AIC'+(index>=3 ? 'Passenger' : 'Driver');
+    const name = 'oPFunctionStageSeat'+(index===1||index===4?'Climate':'Heater')+'AIC'+
+        (FIELDS[index].side?'Passenger':'Driver')+(index>=6?'Rear':'');
     value[name] = 'STUFE_'+level;
     return value;
 }
@@ -48,11 +52,13 @@ function create(signals, source, safe, clock=time) {
         }else{
             if(!s.online)return 'Климат не на связи';
             // A shared command requires feedback from all four front channels.
-            const bad=CHANNELS.find(k=>!fresh(s.rows[k])||!s.rows[k].data.known||!valid(s.rows[k].data.level));
+            const bad=checked(i).find(k=>!fresh(s.rows[k])||!s.rows[k].data.known||!valid(s.rows[k].data.level));
             if(bad!==undefined){
                 const r=s.rows[bad];
-                return (r.stale?'Устарел':'Нет данных')+' · '+['нагрев Л','обдув Л','','нагрев П','обдув П'][bad];
+                return (r&&r.stale?'Устарел':'Нет данных')+' · '+['нагрев Л','обдув Л','','нагрев П','обдув П','','сзади Л','сзади П'][bad];
             }
+            // Front climate modes must not be presented as rear mode signals.
+            if(i>=6)return '';
             const mode=s.modes[FIELDS[i].side];
             if(mode!=='manual')return mode==='AUTO'?'Режим AUTO':s.modeAge>=FRESH_SECONDS?'Режим устарел':'Режим не определён';
         }
@@ -66,7 +72,7 @@ function create(signals, source, safe, clock=time) {
         if(dt<0||dt>=5500)return finish('Нет подтверждения');
         if(s.epoch!==p.epoch||reason(p.index,s)||proxy(p.index)!==p.proxy)return finish('Проверка прервана');
         const i=p.index,r=s.rows[i],d=r.data;
-        if(!FIELDS[i].pos&&CHANNELS.some(k=>k!==i&&s.rows[k].data.level!==p.before[k]))
+        if(!FIELDS[i].pos&&checked(i).some(k=>k!==i&&s.rows[k].data.level!==p.before[k]))
             return finish('Изменились другие настройки');
         if(FIELDS[i].pos){
             const other=s.rows[i===2?5:2];
@@ -84,7 +90,7 @@ function create(signals, source, safe, clock=time) {
     }
     function request(index,level,program) {
         if(pending||inFlight||!valid(level)||!ALL.includes(index))return false;
-        const snap=source.snapshot(),why=reason(index,snap,true);
+        const snap=expand(source.snapshot()),why=reason(index,snap,true);
         if(why){result=why;return false;}
         const row=snap.rows[index],data=row.data;
         let payload;
@@ -95,8 +101,8 @@ function create(signals, source, safe, clock=time) {
             if(level&&data.active===true&&data.program===program&&data.intensity===level){result='Уже установлено';return false;}
             // Structure requires a valid intensity and program even for INACTIVE.
             const intensity=level||data.intensity||data.reportedStrength||1;
-            payload={[shape.on]:level?'MASSAGE_ACTIVE':'MASSAGE_INACTIVE',
-                [shape.strength]:'STUFE_'+intensity,[shape.program]:'PROGRAMM_'+program};
+            payload=Object.assign({},shape.idle,{[shape.on]:level?'MASSAGE_ACTIVE':'MASSAGE_INACTIVE',
+                [shape.strength]:'STUFE_'+intensity,[shape.program]:'PROGRAMM_'+program});
         }else{
             if(data.level===level){result='Уже установлено';return false;}
             payload=encode(index,level);
@@ -109,10 +115,10 @@ function create(signals, source, safe, clock=time) {
         // The kit serializes native operations. Recheck at actual dispatch,
         // including screen ownership, freshness and the original target state.
         const guarded={setValue(field,value,timeout){
-            const now=source.snapshot(),dt=clock()-p.at;
+            const now=expand(source.snapshot()),dt=clock()-p.at;
             if(pending!==p||dt<0||dt>900||now.epoch!==p.epoch||reason(index,now,true)||proxy(index)!==p.proxy||
                 now.rows[index].data.raw!==p.raw||field!==key(index)||value!==payload||
-                (!FIELDS[index].pos&&CHANNELS.some(k=>now.rows[k].data.level!==p.before[k])))
+                (!FIELDS[index].pos&&checked(index).some(k=>now.rows[k].data.level!==p.before[k])))
                 throw Error('cancelled');
             p.seq=now.rows[index].seq;
             return p.proxy.setValue(field,value,timeout);
@@ -125,12 +131,13 @@ function create(signals, source, safe, clock=time) {
                 if(reply===false||(reply&&(reply.error||reply.accepted===false||reply.success===false)))
                     return finish('Запрос отклонён');
                 p.accepted=true;
-                check(source.snapshot());
+                check(expand(source.snapshot()));
             },fail);
             return true;
         }catch(_){fail();return false;}
     }
     function view(snap) {
+        snap=expand(snap);
         check(snap);
         const reasons={};
         for(const i of ALL)reasons[i]=reason(i,snap);
@@ -139,4 +146,4 @@ function create(signals, source, safe, clock=time) {
     return {request,view,cancel(){if(pending)finish('Проверка прервана');},
         arm(schema){finish('');profile=schema;rights={};}};
 }
-module.exports={create,encode,FIELD,CHANNELS,ALL};
+module.exports={create,encode,FIELD,CHANNELS,ALL,HEAT_AND_VENT};

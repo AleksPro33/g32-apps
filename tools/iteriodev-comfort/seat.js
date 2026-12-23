@@ -7,8 +7,8 @@
  *   2E D7 08 <motor> <action> <pwm %>   MOTOR: motor = TAB_SV_MOTOREN_FCT (00 SLV fore/aft, 01 SHV height,
  *                             02 LNV backrest, 03 SNV tilt, 04 KHV headrest), action 00 stop / 01 plus / 02 minus
  *   22 D7 02                  HALLZAEHLER: u16 per axis SLV SHV LNV SNV KHV STV LBV LKV (+3 spare), 8192..57344
- *   22 D7 00                  CONFIG_HW: per motor 0 none, 1 motor only, 2 motor + hall sensor (probe(), only for a seat
- *                             whose D702 gives no position): a motor-only axis moves while held, without readings (0.4.0)
+ *   22 D7 00                  CONFIG_HW: per motor 0 none, 1 motor only, 2 motor + hall sensor. Probe once after D702
+ *                             to distinguish a real counter at its midpoint from an absent axis.
  * End stop = no progress since the newest reading at least STALL_MS old (0.4.0: a slow gateway took longer than that
  * between two readings and stopped every recall half way); a recall takes a standstill short of its target twice for
  * a pause (the seat module holding its motors, e.g. while the engine starts) before it takes it for the end stop.
@@ -74,7 +74,8 @@ function parseHall(uds, cfg) {
 /** 22 D700 CONFIG_HW reply -> { SLV: 0 none | 1 motor only | 2 motor + hall sensor, ... } (TAB_CONFIG_HW_MOTOR). A seat
  * with motors only (electric seats with memory on the driver's side only, user 2026-11-09) moves, but has no position */
 function parseConfig(uds) {
-    if (uds.length < 3 + AXES.length) throw new Error('short CONFIG_HW');
+    if (uds.length < 3 + AXES.length || uds[0] !== 0x62 || uds[1] !== 0xd7 || uds[2] !== 0)
+        throw new Error('invalid CONFIG_HW');
     const out = {};
     AXES.forEach((a, i) => { out[a] = uds[3 + i] <= 2 ? uds[3 + i] : 0; });
     return out;
@@ -174,8 +175,8 @@ class Mover {
     }
 
     /** at the start, when the car is switched on and when an app connects while a seat is still unknown (force: not held
-     * back by REPROBE_MS): where it is (D702, as up to 1.4.x); only a seat that answered without a position is asked which
-     * motors it has (D700: motors without hall sensors; an axis with one standing at 0x8000). 1.5.0 asked D700 first and
+     * back by REPROBE_MS): position first (D702), then D700 to resolve ambiguous midpoints.
+     * A non-midpoint D702 counter always wins over a conflicting D700. 1.5.0 asked D700 first and
      * believed it, and a car's passenger seat (positions fine) vanished (user 2026-11-09). No answer at all (0.6.0,
      * issue #29: an empty passenger half, nothing said): reported, D700 not asked (the queue waits PROBE_MS each) */
     async probe(seat, force) {
@@ -183,11 +184,16 @@ class Mover {
         this.probing[seat] = true; this.probedAt[seat] = Date.now();
         let err = null, raw = null;
         try { raw = await this.uds.send(UNITS[seat], 0x22, [0xd7, 0x02], PROBE_MS); this.pos[seat] = parseHall(raw, this.cfg[seat]); } catch (e) { err = e; }
-        if (!Object.keys(this.pos[seat]).length && !(err && err.code === 'timeout')) {
+        // G32: KHV is exactly 0x8000 at one end of travel. Cache D700 even if
+        // all counters are nonzero now: an axis may reach 0x8000 on a later read.
+        // A failed optional lookup must never discard valid positions.
+        const partial = Object.keys(this.pos[seat]).length > 0;
+        if ((!partial && !(err && err.code === 'timeout')) ||
+            (partial && raw && !this.cfg[seat] && raw.length >= 3 + 2 * AXES.length)) {
             try {
                 this.cfg[seat] = parseConfig(await this.uds.send(UNITS[seat], 0x22, [0xd7, 0x00], PROBE_MS));
                 if (raw) this.pos[seat] = parseHall(raw, this.cfg[seat]);
-            } catch (e) { err = err || e; }
+            } catch (e) { if (!partial) err = err || e; }
         }
         this.samples(seat, err ? null : this.pos[seat], err);
         // A D700-only motor can still be found when D702 is unsupported. Sample errors
@@ -590,14 +596,14 @@ if (require.main === module && process.argv.includes('--test')) {
         assert.ok(bare.filter((s) => s === '2e d7 8 0 1 64').length >= 2 && !bare.slice(b0).some((s) => s === '22 d7 2'), bare.join(' | '));
         assert.strictEqual((await only.room()).why, 'no positions');
         // a seat whose D700 says nothing usable but whose D702 reports positions (a car's passenger seat lost in 1.5.0,
-        // user 2026-11-09): the positions win, D700 is not even asked
+        // user 2026-11-09): the positions win even with an empty D700
         const odd = [], both = new Mover({ send: (u, s, d) => {
             odd.push([s].concat(d).map((x) => x.toString(16)).join(' '));
             if (s === 0x22 && d[1] === 0x00) return Promise.resolve([0x62, 0xd7, 0x00, 0, 0, 0, 0, 0, 0, 0, 0]);
             return fake.send(u, s, d);
         } }, () => true);
         await both.probe('passenger');
-        assert.deepStrictEqual([both.axes('passenger'), both.hall('passenger', 'SLV'), odd.includes('22 d7 0')], [['SLV', 'LNV'], true, false]);
+        assert.deepStrictEqual([both.axes('passenger'), both.hall('passenger', 'SLV'), odd], [['SLV', 'LNV'], true, ['22 d7 2','22 d7 0']]);
         assert.strictEqual(only.found.passenger, 'ok');
         // 0.6.0 (issue #29): a seat module that never answers is reported as such (D700 not asked, the queue waits for
         // each); one refusing both; a hall axis standing at 0x8000 counts once D700 says it has a sensor

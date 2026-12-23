@@ -1,8 +1,8 @@
 {
   "id": "g32_comfort",
   "title": "Комфорт G32",
-  "description": "Бежевая кожа обоих кресел и подсказки о возможностях службы. Ручной выход и возврат требуют Comfort 0.6.17. «Джентльмен» дополнительно требует подтверждения свободного кресла.",
-  "version": "0.12.1",
+  "description": "История подогрева обоих рядов и проверка положения P на ID7. Для правильного чтения подголовника нужна служба Comfort 0.7.1.",
+  "version": "0.13.0",
   "vendor": "custom",
   "loggingId": "G32C",
   "mguHmi": [
@@ -33,6 +33,8 @@
     },
     "de.bmw.infotainment.misc.SeatFunction": {
       "_optional": "Состояние регулировок и настройки посадки",
+      "statusSeatAdjustmentDRR": "rs",
+      "statusSeatAdjustmentPSR": "rs",
       "statusSeatAdjustmentDR": "rs",
       "statusSeatAdjustmentPS": "rs",
       "statusSeatAdjustment": "rs",
@@ -40,6 +42,8 @@
     },
     "de.bmw.infotainment.misc.ComfortFunctionIuK": {
       "_optional": "Состояние памяти и дополнительных функций",
+      "statusSeatAdjustmentDRR": "rs",
+      "statusSeatAdjustmentPSR": "rs",
       "statusMemoryModeDR": "rs",
       "statusMemoryModePS": "rs",
       "statusSeatAdditionalFunctionSeatDR": "rs",

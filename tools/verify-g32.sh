@@ -9,6 +9,7 @@ python3 kits/dzooky/tools/build.py dpf --preview-only
 export INPUT_PREVIEW="$PWD/preview/mgu-090/input.png"
 export DTC_PREVIEW="$PWD/preview/mgu-090"
 node --version
+node tests-comfort/id7.js
 node tests-comfort/transfer.js
 TRANSFER_PREVIEW="$PWD/preview/mgu-090/transfer"
 mkdir -p "$TRANSFER_PREVIEW"

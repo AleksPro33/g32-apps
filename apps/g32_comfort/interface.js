@@ -1181,7 +1181,7 @@ function createReview(clock=Date.now,storage=null){
                         const y=218+i*53;
                         if(i%2===0)cv.fillRect(23,y-34,1554,50,'#101e2d');
                         text('+'+h.sec+' с',36,y,25,grey);
-                        text(seatNames[h.field.side],221,y,27);
+                        text(h.field.rear?['Сзади слева','Сзади справа'][h.field.side]:seatNames[h.field.side],221,y,27);
                         text(h.field.kind,527,y,27,accents[h.field.kind]);
                         text(describe(h.from),779,y,26,grey);
                         cv.polyline([[1162,y-9],[1190,y-9],[1183,y-16]],2,grey);

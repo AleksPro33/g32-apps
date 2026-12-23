@@ -10,6 +10,7 @@ const transferScreen=require('./transfer-screen');
 mgu.run({
     async start(ctx){
         const ui=ctx.ui, monitor=create(ctx.signals,parking.time,ui.isVisible('MAIN'));
+        const backs=require('./rear-backrest').create(ctx.signals,parking.time);
         const storage={
             getItem:()=>ctx.settings.get('localDemoM1'),
             setItem:(key,value)=>ctx.settings.set('localDemoM1',value)
@@ -54,9 +55,10 @@ mgu.run({
         }
         const liveSession=require('./live-session').create(ctx.signals,monitor,p=>
             model===bmw&&shown&&!panic&&ui.hasFocus&&ui.hasFocus('MAIN')&&ui.isVisible('MAIN')&&
-            page===p&&((p===0&&climate)||p===2),()=>{dirty=true;if(loop&&shown)loop.kick();});
+            (p===4?page===0&&overview:page===p&&((p===0&&climate)||p===2)),()=>{dirty=true;if(loop&&shown)loop.kick();});
         function climatePage(on) {
             revision++;
+            backs.close();
             overview=false;
             liveSession.close();
             monitor.resetCheck(false);
@@ -154,12 +156,21 @@ mgu.run({
             if(id==='all-seats' && model===bmw && page===0 && !climate){
                 climatePage(false);
                 overview=true;
+                backs.start();
                 if(loop)loop.kick();
                 return;
             }
             if(overview){
+                if(id==='rear-arm'||/^rear-[67]-[0-3]$/.test(id)){
+                    if(id==='rear-arm'){
+                        if(liveSession.isOpen())liveSession.close();else liveSession.open(4);
+                    }else liveSession.request(Number(id[5]),Number(id[7]));
+                    revision++;dirty=true;if(loop)loop.kick();return;
+                }
+                liveSession.close();
                 if(id==='all-back')id='page-0';
-                if(id!=='read'){overview=false;revision++;}
+                if(id!=='read'){overview=false;backs.close();revision++;}
+                else backs.start();
             }
             if(/^live-switch$|^pick-[01]-[1-8]$|^massage-[01]-[0-3]$/.test(id)){
                 if(model!==bmw||!(page===2||climate))return;
@@ -204,7 +215,7 @@ mgu.run({
             if(manual.isOpen())manual.close();
             if(id==='probe'){
                 if(model!==bmw||page!==1)return;
-                probe.start();
+                probe.start(true);
             }else if(id==='drive-codes'){
                 if(model!==bmw||page!==1)return;
                 page=3;bmw.act('page-3');bmw.act('tab-2');
@@ -273,7 +284,8 @@ mgu.run({
             r.clear('#080f19');
             const cv=surface(r,time);
             const snap=live?monitor.snapshot():null;
-            if(snap){snap.comfort=probe.snapshot();snap.manual=manual.view();snap.overview=overview;}
+            if(snap){snap.comfort=probe.snapshot();snap.manual=manual.view();snap.overview=overview;
+                if(overview){snap.heating=liveSession.view(snap);snap.backs=backs.view();}}
             const screen=revision;
             const state=(climate||page===2)?(live?liveSession.view(snap):{}):null;
             const result=transferOpen?transferScreen.draw(cv,transfer.view(),transferConfirm):

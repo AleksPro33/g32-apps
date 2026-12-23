@@ -8,7 +8,7 @@ const {inspect}=require('./command-schema');
 function create(signals,monitor,active,changed){
     let job=null;
     const ctl=commands.create(signals,monitor,i=>!!job&&active(job.page)&&
-        (i%3===2)===(job.page===2));
+        (i>=6?4:i%3===2?2:0)===job.page);
     function close(){
         job=null;
         ctl.arm(null);
@@ -52,6 +52,7 @@ function create(signals,monitor,active,changed){
             job.expired=true;job.message='Каталог не ответил';
         }
         const why=job.message;
+        if(job.page===4)return Object.assign(v,{enabled:true,hints:[6,7].map(i=>why||v.reasons[i]||'')});
         return Object.assign(v,{enabled:true,programs:[0,1].map(s=>program(s,snap)),
             options:[2,5].map(i=>job.profile&&job.profile[i]?job.profile[i].programs:[]),
             hints:[0,1].map(s=>{

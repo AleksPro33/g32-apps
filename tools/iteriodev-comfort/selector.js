@@ -20,12 +20,15 @@ function fields(cfg){
 function tracker(send,now){
     const records={};
     function reply(){
-        const t=now(),recent=Object.keys(records).map(k=>records[k]).filter(r=>r.at<=t&&t-r.at<=800);
+        const t=now(),recent=Object.keys(records).map(k=>records[k]).filter(r=>r.at<=t&&t-r.at<=r.limit);
         send(recent.length>0&&recent.every(r=>r.p),t);
     }
     function take(k,value,at){
         const [name,p]=keys[k],v=value&&value[name];
-        records[k]={at,p:v==='P'||v===p};
+        const parked=v==='P'||v===p;
+        if(!parked)Object.keys(records).forEach(key=>{delete records[key];});
+        // Only this secondary selector publishes once per second on ID7.
+        records[k]={at,p:parked,limit:k==='DataPowerTrain2'?1150:800};
         reply();
     }
     return {take,reply};

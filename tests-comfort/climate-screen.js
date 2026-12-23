@@ -10,10 +10,10 @@ let now=1000, capture='';
 Date.now=parking.time=()=>now;
 const fields={[MODE]:{},[control.FIELD]:{setter:{}},seatMassageFL:{setter:{}},seatMassageFR:{setter:{}},
     statusGearboxDrive:{},DataPowerTrain2:{}},events={},writes=[];
-for(const f of FIELDS)fields[f.name]={};
+for(const f of FIELDS.concat(app('monitor').REAR))fields[f.name]={};
 const db=()=>require('./command-fixture')(FIELDS,control.FIELD);
 const inspect=app('command-schema').inspect;
-const meta=db();
+const meta=process.env.COMFORT_SCHEMA?JSON.parse(fs.readFileSync(process.env.COMFORT_SCHEMA,'utf8')):db();
 assert(control.ALL.every(i=>inspect(meta)[i]));
 for(const [i,change] of [[0,d=>d.datatypes.climate.members.pop()],[1,d=>delete d.datatypes.step.items.KEINE_AKTION],
     [2,d=>d.datatypes.FLH.members.push({name:'unexpected',dataRef:'step'})],
@@ -127,9 +127,20 @@ async function run(){
                 const write=writes[count];
                 assert.strictEqual(write.key,side?'seatMassageFR':'seatMassageFL');
                 assert.strictEqual(write.iface,FIELDS[i].iface);
-                assert.deepStrictEqual(write.value,{['operationMassage'+p]:n?'MASSAGE_ACTIVE':'MASSAGE_INACTIVE',
+                const extra={};
+                if(process.env.COMFORT_SCHEMA){
+                    extra['operationPopUp'+p]='KEINE_AKTION';
+                    extra['operationAdjustmentLumbar'+p]='KEINE_AKTION';
+                    extra['operationVelocityPneumaticSeat'+p]='SIGNAL_UNBEFUELLT';
+                    extra['operationIndividualDuration'+p]='SIGNAL_UNBEFUELLT';
+                    for(let j=1;j<=5;j++){
+                        extra['operationActivationIndividualStep'+j+p]='NO_CHANGE';
+                        extra['operationAdjustmentIndividualStep'+j+p]='NO_CHANGE';
+                    }
+                }
+                assert.deepStrictEqual(write.value,Object.assign(extra,{['operationMassage'+p]:n?'MASSAGE_ACTIVE':'MASSAGE_INACTIVE',
                     ['operationPneumaticSeat'+p+'Intensity']:'STUFE_'+(n||3),
-                    ['operationPneumaticSeat'+p+'Program']:'PROGRAMM_'+prog});
+                    ['operationPneumaticSeat'+p+'Program']:'PROGRAMM_'+prog}));
                 massage(side,n,prog,side===1);await render(side===0&&prog===3&&n===2?'massage-feedback':'');
                 assert(target('massage-'+side+'-1'));
             }
@@ -138,10 +149,37 @@ async function run(){
     assert.strictEqual(writes.length,80);
     independentOfGear();await render();assert(target('massage-1-2'));
     massage(0,0,1,false);independentOfGear();await render();
-    const old=target('massage-0-2');assert(old);old.run();
+    const old=target('massage-0-2');assert(old);
+    hu.handlers.BTN_SEATS();await render();
+    target('all-seats').run();await render();
+    assert(!target('rear-6-3'));
+    target('rear-arm').run();await render();
+    assert(!target('rear-6-3'));
+    function freshFront(){for(const i of control.CHANNELS)events[FIELDS[i].name](0);}
+    freshFront();events.statusSeatHeatingDRR(0);events.statusSeatHeatingPSR(0);await render('rear-ready');
+    for(const i of [6,7])for(const n of [3,2,1,0]){
+        freshFront();
+        const key='rear-'+i+'-'+n,b=target(key);assert(b,key);
+        const count=writes.length;
+        b.run();b.run();await render();
+        assert.strictEqual(writes.length,count+1);
+        const entry=writes[count],zone=i===6?'DriverRear':'PassengerRear';
+        assert.strictEqual(entry.key,control.FIELD);
+        assert.strictEqual(Object.keys(entry.value).length,17);
+        for(const k of Object.keys(entry.value))
+            assert.strictEqual(entry.value[k],k==='oPFunctionStageSeatHeaterAIC'+zone?'STUFE_'+n:
+                k.startsWith('oPStratification')?31:'KEINE_AKTION');
+        assert(!target(key));
+        events[i===6?'statusSeatHeatingDRR':'statusSeatHeatingPSR'](n);
+        await render(n===2&&i===7?'rear-feedback':'');
+    }
+    const stale=target('rear-6-2');assert(stale);
+    now+=6200;stale.run();await render();assert(!target('rear-6-2'));
+    freshFront();events.statusSeatHeatingDRR(0);events.statusSeatHeatingPSR(0);await render();
+    const late=target('rear-6-3');assert(late);late.run();
     focused=false;focus.forEach(fn=>fn('MAIN',false));
     old.run();panic.forEach(fn=>fn(true));visible('MAIN',false);await render();
-    assert.strictEqual(writes.length,80);
-    console.log('Staged live screens: 16 climate + 64 massage requests via kit, schema, AUTO, no parking dependency, delayed cancellation OK');
+    assert.strictEqual(writes.length,88);
+    console.log('Staged screens: 16 front climate + 8 rear heat + 64 massage requests, duplicate taps, stale data and cancellation OK');
 }
 run().catch(e=>{console.error(e);process.exitCode=1;});

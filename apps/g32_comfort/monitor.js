@@ -150,7 +150,9 @@ function create(signals, clock, visible) {
         if (row.data && row.data.known && data.known && row.data.level !== data.level &&
             t >= row.time && t-row.time < FRESH_SECONDS*1000) row.previous = row.data.level;
         if (!data.known || t < row.time || t-row.time >= FRESH_SECONDS*1000) row.previous = null;
-        if (!row.field.rear && row.data && (row.data.raw !== data.raw || row.data.label !== data.label)) {
+        if (row.data && (!row.field.rear || (row.data.known && data.known && t>=row.time &&
+            t-row.time<FRESH_SECONDS*1000 && row.data.level!==data.level)) &&
+            (row.data.raw !== data.raw || row.data.label !== data.label)) {
             history.unshift({ field: row.field, from: row.data, to: data, sec: Math.floor((t - start) / 1000) });
             if (history.length > 6) history.pop();
         }
