@@ -25,7 +25,13 @@ const which=v=>S.scenes.indexOf(S.matches(S.scenes,v));
 function draw(r,t,s,a){
     const tabs=Tabs.entries(s.audioType), targets=[], mix=Object.assign({},s.ticks,s.draft);
     const field=id=>id in s.ticks, draft=id=>id in s.draft, enabled=s.enabled;
-    const pending=Object.keys(s.draft).length, count=Object.keys(s.ticks).length;
+    const pending=Object.keys(s.draft).length, controls=Object.keys(s.ticks).length;
+    // A live BMW profile occupies the switch's display slot only. The cached
+    // layout, the draft and the twelve-value memory bank are not readings.
+    const profileName=s.bmw&&BMW.valid(s.bmw.id)?BMW.names[s.bmw.id]:null;
+    const countProfile=profileName&&!field('surround')&&!s.blocking&&
+        (controls<12||!!s.bmw.guard);
+    const count=controls+(countProfile?1:0);
     const native=s.tab==='Studio' && (s.bmw || (s.bmwLayout && {id:null}));
     const pick=!!(native&&native.guard&&enabled&&s.history&&!s.reading&&!pending);
     const complete=M.controls.every(field), axes=field('balance')&&field('fader');
@@ -326,7 +332,8 @@ function draw(r,t,s,a){
         const ok=enabled&&!!mode&&!!s.slots;
         text('Память',36,94,35);
         ['Тембр','Сцена','Фокус'].forEach((n,j)=>text(n,297+j*192,93,22,gold));
-        right(!mode?'Недостаточно данных BMW':mode==='tone'?'Отдельная память · 12 без переключателя Surround':'Выбор сразу меняет звук в BMW',1564,91,22,mode?dim:warning);
+        const memoryHint=profileName?'M1–M3 · 12 настроек без профиля BMW':'Отдельная память · 12 без переключателя Surround';
+        right(!mode?'Недостаточно данных BMW':mode==='tone'?memoryHint:'Выбор сразу меняет звук в BMW',1564,91,22,mode?dim:warning);
         slots.forEach((k,i)=>{
             const v=s.slots&&s.slots[k],y=117+i*75,armed=s.arm&&s.arm.key===k?s.arm:null;
             line(35,y-5,1565,y-5);
@@ -365,12 +372,12 @@ function draw(r,t,s,a){
     line(35,418,1565,418,'#3b3e42');
     const state=count?'BMW  ·  '+count+' из 13  ·  '+s.age+' с'+(s.errors?'  ·  ошибки чтения '+s.errors:''):
         s.reading?'Чтение BMW':'Нет показаний BMW';
-    const hint=native&&(!native.guard?'Неполные данные. Смена профиля недоступна':
+    const hint=native&&(!profileName?'Нет свежих данных о профиле BMW':!native.guard?'Неполные данные. Смена профиля недоступна':
         !s.history?'Память возврата недоступна':pending?'Меняем тембр…':
         'Коснитесь карточки, чтобы сменить профиль BMW');
     const note=s.blocking?'Проверьте привязки':s.note||hint||(!s.slots?'Память недоступна':
         !count?'Проверьте соединение с аудиосистемой':mode==='tone'&&s.tab==='Studio'?'Профили меняют только тембр. Сцена и фокус сохраняются.':count<13?'Часть функций недоступна':
-        !complete?seat:genre+'   /   '+scene+'   /   '+seat);
+        profileName?'Прочитаны 12 настроек и профиль BMW':!complete?seat:genre+'   /   '+scene+'   /   '+seat);
     r.circle(44,449,5,!count||s.errors?warning:cool);
     text(state,62,456,20,dim);
     if(native && BMW.valid(native.id))text('В BMW  ·  '+BMW.names[native.id],532,456,22,gold);

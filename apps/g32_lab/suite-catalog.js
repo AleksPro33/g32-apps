@@ -94,7 +94,7 @@ module.exports={
       "kind": "app",
       "name": "Звук",
       "source": "G32",
-      "version": "0.1.11",
+      "version": "0.1.12",
       "requires": {}
     },
     {
