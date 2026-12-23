@@ -1,7 +1,6 @@
 'use strict';
 
-// Display._syncVisible waits for the HMI opening transition (350 ms).
-// Give a connecting renderer some headroom, then let Display use its fallback.
+// Keep the legacy launch transition for other display geometries.
 const WAIT_MS = 750;
 
 function drawSplash(cv) {
@@ -24,15 +23,29 @@ function createStartup(ctx, width, height, invalidate, options) {
     if (ctx.onLayout) ctx.onLayout(invalidate);
     if (ui.onVisible) ui.onVisible((name, visible) => {
         if (name !== 'MAIN') return;
-        if (!visible) began = null;
+        if (!visible) {
+            began = null;
+            if (isID7()) done = false;
+        }
         else invalidate();
     });
+
+    function isID7() {
+        const screen = d && d.gpu && d.gpu.screen;
+        return !!(screen && screen.w === 1920 && screen.h === 720);
+    }
 
     function pending() {
         if (done) return false;
         if (!d || !d.gpu || d.blocked || ctx.settings.get('layout') === 'standard') {
             done = true;
             return false;
+        }
+        // On ID7 the real page is the opening image. Waiting for gpu.visible
+        // here would prevent the first page from triggering an early SHOW.
+        if (isID7()) {
+            done = !!ui.isVisible('MAIN');
+            return !done;
         }
         // Autostart may run long before the first tile tap. Do not spend the
         // visible budget or draw a reduced cabin while MAIN is still hidden.
@@ -46,6 +59,7 @@ function createStartup(ctx, width, height, invalidate, options) {
 
     function paint() {
         if (painted || done) return;
+        if (isID7()) return;
         painted = true;
         const warn = err => ctx.log.warn('G32 Light startup: ' + err);
         try {

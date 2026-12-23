@@ -6,7 +6,7 @@ let storageFault=false;
 const app = process.env.SOUND_STAGE || path.resolve(__dirname, '../dist/getproger_eq_config/source/javascript');
 const runtime = path.join(app, 'kit');
 const out = process.env.G32_PREVIEW;
-assert.strictEqual(require(path.join(runtime, 'app-spec.json')).version,'0.1.9');
+assert.strictEqual(require(path.join(runtime, 'app-spec.json')).version,'0.1.10');
 const files = {}, fake = {
     readFileSync(name) { if (files[name]) return files[name]; throw Object.assign(Error(), {code:'ENOENT'}); },
     openSync(name){return name;}, writeFileSync(name,data){files[name]=data;},

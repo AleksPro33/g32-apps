@@ -38,6 +38,16 @@ function rig(mode) {
     return x;
 }
 
+const id7 = rig();
+id7.d.gpu.screen = {w:1920,h:720};
+id7.show(false); id7.tick();
+check(!id7.frames.length && id7.s.blocked(), 'no hidden ID7 splash or input');
+id7.show(true); id7.tick();
+check(id7.frames[0] === 'software', 'ID7 draws its page even before renderer readiness');
+id7.d.gpu.ready = true; id7.changed(); id7.tick();
+check(id7.frames[1] === 'gpu', 'ID7 submits a real frame before SHOW');
+id7.show(false); id7.show(true); id7.tick();
+check(id7.frames[2] === 'gpu', 'ID7 fresh frame on re-entry');
 const cold = rig();
 cold.show(false); cold.tick();
 const img = cold.frames[0];

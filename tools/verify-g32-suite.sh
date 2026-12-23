@@ -20,5 +20,6 @@ node tools/bmrmodz-car-equipment/queue.test.js
 node tools/bmrmodz-car-equipment/queue-integration.test.js
 bash tests-recorder/verify.sh
 bash tests-dpf/verify.sh
+node tests-vehicle/first-frame.js
 node tests-lab/queue.js
 node tools/g32-suite.js

@@ -2,7 +2,7 @@
   "id": "g32_lab",
   "title": "G32 Lab",
   "description": "Фиксированные вкладки и обновлённый каталог G32. Для выгрузки сначала обновите приёмник Mac до 0.8.1.",
-  "version": "0.8.10",
+  "version": "0.8.11",
   "autostart": true,
   "vendor": "custom",
   "loggingId": "G3LB",

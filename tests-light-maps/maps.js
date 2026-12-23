@@ -7,7 +7,7 @@ process.env.MGU_RENDERER='software';
 const stage=path.resolve(__dirname,'../dist/g32_maps');
 const {headUnit}=require('../kit/tools/hu-stub');
 const eq=assert.strictEqual;
-eq(require(path.join(stage,'source/javascript/kit/app-spec.json')).version,'0.2.2');
+eq(require(path.join(stage,'source/javascript/kit/app-spec.json')).version,'0.2.3');
 const installed=require(path.join(stage,'source/javascript/service')).installed;
 for(const v of ['0.18.501','0.18.502','bogus',null]){
     const io={readFileSync:()=>JSON.stringify({id:'waze-on-cluster',version:v})};
@@ -101,7 +101,7 @@ async function run(){
         await tap('x-');await tap('apply');await tap('confirm');timer(3000);
         shown=false;visible('MAIN',false);
         assert(!Array.from(timers).some(t=>t.delay===150));eq(service.read().ready,false);eq(writes.length,6);
-        console.log('Maps 0.2.2: HUD limits, readback without replay, focus, speed, patch loss, external changes and stale events OK');
+        console.log('Maps 0.2.3: HUD limits, readback without replay, focus, speed, patch loss, external changes and stale events OK');
     } finally {[global.setTimeout,global.clearTimeout]=real;}
 }
 run().catch(e=>{console.error(e);process.exitCode=1;});

@@ -10,7 +10,7 @@ const { Recorder, play } = load('kit/record');
 const { Canvas } = load('kit/canvas');
 const hello = {ev:'hello', service:'0.5.15', caps:['health']};
 const log = {warn(){}, info(){}, error(msg,e){throw e;}};
-assert.strictEqual(spec.version,'0.7.7');
+assert.strictEqual(spec.version,'0.7.8');
 assert.strictEqual(spec.settings.find(s=>s.key==='language').default,'ru');
 assert(i18n.setLanguage('ru'));
 assert(/[а-я]/.test(i18n.t('Health check')));
@@ -131,7 +131,7 @@ assert(model.runHealth());
 keys.forEach(key=>model.onMsg({ev:'health',key,ok:true,text:'OK'}));
 model.onMsg(done); model.onMsg(row);
 const screen = draw();
-for (const label of ['0.7.7','0.5.15','нет свежих данных','Скорость неизвестна','Проверка по часам ГУ',i18n.t('Everything works')]) assert(screen.includes(label),label);
+for (const label of ['0.7.8','0.5.15','нет свежих данных','Скорость неизвестна','Проверка по часам ГУ',i18n.t('Everything works')]) assert(screen.includes(label),label);
 console.log('PASS diagnostics, repeat, timeout, late replies, partial vs complete, RU screen on '+process.version);
 
 async function integration() {

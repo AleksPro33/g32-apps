@@ -8,7 +8,7 @@ module.exports={
       "kind": "app",
       "name": "G32 Light",
       "source": "G32",
-      "version": "2.10.5",
+      "version": "2.10.6",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"
@@ -19,7 +19,7 @@ module.exports={
       "kind": "app",
       "name": "Ошибки",
       "source": "G32",
-      "version": "2.15.16",
+      "version": "2.15.17",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"
@@ -30,7 +30,7 @@ module.exports={
       "kind": "app",
       "name": "Параметры",
       "source": "G32",
-      "version": "1.2.26",
+      "version": "1.2.27",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"
@@ -41,7 +41,7 @@ module.exports={
       "kind": "app",
       "name": "Тормоза",
       "source": "G32",
-      "version": "1.5.36",
+      "version": "1.5.37",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"
@@ -52,7 +52,7 @@ module.exports={
       "kind": "app",
       "name": "Прогрев",
       "source": "G32",
-      "version": "1.12.18",
+      "version": "1.12.19",
       "requires": {
         "idrive7-renderd": "2.1.15"
       }
@@ -62,7 +62,7 @@ module.exports={
       "kind": "app",
       "name": "АКПП",
       "source": "G32",
-      "version": "1.8.1",
+      "version": "1.8.2",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"
@@ -73,7 +73,7 @@ module.exports={
       "kind": "app",
       "name": "Сажевый фильтр",
       "source": "G32",
-      "version": "0.1.82",
+      "version": "0.1.83",
       "requires": {
         "idrive7-renderd": "2.1.19",
         "mgu-inputgate": "1.2.1",
@@ -86,7 +86,7 @@ module.exports={
       "kind": "app",
       "name": "Сила ГУ",
       "source": "G32",
-      "version": "1.0.12",
+      "version": "1.0.13",
       "requires": {}
     },
     {
@@ -94,7 +94,7 @@ module.exports={
       "kind": "app",
       "name": "Звук",
       "source": "G32",
-      "version": "0.1.9",
+      "version": "0.1.10",
       "requires": {}
     },
     {
@@ -102,7 +102,7 @@ module.exports={
       "kind": "app",
       "name": "YouTube",
       "source": "G32",
-      "version": "0.7.7",
+      "version": "0.7.8",
       "requires": {
         "jap-ridetube-d": "0.5.15"
       }
@@ -144,7 +144,7 @@ module.exports={
       "kind": "app",
       "name": "G32 Lab",
       "source": "G32",
-      "version": "0.8.10",
+      "version": "0.8.11",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"
@@ -155,7 +155,7 @@ module.exports={
       "kind": "app",
       "name": "Комфорт G32",
       "source": "G32",
-      "version": "0.12.0",
+      "version": "0.12.1",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"
@@ -166,7 +166,7 @@ module.exports={
       "kind": "app",
       "name": "G32 Maps",
       "source": "G32",
-      "version": "0.2.2",
+      "version": "0.2.3",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"

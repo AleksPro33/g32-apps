@@ -5,7 +5,7 @@ const load = name => require('../dist/warmup/source/javascript/' + name);
 const live = load('live'), Car = load('kit/car'), Ready = load('ready');
 const Moving = load('gearbox').Moving;
 const config = require('../apps/warmup/app.json');
-assert.strictEqual(config.version,'1.12.18');
+assert.strictEqual(config.version,'1.12.19');
 assert(!config.settings.some(s => s.key === 'demo'));
 const set = {warmOil:80,warmCoolant:80,warmGearbox:60};
 const verdict = s => Ready.verdict(Ready.checks(s,set)).state;

@@ -12,7 +12,7 @@
       "description": "Замер тормозного пути и замедления с поправкой на уклон дороги"
     }
   },
-  "version": "1.5.36",
+  "version": "1.5.37",
   "vendor": "custom",
   "loggingId": "OA99",
   "iconGlyph": "brake",

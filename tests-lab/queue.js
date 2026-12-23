@@ -47,7 +47,7 @@ function inventory(){
     const c='/var/opt/iteriodev-comfort/current/component.json',root='/var/opt/public/oap/oap_';
     // The GSZFB1 comparison and scanner wording add no IPC changes. Keep the existing queue floor.
     for(const id of Object.keys(compat.minimum))eq(catalog.rows.find(r=>r.id===id).version,
-        ({zf8hp:'1.8.1',dtc_scanner:'2.15.16',live_data:'1.2.26',warmup:'1.12.18'})[id] || compat.minimum[id]);
+        ({zf8hp:'1.8.2',dtc_scanner:'2.15.17',live_data:'1.2.27',warmup:'1.12.19',dpf:'0.1.83',ambient_config:'2.10.6'})[id] || compat.minimum[id]);
     eq(compat.minimum.zf8hp,'1.5.24');
     assert(compat.check(io).includes('Lab'));
     files[root+'12201/data/apps/g32_lab.json']={userId:123};

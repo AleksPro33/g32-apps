@@ -8,7 +8,7 @@
  *   GPU path (mgu-renderd running): the recording goes to the renderer, which draws it on
  *   its own surface right over the app's area of the HMI screen, at display rate. ctx.loop
  *   is then paced by the renderer (one frame per screen refresh, up to 60 fps). The
- *   HMI's own image component only gets a plain background once.
+ *   HMI also receives the current page once per opening on iDrive 7.
  *
  *   Software path (no renderer): the recording is played into a canvas.js Canvas and handed
  *   to the HMI as a PNG, as before (a few frames per second).
@@ -710,11 +710,15 @@ class Display {
     _syncVisible() {
         if (!this.gpu) return;
         const on = this._shown();
+        if (!on) this.openPageSent = false;
         if (!on && this.showTimer) { clearTimeout(this.showTimer); this.showTimer = null; }
         if (on && !this.gpu.visible) {
             // the HMI zooms / slides its page in when the screen opens: the picture shows once the page
             // stands where it ends, not shifted and too big for a moment on top of the animation
             if (!this.showTimer) {
+                // A new opening needs its own page, even if its pixels match the last one.
+                this.openPageSent = false;
+                this.lastWords = null;
                 this.showTimer = setTimeout(() => {
                     this.showTimer = null;
                     if (!this.gpu || this.gpu.visible || !this._shown()) return;
@@ -799,11 +803,38 @@ class Display {
                 };
                 out = this._compose();
             } else { this.app = null; this._reach(r.extraUsed); }
-            this._send(name, out, softImage, false);
+            const submitted = this._send(name, out, softImage, false);
             if (this.place.full && r.chrome) this._claimTabs(this.chromeRec.tabRects, null);
             else if (this.own()) this._claimTabs(null, null);
             else this._claimTabs(r.tabRects, r);
-            // the HMI's own image under the renderer's surface: a plain background, once
+            // The first page, not an old screenshot, is the HMI image during the transition.
+            // A bare full-screen player owns its own surface and must not be copied.
+            const screen = this.gpu.screen;
+            if (screen.w === 1920 && screen.h === 720 && (r.chrome || !this.place.full)) {
+                if (submitted && this.showTimer && this.own() && this.gpu.info &&
+                        this.gpu.info.frontGate && this._shown()) {
+                    // FRAME and its touch claims precede SHOW. Without native foreground
+                    // arbitration, retain the normal animation timer.
+                    clearTimeout(this.showTimer);
+                    this.showTimer = null;
+                    this.shownT = Date.now(); this.softDone = false;
+                    this.gpu.show(true);
+                }
+                if (!this.openPageSent) {
+                    // onScreen may still describe the previous opening. Do this once even
+                    // then. Never hold the GPU loop on the SDK's resource-handle promise.
+                    this.openPageSent = true;
+                    this.bgShown = null;
+                    const warn = e => this.log.warn('display: opening page: ' + e);
+                    try {
+                        const cv = new Canvas(r.w, r.h);
+                        play(r.words(), cv);
+                        Promise.resolve(softImage(name, cv)).catch(warn);
+                    } catch (e) { warn(e); }
+                }
+                return Promise.resolve();
+            }
+            // Other displays and bare surfaces keep the original background.
             const t = this.theme();
             if (this.bgShown !== t.bg) {
                 this.bgShown = t.bg;
@@ -830,10 +861,11 @@ class Display {
         if (same && now - this.lastSent < 1000) return;
         if (!same) this.changes++;                       // (the keepalive resend is no change)
         this.lastSent = now;
-        this.gpu.frame(out);
+        const submitted = this.gpu.frame(out);
         this.lastWords = Buffer.from(Buffer.from(w.buffer, w.byteOffset, w.byteLength));
         this._keep(name, out, softImage);
         this._stats();
+        return submitted;
     }
 
     /** The app's last frame with the current header and bar. */

@@ -59,7 +59,7 @@ function draw(cv,page,model,edit,action){
         const crop=supported&&Number.isInteger(s.g32_crop_x);
         const capability=!s.ready?'Настройки автомобиля':!supported?'Базовая служба':
             crop?'G32 Maps Engine   ·   Сдвиг X':'G32 Maps Engine';
-        banner('Maps 0.2.2   /   Пакет '+(s.packageVersion||'—')+'   /   '+capability,!s.ready?'Служба карт':
+        banner('Maps 0.2.3   /   Пакет '+(s.packageVersion||'—')+'   /   '+capability,!s.ready?'Служба карт':
             'Приборка · '+(status[s.state]||'—')+'     HUD · '+(status[s.hudState]||'—'));
         if(!s.ready){
             cv.roundRect(30,115,1540,275,14,'#121f2e');
