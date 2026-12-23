@@ -352,4 +352,33 @@ function demo(s, t, st) {
     ];
 }
 
-module.exports = { GROUPS, ITEMS, POLL, sourcesOf, pick, carPick, fields, short, value, words, Flow, demo, units, pressUnitOf };
+// CDS may remain silent for minutes while SOC is unchanged. Reuse its
+// existing proxy and leave the other fields (rpm, temperatures...) alone.
+function batteryReader(last, feed, log) {
+    const item = ITEMS.battery, key = item.i + ' ' + item.f;
+    let pending = false, tried = null, reports = 6;
+    function report(status) {
+        if (reports > 0) { reports--; log.info('CDS battery refresh ' + status); }
+    }
+    return async function refresh(subs, now) {
+        const previous = last[key];
+        const recent = t => t != null && now >= t && now - t < 30000;
+        if (!subs || pending || recent(tried) || (previous && recent(previous.t))) return;
+        const sub = subs.find(s => s.iface === item.i);
+        if (!sub || !sub.available || sub.error || !sub.proxy || !sub.proxy.getValue) return;
+        pending = true;
+        tried = now;
+        try {
+            const v = await sub.proxy.getValue(item.f, 3000);
+            // An event received during the request wins over the older read.
+            if (!sub.available || sub.error || previous !== last[key]) return;
+            const decoded = value(item, item, v);
+            if (decoded.bad) { report('invalid'); return; }
+            feed(item.i, item.f, v, false);
+            report(decoded.n + '%');
+        } catch (e) { report('failed'); }
+        finally { pending = false; }
+    };
+}
+
+module.exports = { batteryReader, GROUPS, ITEMS, POLL, sourcesOf, pick, carPick, fields, short, value, words, Flow, demo, units, pressUnitOf };

@@ -21,7 +21,10 @@ function departure(v) {
     return v && stamp(v.yearDepartureBC,v.monthDepartureBC,v.dayDepartureBC,v.hourDepartureBC,v.minuteDepartureBC);
 }
 function decode(v) {
-    const data=BC.decode(iface,v), row=data.trip;
+    return decodeTrip(BC.decode(iface,v));
+}
+function decodeTrip(data) {
+    const row=data.trip;
     if (!row) return null;
     const r=row.dateTimeReset, d=row.dateTimeTrip;
     const start=r && valid(r.year,100) && stamp(2000+r.year,r.month,r.day,r.hour,r.minute,r.second);
@@ -119,12 +122,26 @@ function create(signals,log) {
         const session=active={mode:show,shared:show==='hunter'?{}:null,
             subs:[],counters:history.map(()=>({})),next:0,remaining:6};
         const clear=()=>{session.counters=history.map(()=>({}));};
+        // A short comparison window after leaving Hunter lets the stock
+        // trip screen be photographed while the normal recorder is running.
+        const begin=old && old.mode==='hunter' && show===true ? Date.now() : null;
+        let nextTrace=begin, remaining=450;
         const receive=v=>{
             if (session!==active) return;
-            const next=decode(v), prev=session.sample && session.sample.v;
+            const data=BC.decode(iface,v), now=Date.now();
+            const next=decodeTrip(data), prev=session.sample && session.sample.v;
+            if (begin!==null && remaining && now>=nextTrace && now-begin<90000 && log.info &&
+                data.trip && currentDrive(data.active)) {
+                const row=data.rows[data.trip.row];
+                nextTrace=now+200;
+                remaining--;
+                log.info('BMW current STARTOFDRIVING '+JSON.stringify({
+                    unit:data.unit,digit:row[1],scale:row[2],average:row[3]
+                }));
+            }
             if (!next || (prev && (prev.start!==next.start || next.minutes<prev.minutes ||
                 prev.activeDrive!==next.activeDrive))) clear();
-            session.sample={t:Date.now(),v:next};
+            session.sample={t:now,v:next};
         };
         watch(session,iface,{bcDataAll:receive},state=>{
             if (state==='offline' || state==='error') {session.sample=null;clear();}

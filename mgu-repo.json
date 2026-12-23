@@ -86,7 +86,7 @@
       "kind": "app",
       "title": "Параметры",
       "description": "Сводка B57, данные DDE и OBD-II, поездки и экраны приборов",
-      "version": "1.2.37",
+      "version": "1.2.38",
       "path": "apps/live_data",
       "manifest": "app.json",
       "icon": "icon.png",

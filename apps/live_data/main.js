@@ -680,12 +680,14 @@ mgu.run({
                 demo ? 'BAR' : SIG.units.press, demo ? 'Демо' : fuelReason());
         }
         // (a throw here would end the app: the unit then wipes its data, and removes it the second time)
+        const refreshBattery = SIG.batteryReader(sigLast, sigFeed, log);
         let sigErrs = 0;
         setInterval(() => { try { sigTick(); } catch (e) { if (sigErrs++ % 600 === 0) log.warn('car signals (' + sigErrs + 'x): ' + (e && e.stack || e)); } }, 100);
         function sigTick() {
             const shown = sigShown();
             if (!shown && !tripsOn()) { if (sigExtra) sigStart(false); return; }   // the trip computer: subscribed, and the fuel scaling learned, in the background
             sigStart(shown);
+            if (shown && native() && !sigDemo()) refreshBattery(sigSubs, Date.now());
             if (shown && sigDemo()) { const t = Date.now(); SIG.demo(sim.sample(t), t, demoSt).forEach((x) => sigFeed(x[0], x[1], x[2], true)); }
             const d = !sigDemo() && flow.last ? dmeFuel() : null;
             if (d && d.got && d.got.t !== learnT) {
