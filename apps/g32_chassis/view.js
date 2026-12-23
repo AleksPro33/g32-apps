@@ -1,0 +1,224 @@
+'use strict';
+const G=require('./kit/gauges');
+const {units,profiles}=require('./reader');
+const {compare}=require('./history');
+const tabs=['Обзор','Пневма','Амортизаторы','Рулевое','История','Диагностика'];
+const wheels=['Переднее левое','Переднее правое','Заднее левое','Заднее правое'];
+const blue='#74c5ff', aqua='#53dfc5', muted='#a5b6ca', gold='#ffbd60', white='#f3f8ff';
+const ok=Number.isFinite;
+const fmt=(n,d,u)=>ok(n)?(Math.abs(n)<0.5*Math.pow(10,-d)?0:n).toFixed(d).replace('.',',')+(u||''):'—';
+const diff=(a,b)=>ok(a)&&ok(b)?a-b:null;
+const pad=n=>('0'+n).slice(-2);
+function time(at,day) {
+    if(!ok(at)) return '—';
+    const d=new Date(at);
+    return (day?pad(d.getDate())+'.'+pad(d.getMonth()+1)+'  ':'')+pad(d.getHours())+':'+pad(d.getMinutes())+':'+pad(d.getSeconds());
+}
+// Schematic only. Front wheels stay neutral: EPS pinion angle is not road-wheel angle.
+function car(cv,x,y,rear) {
+    const poly=(pts,c)=>cv.fill(pts.map(p=>[p[0]+x,p[1]+y]),c);
+    const line=(a,b,c,d,w,col)=>cv.line(x+a,y+b,x+c,y+d,w,col);
+    const half=[[0,-178],[45,-174],[63,-163],[72,-134],[75,-72],[72,-20],[74,94],[70,153],[60,169],[38,176],[0,178]];
+    const mirror=p=>p.map(a=>[-a[0],a[1]]).reverse();
+    const shape=half.concat(mirror(half));
+    poly(shape,'#293c52');
+    cv.polyline(shape.map(p=>[x+p[0],y+p[1]]),2,'#83a3c2');
+    for(const dir of [-1,1]) {
+        const pts=p=>p.map(v=>[v[0]*dir,v[1]]);
+        poly(pts([[7,-165],[48,-161],[61,-136],[57,-88],[43,-105],[19,-119]]),'#374f69');
+        poly(pts([[56,-47],[66,-66],[67,100],[54,79]]),'#0a1422');
+        poly(pts([[64,-46],[83,-40],[86,-32],[66,-34]]),'#6082a0');
+        line(dir*15,-164,dir*50,-159,5,'#c7e9ff');
+        line(dir*50,-159,dir*59,-148,4,blue);
+        line(dir*21,160,dir*59,155,5,'#ff6166');
+        line(dir*56,-149,dir*44,-105,2,'#5d7996');
+        line(dir*55,30,dir*69,30,3,'#536e88');
+        line(dir*50,100,dir*59,142,2,'#658099');
+    }
+    const glass=[[0,-98],[46,-92],[61,-79],[48,-35],[0,-40]];
+    poly(glass.concat(mirror(glass)),'#091625');
+    const back=[[0,102],[45,101],[57,139],[0,144]];
+    poly(back.concat(mirror(back)),'#0a1726');
+    cv.roundRect(x-45,y-26,90,116,14,'#172a40');
+    cv.roundRect(x-41,y-22,82,60,10,'#0a1626');
+    cv.line(x-39,y+44,x+39,y+44,2,'#66859b');
+    for(const d of [-1,1]) {
+        const Y=y+d*109;
+        cv.line(x-83,Y,x+83,Y,3,d>0?aqua:blue);
+        for(const sign of [-1,1]) {
+            const X=x+sign*74, a=d>0 && ok(rear)?Math.max(-0.54,Math.min(0.54,rear*0.19)):0;
+            const p=(u,v)=>[X+u*Math.cos(a)-v*Math.sin(a),Y+v*Math.cos(a)+u*Math.sin(a)];
+            const body=[p(-11,-28),p(11,-28),p(11,28),p(-11,28),p(-11,-28)];
+            cv.fill(body,'#09101a');
+            const col=d<0?blue:ok(rear)?aqua:muted;
+            cv.polyline(body,3,col);
+            [-4,4].forEach(u=>cv.polyline([p(u,-23),p(u,23)],2,'#547087'));
+        }
+    }
+}
+function draw(cv,t,s,v,rows,actions) {
+    const page=v.page, h=s.height||[], I=s.current||[], set=s.set||[], sensor=s.sensor||[];
+    const ex=G.pageBottom(cv)-512, cy=272+ex/2, bottom=512+ex;
+    const label=(str,x,y,size,color,align,bold)=>cv.text(String(str),x,y,size,color||white,{align:align||'left',font:bold?'bold':'regular'});
+    const num=(str,x,y,size,color,align)=>label(str,x,y,size,color,align,true);
+    const panel=(x,y,w,ht)=>{ cv.roundRect(x,y,w,ht,17,'#101c2c'); cv.strokeRoundRect(x,y,w,ht,17,1,'#263950'); };
+    const sep=(x,y,w)=>cv.fillRect(x,y,w,1,'#2a3c51');
+    const action=(x,w,msg,fn,disabled)=>G.button(cv,t,x,bottom-67,w,56,msg,fn,{key:'p'+page+x,primary:true,busy:!!disabled});
+    const ids=s.ids||{}, errors=s.errors||{};
+    const seen=units.filter(u=>ids[u]===profiles[u][1]).length;
+    const status=s.demo?'ДЕМО':s.reason || (seen?'Блоки  '+seen+' / 4':'Нет данных');
+    G.frame(cv,t,tabs,page,[{text:status,color:s.demo||s.reason||!seen?gold:aqua},{text:fmt(s.speed,0,' км/ч'),color:blue}]);
+    if(page===0) {
+        panel(16,54,431,bottom-58); panel(1153,54,431,bottom-58);
+        const metric=(x,y,title,value,clr)=>{
+            label(title,x,y,24,muted);
+            num(value,x,y+58,45,clr);
+        };
+        metric(44,104,'Давление системы',fmt(s.pressure,2,' бар'),blue);
+        sep(44,194+ex/4,373);
+        metric(44,237+ex/2,'Температура EHC',fmt(s.temperature,1,' °C'),white);
+        sep(44,333+ex*0.75,373);
+        metric(44,382+ex,'Перепад спереди  Л − П',fmt(diff(h[0],h[1]),1,' мм'),blue);
+        metric(1181,104,'Задняя ось  ·  факт',fmt(s.actual,2,'°'),aqua);
+        sep(1181,194+ex/4,373);
+        metric(1181,237+ex/2,'Задняя ось  ·  цель',fmt(s.target,2,'°'),white);
+        sep(1181,333+ex*0.75,373);
+        metric(1181,382+ex,'Перепад сзади  Л − П',fmt(diff(h[2],h[3]),1,' мм'),aqua);
+        car(cv,800,cy,s.actual);
+        for(let i=0;i<4;i++) {
+            const side=i%2?1:-1, front=i<2, x=800+side*230, y=cy+(front?-109:109), col=front?blue:aqua;
+            label(side<0?'Слева':'Справа',x,y-33,22,muted,'center');
+            num(fmt(h[i],1),x,y+13,42,col,'center');
+            label('мм',x,y+45,20,muted,'center');
+            cv.line(800+side*100,y,800+side*146,y,2,col);
+        }
+        label('Высота по датчикам',800,cy-198,21,muted,'center');
+        label('Поворот задних колёс показан условно',800,bottom-19,19,muted,'center');
+    } else if(page===1 || page===2) {
+        const air=page===1;
+        panel(16,54,1016,bottom-58);panel(1048,54,536,bottom-58);
+        const cols=air?['Колесо','Высота, мм','Датчик']:['Клапан 1','Факт, мА','Цель, мА','Разница'];
+        const xx=air?[46,560,982]:[46,514,745,995];
+        cols.forEach((c,i)=>label(c,xx[i],106,24,muted,i?'right':'left'));
+        wheels.forEach((name,i)=>{
+            const y=176+i*(81+ex/4);sep(44,y-48,950);
+            label(name,46,y,28,white);
+            num(fmt(air?h[i]:I[i],air?1:0),xx[1],y,34,i<2?blue:aqua,'right');
+            if(air) label(sensor[i]||'—',xx[2],y,27,sensor[i]==='Исправен'?aqua:sensor[i]?gold:muted,'right');
+            else {
+                num(fmt(set[i],0),xx[2],y,31,white,'right');
+                label(fmt(diff(I[i],set[i]),0),xx[3],y,28,muted,'right');
+            }
+        });
+        label(air?'Показания датчиков не равны клиренсу до земли':'Ток клапана не определяет жёсткость в процентах',46,bottom-28,22,muted);
+        label(air?'Пневмосистема  ·  EHC':'Ток первого клапана',1076,106,28,white);
+        if(air) {
+            num(fmt(s.pressure,2,' бар'),1076,190,50,blue);label('Давление в системе',1076,229,24,muted);
+            num(fmt(s.temperature,1,' °C'),1076,cy+63,50,aqua);label('Температура датчика',1076,cy+101,24,muted);
+        } else {
+            I.length || label('Нет показаний',1076,186,25,muted);
+            const max=Math.max(1000,...I.filter(ok),...set.filter(ok));
+            I.forEach((n,i)=>{
+                const y=170+i*66; cv.roundRect(1076,y,470,11,5,'#263750');
+                if(ok(n)) cv.roundRect(1076,y,470*n/max,11,5,i<2?blue:aqua);
+                if(ok(set[i])) cv.fillRect(1076+470*set[i]/max-2,y-8,4,27,white);
+            });
+            label('Белая метка показывает цель',1076,bottom-77,22,muted);
+        }
+        label(errors.VDP||errors[air?'DC05':'DC75']||(air&&(errors.DC06||errors.D7A4))||('VDP  ·  '+(air?'DC05   DC06   D7A4':'DC75')),1076,bottom-28,22,muted);
+    } else if(page===3) {
+        car(cv,800,cy,s.actual);
+        [[16,'Передняя рейка  ·  EPS',blue],[966,'Задняя ось  ·  HSR',aqua]].forEach((item,i)=>{
+            const x=item[0], col=item[2];
+            panel(x,54,618,bottom-58);
+            label(item[1],x+30,106,28,col);
+            const n=i?s.actual:s.pinion;
+            num(fmt(n,2,'°'),x+30,cy-48,68,white);
+            label(i?'Фактический угол':'Угол шестерни рейки',x+30,cy,25,muted);
+            sep(x+30,cy+34,556);
+            const lines=i?[['Цель',fmt(s.target,2,'°')],['Факт − цель',fmt(diff(n,s.target),2,'°')]]:
+                [['Состояние датчика',s.quality===3?'Достоверно':s.quality==null?'—':'Код '+s.quality],['Руль  ·  исходный код',fmt(s.raw,0)]];
+            lines.forEach((r,j)=>{ label(r[0],x+30,cy+90+j*59,25,muted); num(r[1],x+586,cy+90+j*59,28,col,'right'); });
+            label(i?errors.HSR||errors.DB33||'HSR  ·  DB33':errors.EPS||errors.DB57||'EPS  ·  DB57',x+30,bottom-26,20,muted);
+        });
+        label('Условная схема',800,bottom-20,21,muted,'center');
+    } else if(page===4 && v.metric===4) {
+        const pair=compare(rows);
+        panel(16,54,1568,bottom-142);
+        label('Высота до и после перерыва',44,105,27,white);
+        if(pair.length) {
+            [768,1140,1536].forEach((x,i)=>label(i<2?time(pair[i].at,true):'Изменение, мм',x,105,24,muted,'right'));
+            wheels.forEach((name,i)=>{
+                const y=170+i*58;
+                sep(44,y-40,1490);label(name,44,y,26,white);
+                const a=pair[0].height[i],b=pair[1].height[i];
+                [a,b,b-a].forEach((n,j)=>num(fmt(n,1),[768,1140,1536][j],y,28,[muted,blue,aqua][j],'right'));
+            });
+        } else {
+            label('Пока нет двух замеров при 0 км/ч до и после перерыва от 15 минут',800,cy-24,28,muted,'center');
+        }
+        label('Сравнивайте на одной площадке при одинаковой загрузке. Изменение высоты само по себе не доказывает утечку.',44,bottom-108,21,muted);
+        action(16,308,'Показатель',actions.select);
+        label(v.archiveError||(s.demo?'Пример сравнения':'Последняя пара замеров  ·  0 км/ч'),1550,bottom-30,22,muted,'right');
+    } else if(page===4) {
+        const metrics=[['Высота','мм',wheels],['Задняя ось','°',['Факт','Цель']],['Давление','бар',['EHC']],['Температура','°C',['EHC']]];
+        const m=metrics[v.metric], colors=[blue,aqua,gold,'#caabff'];
+        const end=Math.max(0,rows.length-v.offset), list=rows.slice(Math.max(0,end-60),end);
+        const vals=r=>[r.height||[],[r.actual,r.target],[r.pressure],[r.temperature]][v.metric];
+        const data=[].concat(...list.map(vals)).filter(ok);
+        panel(16,54,1568,bottom-142);
+        label(m[0]+'  ·  '+m[1],44,103,27,white);
+        label(list.length?time(list[0].at,true)+'   —   '+time(list[list.length-1].at,true):'Нет записей',1100,103,22,muted,'right');
+        const hi=data.length?Math.max(...data):1, lo=data.length?Math.min(...data):0;
+        const span=Math.max(0.1,hi-lo), top=hi+span*0.12, base=lo-span*0.12;
+        const Y=n=>141+(top-n)/(top-base)*(bottom-269);
+        for(let i=0;i<=3;i++) {
+            const n=base+(top-base)*i/3, y=Y(n);
+            sep(150,y,950); if(data.length) label(fmt(n,2),133,y+7,20,muted,'right');
+        }
+        if(!data.length) label('Нет измерений для графика',610,cy,27,muted,'center');
+        m[2].forEach((title,i)=>{
+            const color=colors[i],y=160+i*65;
+            label(title,1150,y,22,color);
+            num(list.length?fmt(vals(list[list.length-1])[i],2):'—',1552,y,23,white,'right');
+            let prev;
+            list.forEach((r,j)=>{
+                const n=vals(r)[i],x=150+948*j/Math.max(1,list.length-1);
+                if(!ok(n)) { prev=null; return; }
+                if(prev && r.at>prev.at && r.at-prev.at<12000) cv.line(prev.x,prev.y,x,Y(n),3,color);
+                cv.circle(x,Y(n),3,color);
+                prev={x,y:Y(n),at:r.at};
+            });
+        });
+        label('По порядку записи  ·  до 60 точек',150,bottom-101,19,muted);
+        action(16,308,'Показатель',actions.select);
+        action(344,230,'Раньше',actions.older,end<=60);
+        action(594,230,'Позже',actions.newer,!v.offset);
+        label(v.archiveError||(!cv.own?'Выбор — показатель, просмотр — период':s.demo?'Пример графика':v.record?'Записей  '+rows.length:'Запись выключена'),1550,bottom-30,22,muted,'right');
+    } else {
+        const all=[];
+        units.forEach(u=>{ if(s.scans[u]) s.scans[u].value.forEach(d=>all.push([u,d])); });
+        const pages=Math.max(1,Math.ceil(all.length/5)); v.codes%=pages;
+        panel(16,54,857,bottom-142); panel(888,54,696,bottom-142);
+        label('Блок',44,102,23,muted); label('Версия',234,102,23,muted); label('Ошибки  ·  маска 0C',837,102,23,muted,'right');
+        units.forEach((u,i)=>{
+            const y=166+i*69, scan=s.scans[u];
+            sep(44,y-44,790);
+            num(u,44,y,29,white);
+            label(ids[u]||errors[u]||'—',234,y,24,errors[u]?gold:blue);
+            label(errors[u]&&ids[u]?errors[u]:errors['DTC'+u]||(scan?time(scan.at)+'    '+scan.value.length+' шт.':'Не читали'),837,y,24,scan?aqua:muted,'right');
+        });
+        label('Коды  ·  '+(v.codes+1)+' / '+pages,920,102,24,white);
+        label('Статус',1550,102,23,muted,'right');
+        all.slice(5*v.codes,5*v.codes+5).forEach((row,i)=>{
+            const y=156+i*49;label(row[0],920,y,23,muted);num(row[1].code,1040,y,25,gold);
+            label('0x'+row[1].status.toString(16).toUpperCase(),1550,y,24,muted,'right');
+        });
+        if(!all.length) label(units.every(u=>s.scans[u])?'По маске 0C кодов нет':'Нет полного скана',1236,cy-25,27,muted,'center');
+        action(16,300,s.scanning?'Читаем…':'Читать ошибки',actions.scan,s.demo||s.scanning||!s.stopped||s.reason);
+        action(330,260,'Ещё коды',actions.select,pages===1);
+        action(605,258,'Сверить блоки',actions.reset,s.demo||s.scanning);
+        label(s.demo?'Только демонстрация':s.reason||(!s.stopped?'Нужно подтверждение 0 км/ч':cv.own?'Только чтение  ·  без сброса':'Просмотр — читать ошибки, выбор — ещё коды'),1550,bottom-30,22,muted,'right');
+    }
+}
+module.exports={draw,tabs};

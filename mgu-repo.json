@@ -41,6 +41,44 @@
       }
     },
     {
+      "id": "g32_chassis",
+      "kind": "app",
+      "title": "Шасси",
+      "description": "Высота кузова, пневмосистема, амортизаторы и подруливание задней оси. История и чтение ошибок G32.",
+      "version": "0.1.0",
+      "path": "apps/g32_chassis",
+      "manifest": "app.json",
+      "icon": "icon.png",
+      "mguHmi": [
+        "ID7"
+      ],
+      "build": {
+        "python": "kit/tools/build.py",
+        "args": [
+          "{id}",
+          "--language",
+          "ru"
+        ],
+        "sdk": "oap-sdk",
+        "output": "dist/{id}@{version}.tgz",
+        "shared": [
+          "kit/runtime",
+          "kit/platform",
+          "kit/localization",
+          "kit/tools/build.py",
+          "kit/tools/pack_data.py",
+          "kit/tools/localize.py",
+          "kit/tools/locale-revisions.json",
+          "kit/tools/oapgen",
+          "oap-sdk"
+        ]
+      },
+      "requires": {
+        "idrive7-renderd": "2.1.18",
+        "mgu-inputgate": "1.1.0"
+      }
+    },
+    {
       "id": "dtc_scanner",
       "kind": "app",
       "title": "Ошибки",

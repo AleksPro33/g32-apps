@@ -1,0 +1,159 @@
+{
+  "id": "g32_chassis",
+  "title": "Шасси",
+  "description": "Высота кузова, пневмосистема, амортизаторы и подруливание задней оси. История и чтение ошибок G32.",
+  "texts": {
+    "ru": {
+      "title": "Шасси",
+      "description": "Высота кузова, пневмосистема, амортизаторы и подруливание задней оси. История и чтение ошибок G32."
+    },
+    "ru-RU": {
+      "title": "Шасси",
+      "description": "Высота кузова, пневмосистема, амортизаторы и подруливание задней оси. История и чтение ошибок G32."
+    }
+  },
+  "version": "0.1.0",
+  "vendor": "custom",
+  "loggingId": "G3CH",
+  "mguHmi": [
+    "ID7"
+  ],
+  "requires": {
+    "idrive7-renderd": "2.1.18",
+    "mgu-inputgate": "1.1.0"
+  },
+  "signals": {
+    "de.bmw.infrastructure.VehicleCondition": {
+      "_optional": "the car locked and left: the diagnostic link sends nothing, so it can sleep (kit/runtime/condition.js)",
+      "VehicleCondition": "s",
+      "vehicleConditionNoCrc": "s"
+    },
+    "com.harman.infotainment.systemfunctions.tasu.tasu.InternalTasu": {
+      "_instances": "SystemFunctionsInternalTasuInst1",
+      "_methods": [
+        "sendTasuRequest"
+      ],
+      "_broadcasts": [
+        "sendTasuResponse"
+      ]
+    },
+    "de.bmw.infotainment.vehicle.Vehicle2": {
+      "_optional": "Скорость",
+      "statusCarSpeed2": "s"
+    },
+    "de.bmw.chassis.SteeringAngle": {
+      "_optional": "Исходный сигнал руля",
+      "ActualSteeringAngleDriver": "s",
+      "actualSteeringAngleDriverNoCRC": "s"
+    }
+  },
+  "screens": [
+    {
+      "name": "MAIN",
+      "kind": "canvas",
+      "title": "Шасси",
+      "buttons": [
+        [
+          "BTN_PAGE",
+          "Next page"
+        ],
+        [
+          "BTN_SELECT",
+          "Next item"
+        ],
+        [
+          "BTN_ACTION",
+          "View / refresh"
+        ],
+        [
+          "BTN_SETTINGS",
+          "Settings"
+        ]
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "key": "history",
+      "type": "bool",
+      "label": "Сохранять историю на МГУ",
+      "default": true
+    },
+    {
+      "key": "theme",
+      "label": "Colour theme",
+      "type": "choice",
+      "default": "m_tricolour",
+      "options": [
+        [
+          "m_tricolour",
+          "M Tricolour"
+        ],
+        [
+          "ice",
+          "Ice White"
+        ],
+        [
+          "amber",
+          "Night Amber"
+        ],
+        [
+          "m_red",
+          "M Red"
+        ]
+      ]
+    },
+    {
+      "key": "layout",
+      "label": "Screen layout",
+      "type": "choice",
+      "default": "full",
+      "options": [
+        [
+          "full",
+          "Full screen"
+        ],
+        [
+          "standard",
+          "Standard"
+        ]
+      ]
+    },
+    {
+      "key": "renderer",
+      "label": "Renderer",
+      "type": "choice",
+      "default": "auto",
+      "options": [
+        [
+          "auto",
+          "GPU 60 fps"
+        ],
+        [
+          "software",
+          "Software"
+        ]
+      ]
+    },
+    {
+      "key": "simulation",
+      "label": "Данные",
+      "type": "choice",
+      "default": "off",
+      "reset": 2,
+      "options": [
+        [
+          "off",
+          "Только BMW"
+        ],
+        [
+          "on",
+          "Демонстрация"
+        ]
+      ]
+    }
+  ],
+  "config": {
+    "readOnly": true
+  }
+}
