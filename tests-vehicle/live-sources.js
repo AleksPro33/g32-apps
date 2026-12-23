@@ -24,7 +24,7 @@ const trip = {start:1798002246832, end:1798002729339, driveMs:389227, idleMs:932
 fs.writeFileSync(path.join(dataDir,'trips.json'),JSON.stringify({v:2,price:92,cur:trip}));
 const hu = require('../kit/tools/hu-stub').headUnit(stage, {fresh:true, dataDir,
     log:{info(){},debug(){},warn:console.warn,error:console.error}});
-const handlers = {}, timers = [];
+const handlers = {}, timers = [], watches = [];
 let now = trip.end, frame, last, panel;
 Date.now = () => now;
 global.setInterval = (cb,ms) => { timers.push([ms,cb]); return {unref(){}}; };
@@ -41,7 +41,10 @@ load('kit/readonly-diag').ReadOnlyDiag = class {
 hu.ctx.widget = null;
 Object.assign(hu.settings.values,{trips:true,autoScan:false,demo:'off',language:'ru',details:false,hunter:true,advanced:true});
 hu.ctx.signals.hasNative = () => true;
-hu.ctx.signals.watch = async (i,n,h) => { Object.assign(handlers,h); return {iface:i,available:true}; };
+hu.ctx.signals.watch = async (i,n,h,log,opts) => {
+    const w={iface:i,available:true,opts,shutdown(){w.closed=true;}};
+    watches.push(w); Object.assign(handlers,h); return w;
+};
 hu.ui.isVisible = () => true;
 hu.ui.text = hu.ui.selected = () => {};
 hu.ui.image = async (n,c) => { frame=c; };
@@ -83,8 +86,39 @@ async function run(){
     assert(last[0].noFraction);
     save('range');
     await new Promise(resolve=>setTimeout(resolve,150));
-    hu.display.onTab(1); await tick(300);save('trip');
+    assert(!handlers.bcDataAll);
+    const G=load('kit/gauges'), original=G.readout, shown={};
+    G.readout=(cv,t,x,y,c)=>{shown[c.label]=c.text;return original(cv,t,x,y,c);};
+    hu.display.onTab(1); await tick(300);save('trip-wait');
+    assert.strictEqual(shown['Путь'],null);
+    const bcWatch=watches.find(w=>w.iface.endsWith('.ResetLogic2'));
+    assert.strictEqual(bcWatch.opts.pollMs,5000);
+    assert.strictEqual(watches.filter(w=>w.iface.endsWith('.KombiIF')).length,1);
+    const before=fs.readFileSync(path.join(dataDir,'trips.json'),'utf8');
+    const sendStart=minute=>handlers.statusBordcomputerTravelStart({yearDepartureBC:2026,monthDepartureBC:12,
+        dayDepartureBC:23,hourDepartureBC:7,minuteDepartureBC:minute});
+    const sendPath=()=>handlers.statusBordcomputerTravelData({rideDurationHours:1,rideDurationMinutes:49,wayPassed:90});
+    sendStart(50); sendPath();
+    handlers.bcDataAll({activeResetLogic:4,bcUnits:{consumption:'CONSUMPTION_KM',tachoDigital:'KILOMETERS'},
+        bcData:[{resetOption:'REFUEL',consumptionCombustionAverageDigit:92},
+            {resetOption:'STARTOFDRIVING',dateTimeReset:{year:26,month:12,day:23,hour:7,minute:50,second:26},
+             dateTimeTrip:{day:0,hour:1,minute:49,second:16},speedAverage:512,consumptionCombustionAverageDigit:99}]});
+    await tick(1100);save('trip');
+    assert.deepStrictEqual([shown['Путь'],shown['Длительность'],shown['Средняя скорость'],shown['Средний расход'],
+        shown['Топливо · расчёт'],shown['Стоимость · расчёт']],['90','01:49:16','51,2','9,9','8,91','820']);
+    sendStart(51);sendPath(); await tick(1100);save('trip-conflict');
+    assert.strictEqual(shown['Путь'],null);
+    assert.strictEqual(shown['Стоимость · расчёт'],null);
+    sendStart(50);await tick(1100);
+    assert.strictEqual(shown['Путь'],null);
+    sendPath();await tick(5100);save('trip-cluster');
+    assert.strictEqual(shown['Путь'],'90');
+    assert.strictEqual(shown['Длительность'],'01:49');
+    assert.strictEqual(shown['Топливо · расчёт'],null);
+    assert.strictEqual(fs.readFileSync(path.join(dataDir,'trips.json'),'utf8'),before);
+    G.readout=original;
     hu.display.onTab(1); await tick(300);save('totals');
+    assert(bcWatch.closed);
     hu.display.onTab(2); await tick(300);
     assert(panel.rows.some(row=>row.sourceWarn && row.source.includes('Масштаб?')));
     assert(panel.rows.some(row=>row.source==='BMW CDS' && row.text==='62 °C'));

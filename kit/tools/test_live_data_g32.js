@@ -9,7 +9,7 @@ const { decode } = require('../runtime/sgbd');
 const std = require('../../apps/live_data/std');
 const app = require('fs').readFileSync(require('path').join(__dirname, '../../apps/live_data/main.js'), 'utf8');
 
-assert.strictEqual(spec.version, '1.2.32');
+assert.strictEqual(spec.version, '1.2.33');
 assert.strictEqual(spec.settings.find((s) => s.key === 'demo').default, 'off');
 ['auto', 'off', null, undefined].forEach((value) => assert.strictEqual(P.demoEnabled(value), false));
 assert.strictEqual(P.demoEnabled('on'), true);
@@ -78,4 +78,4 @@ assert.strictEqual(partial.total('all', 3000).l, null);
 assert.strictEqual(partial.total('today', 3000).cost, null);
 partial.feed(4000, {speed: 0, running: 'off', lph: 4, src: 'engine unit'});
 assert.strictEqual(partial.cur.lIdle, 0);
-console.log('Live Data G32 1.2.32 OK');
+console.log('Live Data G32 1.2.33 OK');

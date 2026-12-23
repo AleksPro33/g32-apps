@@ -182,7 +182,8 @@ GROUPS.forEach((g) => g.items.forEach((it) => { ITEMS[it.id] = it; }));
 const sourcesOf = (it) => (it.i ? [{ i: it.i, f: it.f, m: it.m, fn: it.fn }].concat((it.alt || []).map((a) => ({ i: a.i, f: a.f, m: a.m || it.m, fn: a.fn || (a.m ? null : it.fn), fb: !!a.fb }))) : []);
 /** every interface and field these values need: { iface: [field] } (what app.json "signals" must list) */
 function fields() {
-    const out = {};
+    // Keep the start and travel counters on the recorder's existing KombiIF proxy.
+    const out = { [KOMBI]: ['statusBordcomputerTravelStart'] };
     Object.keys(ITEMS).forEach((id) => sourcesOf(ITEMS[id]).forEach((s) => {
         const l = out[s.i] || (out[s.i] = []);
         if (l.indexOf(s.f) < 0) l.push(s.f);

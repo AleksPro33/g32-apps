@@ -70,6 +70,7 @@ const SCR = require('./screens');
 const DASH = require('./dashboard');
 const DashDiag = require('./dash-diag');
 const TRIPS = require('./trips');
+const BOARD = require('./board-trip');
 const DEMO = require('./demo');
 const G32 = require('./g32');
 const B57 = require('./b57');
@@ -495,7 +496,9 @@ mgu.run({
             if (demo) sigDemoLast[key] = { v, t };
             else {
                 // the first of each field to the log: what the car really sends (enum names or numbers ...)
-                if (!sigLast[key]) log.info('signal ' + SIG.short(i) + '.' + f + ': ' + JSON.stringify(v).slice(0, 400));
+                if (key === BOARD.startKey) {
+                    if (sigLast[key] && BOARD.departure(sigLast[key].v) !== BOARD.departure(v)) delete sigLast[BOARD.dataKey];
+                } else if (!sigLast[key]) log.info('signal ' + SIG.short(i) + '.' + f + ': ' + JSON.stringify(v).slice(0, 400));
                 // the cluster's display gear (#301): its every new number, which the 400 characters above cut off
                 const gm = GEAR_PROBE[key];
                 if (gm && v[gm] !== gearSeen[key] && gearLogs < 60) { gearSeen[key] = v[gm]; gearLogs++; log.info('display gear: ' + SIG.short(i) + '.' + gm + ' = ' + JSON.stringify(v[gm]) + ' with ' + JSON.stringify({ speed: v.speed, rpm: v.rpm !== undefined ? v.rpm : v.pointerPositionRevolution })); }
@@ -736,6 +739,7 @@ mgu.run({
         const TRIPS_FILE = path.join(ctx.dataDir, 'trips.json');
         const currency = () => settings.get('currency') || 'RUB';
         const tc = new TRIPS.Trips(readJson(TRIPS_FILE, null), currency());
+        const board = BOARD.create(ctx.signals,log);
         let tcSaved = tc.ver, tcSavedAt = 0, tcDrawn = -1, tcErrs = 0;
         const tripsOn = () => settings.get('trips') !== false;
         /** a car signal as the car sent it (never the demo's), null when none came (or it is older than maxAge) */
@@ -1029,7 +1033,7 @@ mgu.run({
         // a sheet the kit doesn't draw (no renderer that runs the screen): on the page, the knob drives it
         let inline = null, picker = null;
         // the Signal Hunter tab (a developer tool, Settings > Advanced settings): listening only while it is turned on,
-        // the MAIN screen is visible and a Hunter page is the current one (see hunterSync)
+        // the MAIN screen is visible and a Hunter page is the current one (see syncReaders)
         const hunterTab = HunterTab.create(ctx, { native });
         const pickerItems = () => (picker ? picker.listed().map((it) => item(it.key, it.fav)) : []);
         function openSheet(sh) {
@@ -1450,15 +1454,17 @@ mgu.run({
 
         /* ---------- the bar's buttons (where the kit runs the screen, the page has them instead) ---------- */
         const readAll = (u) => { if (sweep && sweep.u === u) endSweep('stopped'); else startSweep(u); buttons(); };
-        /** The Signal Hunter listens only while MAIN shows a Hunter page: called on every page change and on visibility. */
-        function hunterSync() {
-            let shown = false;
-            try { shown = !!(ui.isVisible && ui.isVisible('MAIN')) && current().group === 'hunter'; } catch (e) { shown = false; }
-            hunterTab.sync(shown);
+        /** Keep the high-rate BC feed exclusive to the summary or Hunter. */
+        function syncReaders() {
+            const pg = ui.isVisible && ui.isVisible('MAIN') && current();
+            const summary = !!pg && pg.group === 'trips' && pg.p === 0 && !useDemo() && native();
+            if (!summary) board.sync(false);
+            hunterTab.sync(!!pg && pg.group === 'hunter');
+            if (summary) board.sync(true);
         }
         function buttons() {
             const pg = current();
-            hunterSync();
+            syncReaders();
             ui.text('BTN_ACTION', inline ? 'Done' : pg.dashboard ? 'Следующая страница' : pg.group === 'hunter' ? hunterTab.actionLabel(pg.p) : pg.screen ? 'Layout: ' + SCR.layout(pg.screen.layout).name
                 : pg.group === 'trips' ? (tc.price ? 'Fuel price: ' + tc.price.toFixed(2) + ' ' + currency() : 'Set the fuel price')
                     : pg.group === 'units' && pg.unit ? (sweep && sweep.u === pg.unit ? 'Stop reading' : 'Read all') : busy ? 'Scanning...' : 'Scan units');
@@ -1611,7 +1617,7 @@ mgu.run({
             }) || gliding;
         }
 
-        /** Trips: page 1 this trip (or the last) and the last 5, page 2 the totals and the fuel price */
+        /** Page 1: BMW trip and local history. Page 2: local totals and fuel price. */
         const f1 = (x) => (x === null || x === undefined ? '--' : x.toFixed(1)), f2 = (x) => (x === null || x === undefined ? '--' : x.toFixed(2));
         /** buttons right of a panel's title; y: the panel's top (each panel's own row, not the first one's) */
         function titleButtons(cv, t, title, list, y) {
@@ -1633,32 +1639,42 @@ mgu.run({
             return 'Приборка сейчас · БК 1  ' + values[0] + '    БК 2  ' + values[1] + '    ·    масштаб не проверен';
         }
         function drawTrips(cv, t, pg) {
-            const now = Date.now(), cur = tc.cur, last = tc.trips[tc.trips.length - 1], tr = cur || last, cu = currency();
+            const now = Date.now(), cu = currency();
             if (pg.p === 1) { drawTotals(cv, t, now, cu); return; }
-            const title = cur ? 'This trip  ·  since ' + clock(cur.start) : last ? 'Last trip  ·  ' + day(last.start) + ', ' + clock(last.start) + ' - ' + clock(last.end) : 'Trip computer';
+            const b = board.read(now, useDemo() ? {} : sigLast, tc.price);
+            const title = 'Поездка BMW' + (b.start ? '   ·   Начало  ' + b.start : '');
             G.panel(cv, t, 24, 52, 1552, 196, title);
             titleButtons(cv, t, title, [{ label: 'Totals', run: () => turnPage(1), key: 'totals' }]);
-            if (!tr) cv.text(tripsOn() ? 'The first trip starts with the engine: every drive is counted, also while this screen is closed' : 'The trip computer is off (Settings)', 800, 170, 26, t.dim, { align: 'center' });
-            else {
-                const hasFuel = TRIPS.hasFuel(tr), avg = hasFuel ? TRIPS.per100(tr.km, tr.l) : null, cost = tc.cost(tr), time = tr.driveMs + tr.idleMs;
-                [
-                    { label: 'Путь по скорости', value: tr.km, unit: 'km', decimals: 1 },
-                    { label: 'Fuel used', value: hasFuel ? tr.l : null, unit: 'l', decimals: 2 },
-                    { label: 'Consumption', value: avg, unit: 'l/100 km', decimals: 1 },
-                    { label: 'Стоимость', value: cost, unit: cost === null ? '' : cu, decimals: 2 },
-                    { label: 'Time', text: dur(time), unit: 'h' },
-                    { label: 'Average speed', value: time > 60000 ? tr.km / (time / 3600000) : null, unit: 'km/h', decimals: 0 },
-                ].map(readoutIn).forEach((c, i) => G.readout(cv, t, 48 + i * 254, 108, Object.assign({ size: 54, labelSize: 18 }, c)));
-                const notes = [hasFuel ? 'На месте ' + unitText(tr.lIdle, 'l', 2) : tr.l > 0 ? 'Расход с пропусками' : cur ? fuelReason() : 'Нет данных о расходе', 'Максимум ' + unitText(tr.vmax, 'km/h', 0)];
-                if (tr.odo0 !== null) notes.push('odometer ' + unitText(tr.odo0, 'km', 0) + ' - ' + unitText(tr.odo1, 'km', 0));
-                if (tr.tank0 !== null) notes.push('tank ' + unitText(tr.tank0, 'l', 0) + ' - ' + unitText(tr.tank1, 'l', 0));
-                if (details()) {
-                    const src = cur ? Object.keys(cur.src) : (tr.src || '').split('+').filter(Boolean);
-                    notes.push(src.length ? 'fuel from the ' + src.map((x) => (x === 'signal' ? 'car signal' : x)).join(' and ') : 'no fuel figure yet');
-                }
-                cv.text(fit(cv, notes.join('  ·  '), 19, 1500), 48, 232, 19, t.dim);
-                if (tr.noFuelMs > 0) cv.text(tr.noFuelMs >= time ? 'Нет данных о расходе' : 'Данные о расходе за ' + Math.floor(100 * (time - tr.noFuelMs) / time) + '% времени', 1552, 88, 20, t.warn, { align: 'right' });
-            }
+            const money = cu === 'RUB' ? 'руб.' : cu;
+            const units = {km:'км','km/h':'км/ч','l/100 km':'л/100 км',l:'л'};
+            const cells = [
+                { label: 'Путь', value: b.km, unit: 'km', decimals: 0 },
+                { label: 'Длительность', text: b.duration },
+                { label: 'Средняя скорость', value: b.speed, unit: 'km/h', decimals: 1 },
+                { label: 'Средний расход', value: b.avg, unit: 'l/100 km', decimals: 1 },
+                { label: 'Топливо · расчёт', value: b.litres, unit: 'l', decimals: 2 },
+                { label: 'Стоимость · расчёт', value: b.cost, unit: money, decimals: cu === 'RUB' ? 0 : 2 }
+            ].map(readoutIn);
+            cells.forEach((c,i) => {
+                const x = 48 + i*254;
+                const text = c.text || (Number.isFinite(c.value) ? c.value.toFixed(c.decimals).replace('.',',') : null);
+                const unit = text && c.unit ? units[c.unit] || c.unit : '';
+                const size = text ? Math.min(50, Math.floor((222-cv.textWidth(unit,19))*50 /
+                    Math.max(1,cv.textWidth(text,50,{font:'num'})))) : 50;
+                if (i) cv.fillRect(x-18,116,1,69,t.grid || t.dim);
+                G.readout(cv,t,x,107,{label:c.label, labelSize:20, text, unit, size});
+            });
+            const msg = useDemo() ? 'В деморежиме штатные данные недоступны' :
+                b.conflict ? 'Периоды БК и приборки расходятся. Путь и расчёты скрыты.' :
+                b.clusterOnly ? 'Данные приборки. Нет свежих средних значений БК.' :
+                !b.hasBoard ? 'Ожидание данных бортового компьютера BMW' :
+                b.km===null ? 'Ожидание пути за тот же период' :
+                b.avg===null || b.speed===null ? 'Часть средних значений БК недоступна' :
+                'Средняя скорость и расход требуют сверки с приборкой';
+            cv.text(msg,48,230,20,t.warn);
+            const price = tc.price ? 'Цена топлива  '+tc.price.toFixed(2).replace('.',',')+' '+money+'/л' : 'Задайте цену топлива в итогах';
+            cv.text(price,1552,230,20,t.dim,{align:'right'});
+            cv.text(b.hasBoard ? 'БК BMW  ·  С начала поездки' : b.clusterOnly ? 'Приборка BMW' : '',1552,88,21,t.dim,{align:'right'});
             G.panel(cv, t, 24, 260, 1552, 252, 'Last ' + TRIPS.KEEP + ' trips');
             const cols = [{ label: 'Started', w: 240 }, { label: 'Time', w: 130, align: 'right' }, { label: 'Distance', w: 190, align: 'right' },
                 { label: 'Fuel', w: 170, align: 'right' }, { label: 'l/100 km', w: 170, align: 'right' }, { label: 'Cost', w: 240, align: 'right' },
@@ -1671,8 +1687,9 @@ mgu.run({
             G.table(cv, t, 48, 316, 1504, cols, rows, { rowH: 32, size: 22, empty: 'No finished trip yet' });
         }
         function drawTotals(cv, t, now, cu) {
-            G.panel(cv, t, 24, 52, 1552, 300, 'Totals');
-            titleButtons(cv, t, 'Totals', [{ label: 'Last trips', run: () => turnPage(-1), key: 'trips' }]);
+            const title = 'Итоги по записям приложения';
+            G.panel(cv, t, 24, 52, 1552, 300, title);
+            titleButtons(cv, t, title, [{ label: 'Поездка BMW', run: () => turnPage(-1), key: 'trips' }]);
             const cur = tc.cur, row = (name, x) => {
                 if (!x || !x.n) return [name, '0', '--', '--', '--', '--'];
                 const avg = x.l === null ? null : TRIPS.per100(x.km, x.l);
@@ -1680,7 +1697,7 @@ mgu.run({
                     x.cost === null ? '--' : f2(x.cost) + ' ' + cu];
             };
             const rows = [
-                row('This trip', cur ? { n: 1, km: cur.km, l: TRIPS.hasFuel(cur) ? cur.l : null, cost: tc.cost(cur) } : null),
+                row('Текущая запись', cur ? { n: 1, km: cur.km, l: TRIPS.hasFuel(cur) ? cur.l : null, cost: tc.cost(cur) } : null),
                 row('Last ' + TRIPS.KEEP + ' trips', tc.total('last', now)),
                 row('Today', tc.total('today', now)),
                 row('Last 7 days', tc.total('week', now)),
@@ -1861,7 +1878,7 @@ mgu.run({
         const redraw = () => { changed(); setTimeout(changed, 600); };
         ui.onVisible((name, on) => {
             if (name !== 'MAIN') return;
-            if (on) { maybeAuto(); redraw(); buttons(); } else { link.cancel(); browse(false); hunterSync(); }
+            if (on) { maybeAuto(); redraw(); buttons(); } else { link.cancel(); browse(false); syncReaders(); }
         });
         if (ui.onFocus) ui.onFocus((name, on) => { if (name === 'MAIN' && on) redraw(); });
         if (ui.isVisible('MAIN')) maybeAuto();
@@ -1876,7 +1893,7 @@ mgu.run({
             }
             // the ranges, peaks and traces so far are in the unit shown before
             if (UNITS.KEYS.indexOf(key) >= 0) { ranges.clear(); peaks.clear(); traces.clear(); }
-            if (key === 'hunter' || key === 'advanced' || key === 'demo') { pagesCache = null; hunterSync(); }
+            if (key === 'hunter' || key === 'advanced' || key === 'demo') { pagesCache = null; syncReaders(); }
             relayout();
         });
         buttons();

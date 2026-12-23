@@ -1,0 +1,83 @@
+'use strict';
+// G32: the cluster reports whole kilometres and minutes. ResetLogic2 supplies
+// seconds and averages for a named period. Neither source writes to trips.json.
+const {fresh} = require('./g32');
+const BC = require('./fuel-check');
+const iface = BC.interfaces[1];
+const cluster = 'de.bmw.infotainment.KombiIF ';
+const startKey = cluster + 'statusBordcomputerTravelStart';
+const dataKey = cluster + 'statusBordcomputerTravelData';
+const valid = (x,limit) => Number.isInteger(x) && x >= 0 && x < limit;
+const pad = n => (n<10?'0':'')+n;
+const hm = (hour,minute) => pad(hour)+':'+pad(minute);
+function stamp(y,m,d,h,i,s) {
+    if (!valid(y,2100) || y<2000 || !valid(m,13) || !m || !valid(d,32) || !d ||
+        d>new Date(Date.UTC(y,m,0)).getUTCDate() || !valid(h,24) || !valid(i,60)) return null;
+    // Already in the cluster's local time. No host time zone conversion.
+    return pad(d)+'.'+pad(m)+'.'+y+'  '+hm(h,i)+(valid(s,60)?':'+pad(s):'');
+}
+function departure(v) {
+    return v && stamp(v.yearDepartureBC,v.monthDepartureBC,v.dayDepartureBC,v.hourDepartureBC,v.minuteDepartureBC);
+}
+function decode(v) {
+    const data=BC.decode(iface,v), row=data.trip;
+    if (!row) return null;
+    const r=row.dateTimeReset, d=row.dateTimeTrip;
+    const start=r && valid(r.year,100) && stamp(2000+r.year,r.month,r.day,r.hour,r.minute,r.second);
+    if (!start || !d || !valid(d.day,65535) || !valid(d.hour,24) || !valid(d.minute,60)) return null;
+    const metric=row.tachoDigital==='KILOMETERS' || row.tachoDigital===1;
+    const digit=data.rows[row.row][3];
+    // Tentative tenths from the G32 replay. Never divide Digit by Scale.
+    return {start, minutes:(d.day*24+d.hour)*60+d.minute, seconds:d.second, metric,
+        speed:metric && valid(row.speedAverage,3501) ? row.speedAverage/10 : null,
+        avg:data.avgUnit==='CONSUMPTION_KM' && valid(digit,999) ? digit/10 : null};
+}
+function snapshot(now, sample, signals, price) {
+    const b=fresh(sample,now,8000) ? sample.v : null;
+    const start=signals[startKey], travel=signals[dataKey];
+    // KombiIF is already polled every 10 s by the recorder.
+    const k=fresh(start,now,15000) ? departure(start.v) : null;
+    const v=fresh(travel,now,15000) && travel.v;
+    const mins=v && valid(v.rideDurationHours,4095) && valid(v.rideDurationMinutes,60)
+        ? v.rideDurationHours*60+v.rideDurationMinutes : null;
+    const km=v && valid(v.wayPassed,65535) ? v.wayPassed : null;
+    const matchStart=b && k && b.start.slice(0,k.length)===k;
+    // The cluster may still show the preceding minute until its next poll.
+    const rollover=b && mins===b.minutes-1 && valid(b.seconds,60) && travel.t<=sample.t &&
+        b.seconds*1000 <= sample.t-travel.t+1000;
+    const match=matchStart && (mins===b.minutes || rollover);
+    const conflict=!!(b && k && (!matchStart || (mins!==null && !match)));
+    const clusterOnly=!b && !!k && mins!==null;
+    const distance=clusterOnly || (match && b.metric) ? km : null;
+    const minutes=b ? b.minutes : clusterOnly ? mins : null;
+    const duration=minutes===null ? null : hm(Math.floor(minutes/60),minutes%60)+
+        (b && valid(b.seconds,60)?':'+pad(b.seconds):'');
+    const litres=b && b.avg!==null && distance>0 ? b.avg*distance/100 : null;
+    return {start:b ? b.start : k || null,duration,km:distance,speed:b ? b.speed : null,
+        avg:b ? b.avg : null,litres,cost:litres!==null && Number.isFinite(price) && price>0 ? litres*price : null,
+        conflict,clusterOnly,hasBoard:!!b};
+}
+
+// Scope ResetLogic2 to the visible summary. Ignore late replies from a previous view.
+function create(signals,log) {
+    let active=null;
+    const close=s=>{if (s && s.shutdown) Promise.resolve(s.shutdown()).catch(()=>{});};
+    function sync(show) {
+        if (!!active===show) return;
+        const old=active;
+        active=null;
+        if (old) close(old.sub);
+        if (!show) return;
+        const session=active={};
+        const receive=v=>{
+            if (session!==active) return;
+            session.sample={t:Date.now(),v:decode(v)};
+        };
+        const offline=state=>{if (state==='offline' || state==='error') session.sample=null;};
+        Promise.resolve(signals.watch(iface,'1',{bcDataAll:receive},log,{pollMs:5000,onService:offline}))
+            .then(s=>{if (active===session) session.sub=s; else close(s);})
+            .catch(e=>log.warn('BMW trip: '+e));
+    }
+    return {sync,read:(now,last,price)=>snapshot(now,active && active.sample,last,price)};
+}
+module.exports={create,decode,snapshot,startKey,dataKey,departure};
