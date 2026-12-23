@@ -28,7 +28,8 @@ function validPoint(p) {
 function index(points) {
     const out = {};
     for (const p of points || []) {
-        if (!validPoint(p) || out[pointId(p)]) throw new Error('Ungültige oder doppelte Audiowerte.');
+        if (!validPoint(p)) throw Object.assign(Error('Ungültige Audiowerte.'), {audioReason:'invalid'});
+        if (out[pointId(p)]) throw Object.assign(Error('Doppelte Audiowerte.'), {audioReason:'duplicate'});
         out[pointId(p)] = p;
     }
     return out;

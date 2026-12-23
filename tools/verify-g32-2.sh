@@ -13,6 +13,7 @@ for app in sys_monitor getproger_eq_config; do
 done
 node tests-monitor/check.js
 node tests-sound/check.js
+node tests-sound/sources.js
 node tests-sound/bmw.js
 node tests-sound/transaction.js
 node tests-sound/pictures.js
@@ -23,7 +24,7 @@ const expected = {
     iteriodev_seats:['1.6.10','Сиденья',114],
     bimmervision:['0.2.153','Регистратор',512],
     sys_monitor:['1.0.13','Сила ГУ',140],
-    getproger_eq_config:['0.1.12','Звук',140]
+    getproger_eq_config:['0.1.13','Звук',140]
 };
 Object.keys(expected).forEach(id => {
     const matches = catalog.filter(c => c.id === id);

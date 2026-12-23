@@ -6,7 +6,7 @@ let storageFault=false;
 const app = process.env.SOUND_STAGE || path.resolve(__dirname, '../dist/getproger_eq_config/source/javascript');
 const runtime = path.join(app, 'kit');
 const out = process.env.G32_PREVIEW;
-assert.strictEqual(require(path.join(runtime, 'app-spec.json')).version,'0.1.12');
+assert.strictEqual(require(path.join(runtime, 'app-spec.json')).version,'0.1.13');
 const files = {}, fake = {
     readFileSync(name) { if (files[name]) return files[name]; throw Object.assign(Error(), {code:'ENOENT'}); },
     openSync(name){return name;}, writeFileSync(name,data){files[name]=data;},
@@ -30,12 +30,24 @@ Object.assign(display,{own:()=>true,hasSettings:()=>false,buttons:()=>[],_press:
 let level={2:1,3:-1,4:-2,5:4,6:-1,7:3,8:2,9:1,10:0,11:-1,12:1,14:1,15:1};
 let offline=false,partial=false,badWrite=false,fail=false,delay=false,release,focus=true;
 const writes=[];
+let carConnects=0, carReads=0, carMode='absent';
 const signals={
-    async proxy(iface){if(iface.includes('CarSpecific'))throw Error('not supported');return {};},
+    async proxy(iface,instance){
+        if(!iface.includes('CarSpecific'))return {};
+        carConnects++;
+        if(carMode==='absent'||instance==='2')throw Error('not supported');
+        return {instance};
+    },
     async on(){},
     async call(p,key,arg){
         if(delay){delay=false;await new Promise((resolve)=>{release=resolve;});}
         if(offline)throw Error('no data');
+        if(key==='getAllEQData'){
+            carReads++;
+            if(carMode==='timeout')throw Error('timeout test-only-secret');
+            if(carMode==='status')return {amError:7};
+            return {amError:0,eqDataSetArray:[{key:9,data:2}]};
+        }
         if(key==='getListMainSinks')return {amError:0,listMainSinks:[{sinkID:1}]};
         if(key==='getListSystemProperties'){if(fail)throw Error('unavailable');return {amError:0,listSystemProperties:[]};}
         if(key==='getListMainSinkSoundProperties')return {amError:0,listSoundProperties:Object.keys(level)
@@ -141,8 +153,10 @@ async function tap(id){await run(id);await draw();}
     await quick();eq(!!target('hk-0'),false);eq(writes.length,mark);
     await tab(0);display._touch(3,500,186);await draw();eq(writes.length,mark);
     storageFault=true;await tap('hk-0');storageFault=false;eq(writes.length,mark);eq(raw(),original);
+    eq(carConnects,0);eq(carReads,0);
     const intensity=level[15];delete level[15];
     await tap('hk-2');eq(writes.length,mark);eq(!!target('hk-2'),false);
+    const missingAttempts=carConnects;eq(missingAttempts>=2,true);
     level[15]=intensity;await tap('refresh');
     delay=true;const first=run('hk-0');await run('hk-1');release();await first;await draw();
     eq(raw(),'2,3,1,-2,0,1,2,2,1,1,-2,1,0');eq(!!target('apply'),false);
@@ -154,6 +168,7 @@ async function tap(id){await run(id);await draw();}
     mark=writes.length;await tap('hk-2');eq(raw(),'1,2,0,-1,0,1,1,2,0,1,-2,0,1');png('hifi');
     eq(writes.slice(mark).some(p=>p.type===15),false);eq(userSlots(),stored);
     await tab(4);await tap('load-1');eq(raw(),original);
+    eq(carConnects,missingAttempts);eq(carReads,0);
     // 21 December head-unit screenshots: all nine tone values, centred focus,
     // intensity zero, unknown switch, one unrelated read error.
     const previousLevels = Object.assign({}, level);
@@ -161,6 +176,7 @@ async function tap(id){await run(id);await draw();}
     const photographed = JSON.stringify(level), fullMemory = files['/virtual/studio-v1.json'];
     fail = true;
     await tab(0); await tap('refresh');
+    eq(carConnects>=missingAttempts+2,true);
     eq(has('12 из 13'),true);eq(has('Только тембр'),true);eq(has('ошибки чтения 1'),true);
     eq(!!target('scene-0'),false);png('g32-tone');
     await tab(3);eq(has('sink:1:14 · нет в списке свойств'),true);
@@ -169,6 +185,7 @@ async function tap(id){await run(id);await draw();}
     const savedTone=files['/virtual/tone-before-v1.json'];
     const oldWrites=writes.length;
     level[37]=1;level[44]=34;
+    const callsBeforeProfile=carConnects;
     await tab(0);await tap('refresh');png('bmw');
     // Count the current profile on every tab, without introducing a switch or
     // suppressing the unrelated read error. The view alone must never write.
@@ -185,6 +202,7 @@ async function tap(id){await run(id);await draw();}
     }
     eq(writes.length,oldWrites);
     fail=false;await tap('refresh');eq(has('ошибки чтения'),false);eq(has('13 из 13'),true);
+    eq(carConnects,callsBeforeProfile);
     png('bmw-complete');
     fail=true;await tap('refresh');
     for(const name of ['Студия','Концертный зал','Сцена','Кинотеатр','Лаундж'])eq(has(name),true);
@@ -317,6 +335,8 @@ async function tap(id){await run(id);await draw();}
     level[60000]=4;
     const oldCapture=target('diag-shot').run;
     await tap('diag-shot');eq(samples().length,1);eq(has('ошибка'),true);
+    await tap('diag-errors');eq(has('Служба недоступна при подключении'),true);
+    eq(has('Сбой при вызове службы'),true);await tap('diag-errors');
     await oldCapture();eq(samples().length,1);
     eq(files[series].includes('unavailable'),false);eq(files[series].includes('name'),false);
     impl.start(ctx);await draw();await tab(5);await tap('diagnostic');eq(has('Снимки  1 / 3'),true);
@@ -328,6 +348,12 @@ async function tap(id){await run(id);await draw();}
     eq(has('Неполные'),true);eq(has('исходному значению · 1'),true);
     eq(!!target('diag-shot'),false);png('comparison');
     await tap('diag-next');eq(has('car:2'),true);await tap('diag-prev');
+    const preserved=files[series];
+    await tap('diag-errors');eq(has('Ошибки чтения'),true);
+    await tap('diag-next');await tap('diag-next');eq(has('car:2'),true);
+    await tap('diag-errors');eq(has('Вернулось'),true);
+    await tap('diag-probe');eq(has('Проверка источников EQ'),true);
+    eq(files[series],preserved);await tap('diag-probe');
     await tap('diag-reset');eq(samples().length,3);
     onFocus('MAIN',false);onFocus('MAIN',true);await draw();await tap('diag-reset');
     eq(samples().length,3);await tap('diag-reset');eq(samples().length,0);
@@ -440,6 +466,37 @@ async function tap(id){await run(id);await draw();}
     eq(has('из 13'),false);
     Date.now=now;await new Promise((r)=>setImmediate(r));release();await draw();
     eq(has('13 из 13'),true);
+    // Explicit diagnostics still poll the optional EQ on a complete BMW.
+    carMode='timeout';impl.start(ctx);await draw();
+    const beforeEQ=carConnects, beforeRead=carReads, beforeWrites=writes.length;
+    for(let i=0;i<3;i++)await tap('refresh');
+    eq(carConnects,beforeEQ);eq(carReads,beforeRead);eq(has('13 из 13'),true);
+    eq(has('ошибки чтения'),false);png('bmw-normal');
+    await tab(5);await tap('diagnostic');await tap('diag-probe');
+    eq(carConnects,beforeEQ+2);eq(carReads,beforeRead+1);eq(has('Истекло время ожидания ответа'),true);
+    eq(has('Служба недоступна при подключении'),true);eq(samples().length,0);png('eq-probe');
+    await tap('diag-probe');await tap('diag-shot');
+    eq(samples()[0].reasons['car:1'],'timeout');eq(files[series].includes('test-only-secret'),false);
+    carMode='status';await tap('diag-shot');await tap('diag-errors');
+    eq(has('Код аудиосистемы 7'),true);eq(has('Истекло время ожидания ответа'),true);png('eq-reasons');
+    await tap('diag-back');const afterRead=carReads, afterConnect=carConnects;
+    await tap('refresh');eq(carReads,afterRead);eq(carConnects,afterConnect);eq(has('ошибки чтения'),false);
+    level[37]=5;await tap('refresh');eq(carReads,afterRead+1);eq(has('ошибки чтения 1'),true);
+    level[37]=0;await tap('refresh');eq(carReads,afterRead+1);eq(has('ошибки чтения'),false);
+    eq(writes.length,beforeWrites);
+    const legacy=samples();delete legacy[0].reasons;files[series]=JSON.stringify(legacy);
+    impl.start(ctx);await draw();await tab(5);await tap('diagnostic');await tap('diag-errors');
+    eq(has('Причина не сохранена'),true);eq(has('Код аудиосистемы 7'),true);
+    await tap('diag-back');
+    // A control taught against the optional source still depends on it.
+    files['/virtual/equalizer-state.json']=JSON.stringify({schema:1,profiles:{},bindings:{
+        bass:{control:'bass',kind:'car',entity:1,key:9,id:'car:1:9',center:0,
+              low:-10,high:10,direction:1,learned:true}
+    }});
+    const boundReads=carReads;carMode='ok';impl.start(ctx);await draw();
+    eq(carReads,boundReads+1);eq(has('13 из 13'),true);
+    carMode='timeout';await tap('refresh');eq(carReads,boundReads+2);
+    eq(has('12 из 13'),true);eq(has('ошибки чтения 1'),true);
     // A previous manual binding on the profile must not count the same reading twice.
     files['/virtual/equalizer-state.json']=JSON.stringify({schema:1,profiles:{},bindings:{
         bass:{control:'bass',kind:'sink',entity:1,key:37,id:'sink:1:37',center:0,

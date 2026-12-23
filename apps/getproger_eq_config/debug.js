@@ -6,6 +6,25 @@ const C = require('./controls');
 const scope = p => p.kind === 'system' ? 'system' : p.kind + ':' + p.entity;
 const valid = s => typeof s === 'string' && /^(system|car:[12]|sink:[1-9]\d{0,4})$/.test(s);
 const expected = ['system','sink:1','car:1','car:2'];
+// Persist only known categories and bounded Audio Manager status codes.
+const labels={
+    connect:'Служба недоступна при подключении',
+    connectTimeout:'Истекло время подключения',
+    timeout:'Истекло время ожидания ответа',
+    reply:'Нет корректного статуса в ответе',
+    list:'В ответе нет списка параметров',
+    invalid:'Недопустимый ключ или значение',
+    duplicate:'Параметр повторяется в ответе',
+    read:'Сбой при вызове службы'
+};
+function safeReason(code) {
+    return typeof code==='string' && (Object.prototype.hasOwnProperty.call(labels,code) ||
+        /^am:(-?\d{1,5}|E_[A-Z0-9_]{1,28})$/.test(code));
+}
+function explain(code) {
+    if (!safeReason(code)) return 'Причина не сохранена';
+    return code.indexOf('am:')===0?'Код аудиосистемы '+code.slice(3):labels[code];
+}
 function clean(shot) {
     if (!shot || !Number.isSafeInteger(shot.at) || shot.at < 0 || shot.at > 8640000000000000 ||
         !Array.isArray(shot.points) || shot.points.length > 10000 ||
@@ -20,13 +39,21 @@ function clean(shot) {
         return valid(code) || code==='sinks' ? code : 'other';
     });
     const points = shot.points.map(({kind,entity,key,value})=>({kind,entity,key,value}));
-    return {at:shot.at,points,scopes:Array.from(scopes),errors};
+    const reasons={};
+    errors.forEach(k=>{
+        const code=shot.reasons && shot.reasons[k];
+        if (safeReason(code)) reasons[k]=code;
+    });
+    return {at:shot.at,points,scopes:Array.from(scopes),errors,reasons};
 }
 function report(shots) {
-    const rows=[], gaps=[], ids=new Set(), sources=new Set(expected);
-    const indexes=shots.map(s=>{
+    const rows=[], gaps=[], issues=[], ids=new Set(), sources=new Set(expected);
+    const indexes=shots.map((s,i)=>{
         s.scopes.forEach(k=>sources.add(k));
-        s.errors.forEach(k=>sources.add(k));
+        s.errors.forEach(k=>{
+            sources.add(k);
+            issues.push({shot:i+1,source:k,reason:explain(s.reasons && s.reasons[k])});
+        });
         const index=C.index(s.points);
         Object.keys(index).forEach(id=>ids.add(id));
         return index;
@@ -51,7 +78,7 @@ function report(shots) {
             label:!numeric?'Неполные':reversible?'Вернулось':values.length===2?'Изменилось':'Расхождение'});
     }
     rows.sort((a,b)=>a.rank-b.rank);
-    return {rows:rows.concat(gaps), candidates, changed, incomplete, gaps:gaps.length};
+    return {rows:rows.concat(gaps), issues, candidates, changed, incomplete, gaps:gaps.length};
 }
 class Diagnostic {
     constructor(dir) {
@@ -68,7 +95,18 @@ class Diagnostic {
         }
         this.update();
     }
-    update() { this.result=report(this.shots); this.page=0; this.resetUntil=0; }
+    update() { this.result=report(this.shots); this.probe=null; this.details=false; this.page=0; this.resetUntil=0; }
+    rows() { return this.probe || (this.details?this.result.issues:this.result.rows); }
+    inspect(shot) {
+        this.probe=expected.map(source=>{
+            const error=shot.reasons[source] || (source==='sink:1' && shot.reasons.sinks);
+            const count=shot.points.filter(p=>scope(p)===source).length;
+            const ok=!error && shot.scopes.includes(source);
+            const reason=error?explain(error):ok?'Получено параметров · '+count:'Источник не найден';
+            return {source,reason,ok};
+        });
+        this.page=0; this.details=false;
+    }
     save(series) {
         const tmp=this.file+'.tmp';
         fs.writeFileSync(tmp,JSON.stringify(series),{mode:0o600});
@@ -80,4 +118,4 @@ class Diagnostic {
         this.save(this.shots.concat(clean(shot)));
     }
 }
-module.exports={Diagnostic,report,clean};
+module.exports={Diagnostic,report,clean,explain};

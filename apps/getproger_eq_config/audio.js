@@ -5,18 +5,32 @@ const CAREQ = 'de.bmw.infotainment.am.carequalizing.CarSpecificEqualizingData';
 
 function checked(reply) {
     // Native signal wrappers may expose the success enum as numeric 0 or textual E_OK.
-    if (!reply || (reply.amError !== 0 && reply.amError !== 6 && reply.amError !== 'E_OK')) throw new Error('Audio-Manager: ' + (reply && reply.amError !== undefined ? 'Fehler ' + reply.amError : 'keine gültige Antwort'));
+    if (!reply || (reply.amError !== 0 && reply.amError !== 6 && reply.amError !== 'E_OK')) {
+        const code = reply ? reply.amError : undefined;
+        const known = C.rawValue(code) ||
+            typeof code==='string' && /^(?:-?\d{1,5}|E_[A-Z0-9_]{1,28})$/.test(code);
+        throw Object.assign(Error('Audio-Manager: ' + (known ? 'Fehler '+code : 'keine gültige Antwort')),
+            {audioReason:known ? 'am:'+code : 'reply'});
+    }
     return reply;
 }
 function array(reply, key) {
     checked(reply);
-    if (!Array.isArray(reply[key])) throw new Error('Audio-Antwort enthält keine Werteliste: ' + key);
+    if (!Array.isArray(reply[key])) throw Object.assign(Error('Audio-Antwort enthält keine Werteliste: ' + key), {audioReason:'list'});
+    if (reply[key].some(p=>!p || typeof p!=='object')) throw Object.assign(Error('Ungültige Audiowerte.'), {audioReason:'invalid'});
     return reply[key];
 }
 
+function reason(e, connecting) {
+    const timeout = /e?timed?[ _-]?out/i.test(String(e && e.code)+' '+String(e && e.message || e));
+    if (connecting) return timeout ? 'connectTimeout' : 'connect';
+    return e && e.audioReason || (timeout ? 'timeout' : 'read');
+}
+
 class Audio {
-    constructor(signals, log) {
+    constructor(signals, log, requiredCar) {
         this.signals = signals; this.log = log; this.command = null; this.car = {};
+        this.requiredCar = requiredCar || [];
         this.errors = []; this.last = null; this.onChange = null; this.writing = false; this.reading = null;
         this.ready = false; this.connecting = null;
     }
@@ -34,27 +48,32 @@ class Audio {
                 for (const name of ['mainSinkSoundPropertyChanged', 'systemPropertyChanged']) {
                     if (this.signals.on) await this.signals.on(this.command, name, () => this.changed(), this.log).catch((e) => this.note(e));
                 }
-            } catch (e) { this.note(e); }
-        }
-        for (const instance of [1, 2]) {
-            if (this.car[instance]) continue;
-            try {
-                const p = await this.signals.proxy(CAREQ, String(instance)); this.car[instance] = p;
-                if (this.signals.on) await this.signals.on(p, 'eqDataChanged', () => this.changed(), this.log).catch((e) => this.note(e));
-            } catch (e) { this.note(e); }
+            } catch (e) { this.commandError=e; this.note(e); }
         }
         this.ready = true;
     }
     changed() { if (this.onChange) this.onChange(); }
-    async snapshot() {
-        // Coalesce UI refreshes, and never overlap a native request with another refresh.
-        if (this.reading) return this.reading;
-        this.reading = this._snapshot().then((s) => { this.last = s; this.reading = null; return s; }, (e) => { this.reading = null; throw e; });
+    async snapshot(primaryComplete) {
+        // A diagnostic capture always needs its own full read after a normal poll.
+        if (this.reading) {
+            if (this.policy===primaryComplete) return this.reading;
+            await this.reading.catch(()=>{});
+            return this.snapshot(primaryComplete);
+        }
+        this.policy=primaryComplete;
+        this.reading = this._snapshot(primaryComplete).then((s) => { this.last = s; this.reading = null; return s; }, (e) => { this.reading = null; throw e; });
         return this.reading;
     }
-    async _snapshot() {
-        const points = [], errors = [], scopes = [];
-        const attempt = async (scope, fn) => { try { const p = await fn(); C.index(p); points.push.apply(points, p); scopes.push(scope); } catch (e) { errors.push(scope + ': ' + String(e.message || e)); } };
+    async _snapshot(primaryComplete) {
+        const points = [], errors = [], scopes = [], reasons = {};
+        const failed = (scope,e,connecting) => {
+            reasons[scope]=reason(e,connecting);
+            errors.push(scope+': '+reasons[scope]);
+        };
+        const attempt = async (scope, fn) => {
+            try { const p = await fn(); C.index(p); points.push.apply(points, p); scopes.push(scope); }
+            catch (e) { failed(scope,e); }
+        };
         if (this.command) {
             await attempt('system', async () => array(await this.call(this.command, 'getListSystemProperties'), 'listSystemProperties')
                 .map((p) => ({ kind: 'system', entity: 0, key: p.type, value: p.value })));
@@ -66,14 +85,31 @@ class Audio {
                     await attempt('sink:' + sink.sinkID, async () => array(await this.call(this.command, 'getListMainSinkSoundProperties', { sinkID: sink.sinkID }), 'listSoundProperties')
                         .map((p) => ({ kind: 'sink', entity: sink.sinkID, key: p.type, value: p.value, name: String(sink.name || '').slice(0, 80) })));
                 }
-            } catch (e) { errors.push('sinks: ' + String(e.message || e)); }
+            } catch (e) { failed('sinks',e); }
+        } else failed('sinks',this.commandError,true);
+        const index=C.index(points);
+        if (!primaryComplete || this.requiredCar.length || !primaryComplete(index)) {
+            for (const entity of [1,2]) {
+                const scope='car:'+entity;
+                if (!this.car[entity]) {
+                    try {
+                        this.car[entity]=await this.signals.proxy(CAREQ,String(entity));
+                    } catch (e) {
+                        // Missing optional instances are only relevant to explicit
+                        // diagnostics or to a control actually bound to that instance.
+                        if (!primaryComplete || this.requiredCar.includes(entity)) failed(scope,e,true);
+                        continue;
+                    }
+                    if (this.requiredCar.includes(entity) && this.signals.on) {
+                        try { await this.signals.on(this.car[entity],'eqDataChanged',()=>this.changed(),this.log); }
+                        catch (e) { this.note(e); }
+                    }
+                }
+                await attempt(scope, async () => array(await this.call(this.car[entity], 'getAllEQData'), 'eqDataSetArray')
+                    .map(p=>({kind:'car',entity,key:p.key,value:p.data})));
+            }
         }
-        for (const entity of Object.keys(this.car)) {
-            await attempt('car:' + entity, async () => array(await this.call(this.car[entity], 'getAllEQData'), 'eqDataSetArray')
-                .map((p) => ({ kind: 'car', entity: Number(entity), key: p.key, value: p.data })));
-        }
-        C.index(points);
-        return { at: Date.now(), points, scopes, errors };
+        return { at: Date.now(), points, scopes, errors, reasons };
     }
     async writePoint(b, value) {
         if (!C.validBinding(b) || !C.rawValue(value) || value < b.low || value > b.high) throw new Error('Wert außerhalb des gelernten Bereichs.');

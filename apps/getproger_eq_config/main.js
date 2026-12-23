@@ -10,7 +10,7 @@ const view = require('./view');
 const Pictures = require('./pictures');
 const Observed = require('./observed-controls');
 const Studio = require('./studio');
-const {Diagnostic} = require('./debug');
+const {Diagnostic, explain} = require('./debug');
 const BMW = require('./bmw');
 const EQ = M.controls, ALL = Studio.keys;
 const REFRESH = 5000, EXPIRE = 15000;
@@ -22,7 +22,7 @@ mgu.run({ start(ctx) {
         ctx.display.theme=()=>view.palette(ctx.theme());
         Pictures.quietPress(ctx.display);
     }
-    const audio = new Audio(ctx.signals, log), legacy = new Storage(ctx.dataDir, log);
+    const legacy = new Storage(ctx.dataDir, log);
     let profiles, memory, partialMemory, toneMemory, history;
     try { history = new BMW.History(ctx.dataDir); } catch (e) { log.warn(String(e)); }
     try { toneMemory = new Studio.Memory(ctx.dataDir, true); } catch (e) { log.warn(String(e)); }
@@ -30,6 +30,8 @@ mgu.run({ start(ctx) {
     try { partialMemory = new Studio.Memory(ctx.dataDir,'partial'); } catch (e) { log.warn(String(e)); }
     try { profiles = new ProfileStore(ctx.dataDir); } catch (e) { log.warn(String(e)); }
     const bindings = Object.assign({}, Observed.bindings(), legacy.state.bindings);
+    const requiredCar=ALL.map(id=>bindings[id]).filter(b=>b.kind==='car').map(b=>b.entity);
+    const audio = new Audio(ctx.signals, log, requiredCar);
     // A previous manual EQ mapping must never send a normalized value to the profile selector.
     const conflict = Object.keys(bindings).some(id=>bindings[id].id==='sink:1:37');
     const names = M.names.filter((n) => n !== 'Settings');
@@ -63,9 +65,10 @@ mgu.run({ start(ctx) {
         s.bmw=null; s.previous=null;
         stamp = null; s.current = {}; s.ticks = {}; s.surroundReason = ''; discard();
     }
-    function accept(shot, started) {
-        const points = C.index(shot.points), current = {}, ticks = {};
-        const ids = ALL.filter((id) => C.validBinding(bindings[id]) && bindings[id].control === id);
+    const ids = ALL.filter((id) => C.validBinding(bindings[id]) && bindings[id].control === id);
+    const primaryBindings=ids.length===ALL.length && ids.every(id=>bindings[id].kind==='sink' && bindings[id].entity===1);
+    function controls(points) {
+        const current = {}, ticks = {};
         for (const id of ids) {
             const b = bindings[id], p = points[b.id];
             if (!p || ids.some((key) => key !== id && bindings[key].id === b.id)) continue;
@@ -74,6 +77,17 @@ mgu.run({ start(ctx) {
             current[id] = p.value;
             ticks[id] = id === 'surround' ? !!p.value : Math.round(n * (id === 'surroundLevel' ? 2 : 10));
         }
+        return {current,ticks};
+    }
+    function primaryComplete(points) {
+        if (s.blocking || !primaryBindings) return false;
+        const mode=Studio.quickMode(controls(points).ticks);
+        if (mode==='full') return true;
+        const profile=mode==='tone' && BMW.inspect(points);
+        return !!(profile && profile.guard);
+    }
+    function accept(shot, started) {
+        const points=C.index(shot.points), {current,ticks}=controls(points);
         const b = bindings.surround;
         if ('surround' in ticks) s.surroundReason = '';
         else if (!ids.includes('surround') || ids.some(id => id !== 'surround' && bindings[id].id === b.id))
@@ -105,7 +119,7 @@ mgu.run({ start(ctx) {
         if (!s.writing && s.undo && !undoMatches(s.undo)) s.undo = null;
     }
     async function read(epoch) {
-        const started = Date.now(), shot = await audio.snapshot();
+        const started = Date.now(), shot = await audio.snapshot(primaryComplete);
         if (epoch === serial && visible()) accept(shot, started);
     }
     function refresh(manual) {
@@ -119,7 +133,7 @@ mgu.run({ start(ctx) {
         try {
             await audio.connect();
             if (epoch !== serial || !visible()) return;
-            const started = Date.now(), shot = await audio.snapshot();
+            const started = Date.now(), shot = await audio.snapshot(primaryComplete);
             if (epoch !== serial || !visible()) return;
             accept(shot, started);
             if (Object.keys(s.base).some((k) => s.current[k] !== s.base[k])) {
@@ -305,9 +319,9 @@ mgu.run({ start(ctx) {
         if (!s.diag) return;
         serial++; s.diag = null; last = null; invalidate(); kick();
     }
-    async function capture(step) {
+    async function capture(step, probe) {
         const d=s.diag, epoch=serial;
-        if (!d || d.shots.length!==step || step>=3 || s.reading || s.writing || !visible()) return;
+        if (!d || (!probe && (d.shots.length!==step || step>=3)) || s.reading || s.writing || !visible()) return;
         const active=()=>s.diag===d && epoch===serial && visible();
         s.reading=true; d.message=''; d.resetUntil=0; kick();
         const start=Date.now();
@@ -316,8 +330,13 @@ mgu.run({ start(ctx) {
             if (!active()) return;
             const shot=await audio.snapshot();
             if (!active()) return;
-            if (Date.now()<start || Date.now()-start>=EXPIRE || !shot.points.some(p=>p.kind==='sink' && p.entity===1))
-                throw Error('Missing or stale output');
+            if (Date.now()<start || Date.now()-start>=EXPIRE) throw Error('Stale output');
+            if (probe) { d.inspect(shot); return; }
+            if (!shot.points.some(p=>p.kind==='sink' && p.entity===1)) {
+                const why=shot.reasons['sink:1']||shot.reasons.sinks;
+                d.message='Нет свежих данных'+(why?' · '+explain(why):' выхода 1');
+                return;
+            }
             try { d.capture(shot); }
             catch(e) { d.message='Снимок не сохранён. Проверьте память и повторите.'; }
         } catch(e) {
@@ -338,10 +357,21 @@ mgu.run({ start(ctx) {
             s.diag=new Diagnostic(ctx.dataDir); kick();
         },
         closeDiag, capture,
+        checkEQ() {
+            const d=s.diag;
+            if (!d || s.reading) return;
+            if (d.probe) { d.probe=null; d.page=0; d.resetUntil=0; kick(); return; }
+            return capture(null,true);
+        },
         diagPage(n) {
             if (!s.diag) return;
-            s.diag.page=Math.max(0, Math.min(n,Math.ceil(s.diag.result.rows.length/4)-1));
+            s.diag.page=Math.max(0, Math.min(n,Math.ceil(s.diag.rows().length/4)-1));
             s.diag.resetUntil=0; kick();
+        },
+        diagDetails() {
+            const d=s.diag;
+            if (!d || s.reading || d.probe || !d.result.issues.length) return;
+            d.details=!d.details; d.page=0; d.resetUntil=0; kick();
         },
         resetDiag() {
             const d=s.diag;
@@ -408,6 +438,7 @@ mgu.run({ start(ctx) {
         serial++; clearTimeout(eventTimer); invalidate(); last = null; s.undo=null;
         if (s.diag) {
             s.diag.resetUntil=0;
+            s.diag.probe=null;
             if (s.reading) s.diag.message='Чтение прервано. Повторите снимок.';
         }
         if (!s.writing) note('');
