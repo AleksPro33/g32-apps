@@ -57,6 +57,7 @@ class Reader {
         this.epoch=0;
         this.visible=false;
         this.page=0;
+        this.stopId=0;
         this.reset();
     }
     reset() {
@@ -65,7 +66,10 @@ class Reader {
         if (ticket && ticket.cancel) ticket.cancel();
         this.ids={}; this.errors={}; this.data={}; this.due={};
         this.scans={}; this.todo=[]; this.next=0; this.pair=null;
-        this.speed=this.raw=null;
+        this.raw=null;
+        this.speedPending=null;
+        this.speedNext=0;
+        this.acceptSpeed(null);
     }
     set(k,v) {
         if (this[k]!==v) { this[k]=v; this.reset(); }
@@ -86,9 +90,52 @@ class Reader {
         };
         const steer=field('raw','actualValueSteeringAngleDriver',1);
         const watch=(i,handlers)=>Promise.resolve().then(()=>s.watch(i,'1',handlers,c.log)).catch(()=>{});
-        watch('de.bmw.infotainment.vehicle.Vehicle2',{statusCarSpeed2:field('speed','speedVehicleCentreOfGravity',1/64)});
+        this.watchSpeed().catch(()=>c.log.warn('Скорость недоступна'));
         watch('de.bmw.chassis.SteeringAngle',{ActualSteeringAngleDriver:steer,actualSteeringAngleDriverNoCRC:steer});
         this.link.init().catch(()=>c.log.warn('Нет канала диагностики'));
+    }
+    async watchSpeed() {
+        const {signals,log}=this.ctx;
+        const field='statusCarSpeed2';
+        let skipped=false;
+        const receive=v=>{
+            if(this.speedOnline!==false && !this.reason()) this.acceptSpeed(v,Date.now());
+        };
+        const sub=await signals.watch('de.bmw.infotainment.vehicle.Vehicle2','1',{[field]:receive},log,{
+            manualRead:true,
+            onService:state=>{
+                if(state==='unknown') return;
+                this.speedOnline=state==='online';
+                if(!this.speedOnline) this.acceptSpeed(null);
+            },
+            onSubscription:(name,state)=>{ skipped=state==='skipped'; }
+        });
+        if(!sub || !sub.proxy) return;
+        this.speedProxy=sub.proxy;
+        // Some ID7 manifests call the notifier "event". Manual watch skips
+        // such fields when they also have a getter. Keep live events there too.
+        if(skipped) await signals.on(sub.proxy,field,receive,log);
+    }
+    acceptSpeed(v,at) {
+        const raw=v && typeof v==='object'?v.speedVehicleCentreOfGravity:null;
+        this.speedPending=null;
+        this.speed=Number.isInteger(raw) && raw>=0 && raw<65535 ? {at,value:raw/64} : null;
+        if(!this.speed || raw!==0) {
+            this.todo=[];
+            this.stopId++;
+        }
+    }
+    async refreshSpeed(now) {
+        const p=this.speedProxy;
+        if(!p || !p.getValue || this.speedOnline===false || now<this.speedNext ||
+            validTime(this.speed,now,450) || validTime(this.speedPending,now,700)) return;
+        this.speedNext=now+450;
+        const ticket=this.speedPending={at:now};
+        let value=null;
+        try { value=await p.getValue('statusCarSpeed2',650); } catch(e) { /* unavailable */ }
+        // A notification, reset or newer request supersedes this read.
+        if(this.speedPending!==ticket || this.reason()) return;
+        this.acceptSpeed(validTime(ticket,Date.now(),650)?value:null,now);
     }
     reason() {
         if (this.ctx.settings.get('simulation')==='on') return 'ДЕМО';
@@ -121,13 +168,19 @@ class Reader {
         return k ? [owner[k],k] : null;
     }
     async tick(now) {
-        if (this.busy || this.reason() || now<this.next) return;
+        if (this.reason()) return;
+        if(!this.stopped(now) && (this.todo.length || /^DTC/.test(this.busy||''))) {
+            this.todo=[];
+            this.stopId++;
+        }
+        this.refreshSpeed(now);
+        if (this.busy || now<this.next) return;
         const task=this.plan(now);
         if (!task) return;
         const [u,k]=task, key=k==='F150'?u:k==='DTC'?'DTC'+u:k;
         const [addr,sid,bytes]=request(u,k,this.ids[u]);
-        const epoch=this.epoch, current=()=>epoch===this.epoch && !this.reason() &&
-            (k!=='DTC' || (this.page===5 && this.stopped(Date.now())));
+        const epoch=this.epoch, stopId=this.stopId, current=()=>epoch===this.epoch && !this.reason() &&
+            (k!=='DTC' || (stopId===this.stopId && this.page===5 && this.stopped(Date.now())));
         const interval={DC05:2000,DB33:this.page===3?450:950,DB57:1100,D7A4:5000,DC75:this.page===2?750:2700};
         this.busy=key;
         try {
@@ -148,6 +201,10 @@ class Reader {
                         this.pair=null;
                     }
                     this.data[k]={at,value};
+                    if(k==='DC75' && this.onDamper) {
+                        const speed=validTime(this.speed,at,1200)?this.speed.value:null;
+                        this.onDamper(Object.assign({at,speed},value));
+                    }
                 }
                 if (interval[k]) this.due[k]=at+interval[k];
             }

@@ -58,6 +58,7 @@ function decode(did, payload) {
         const milliAmps = offset => within(payload.readUInt16BE(offset), 0, 10000);
         const mode = i => payload[48 + i];
         return {
+            mode: WHEELS.map(mode),
             current: WHEELS.map(i => mode(i) === 4 || mode(i) === 8 ? milliAmps(12 * i) : null),
             set: WHEELS.map(i => mode(i) === 4 ? milliAmps(12 * i + 2) : null)
         };
