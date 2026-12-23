@@ -61,6 +61,28 @@ for (const c of [counter(111),counter(2948780),counter(1116,'MLS'),counter(1116,
     counter(null),counter(4294967295),counter('1116'),{},counter(0)]) {
     assert.strictEqual(B.finer(t,111,[c]),null);
 }
+// Replay the four usable samples from G32. ResetLogic2, not the counter,
+// identifies the active period. No cross-service substitution for v3.
+const actual=B.decode(Object.assign({},packet,{activeResetLogic:4}));
+const travelAt=km=>({[B.startKey]:{v:start,t},[B.dataKey]:{v:Object.assign({},travel,{wayPassed:km}),t}});
+for (const [raw,whole] of [[1413,141],[1415,142],[1417,142],[1419,142]]) {
+    const c=counter(raw,'KM',null);
+    const out=B.snapshot(t,{v:actual,t},travelAt(whole),92,[c,{}]);
+    assert.strictEqual(out.precise,true);
+    assert.strictEqual(out.km,raw/10);
+    assert.strictEqual(out.litres,out.km*9.9/100);
+    assert.strictEqual(B.snapshot(t,{v:B.decode(packet),t},travelAt(whole),92,[c]).precise,false);
+    assert.strictEqual(B.finer(t,whole,[{},c],true),null);
+    assert.strictEqual(B.finer(t,whole,[counter(raw,'KM','REFUEL')],true),null);
+    assert.strictEqual(B.finer(t,whole,[counter(raw,'MLS',null)],true),null);
+    assert.strictEqual(B.finer(t,whole,[counter(raw,'KM',null,t-8000)],true),null);
+}
+assert.strictEqual(B.finer(t,142,[counter(1413,'KM',null)],true),null);
+assert.strictEqual(B.finer(t,142,[counter(1417,'KM','DEFAULT')],true),141.7);
+assert.strictEqual(B.finer(t,142,[counter(14170,'KM',null)],true),null);
+assert.strictEqual(B.finer(t,142,[counter(2949150,'KM',null)],true),null);
+const conflict=travelAt(142); conflict[B.dataKey].v.rideDurationMinutes=25;
+assert.strictEqual(B.snapshot(t,{v:actual,t},conflict,92,[counter(1417,'KM',null)]).km,null);
 async function run(){
     const pending=[];
     const board=B.create({watch:(i,n,h,l,o)=>new Promise(resolve=>{
@@ -77,6 +99,14 @@ async function run(){
     const read=()=>board.read(Date.now(),last,92);
     pending[0].receive(packet);assert.strictEqual(read().avg,null);
     pending[3].receive(packet);assert.strictEqual(read().avg,9.9);
+    pending[3].receive(Object.assign({},packet,{activeResetLogic:'STARTOFDRIVING'}));
+    const h=pending[4].h;
+    h.unitDistance('KM'); h.counterDistance(904);
+    assert.strictEqual(read().km,90.4);
+    h.resetOption('REFUEL'); h.counterDistance(904); h.resetOption(null);
+    assert.strictEqual(read().km,90);
+    pending[4].opts.onService('offline');
+    pending[3].receive(packet);
     const send=w=>{w.h.counterDistance(904);w.h.unitDistance(0);w.h.resetOption(4);};
     send(pending[1]);assert.strictEqual(read().km,90);
     send(pending[4]);assert.strictEqual(read().km,90.4);

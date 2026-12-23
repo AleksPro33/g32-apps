@@ -30,28 +30,40 @@ function decode(v) {
     const digit=data.rows[row.row][3];
     // Tentative tenths from the G32 replay. Never divide Digit by Scale.
     return {start, minutes:(d.day*24+d.hour)*60+d.minute, seconds:d.second, metric,
+        activeDrive:currentDrive(data.active),
         speed:metric && valid(row.speedAverage,3501) ? row.speedAverage/10 : null,
         avg:data.avgUnit==='CONSUMPTION_KM' && valid(digit,999) ? digit/10 : null};
 }
 const history = ['de.bmw.infotainment.ConsumptionHistory2','de.bmw.infotainment.ConsumptionHistory3'];
 const fields = ['counterDistance','resetOption','unitDistance'];
 const currentDrive = x => x===4 || x==='STARTOFDRIVING';
+const unspecified = x => x==null || x===0 || x==='DEFAULT';
+const labels = ['DEFAULT','INDIVIDUAL','REFUEL','CHARGE','STARTOFDRIVING','LONGTERM','AVERAGE','KM','MLS'];
 const kilometres = x => x===0 || x==='KM';
 
-// The catalogue declares a UInt32, not a resolution. Require one unambiguous
-// decimal scale consistent with the cluster. Never use digits of the odometer.
-function finer(now,km,counters) {
-    if (!(km>0) || !counters) return null;
+// G32 ConsumptionHistory2: 1413,1415,1417,1419 with wayPassed 141,142,142,142.
+// The optional period was absent. Only bridge that gap with a matched, active
+// STARTOFDRIVING and a distance rounding to the same whole kilometre.
+function finer(now,km,counters,activeDrive) {
+    if (!valid(km,65535) || !counters) return null;
     let result=null;
-    for (const c of counters) {
-        if (!fields.every(f=>fresh(c[f],now,8000)) ||
-            !currentDrive(c.resetOption.v) || !kilometres(c.unitDistance.v)) continue;
+    for (const [index,c] of counters.entries()) {
+        if (!fresh(c.counterDistance,now,8000) || !fresh(c.unitDistance,now,8000) ||
+            !kilometres(c.unitDistance.v) || c.otherPeriod) continue;
         const raw=c.counterDistance.v;
         if (!valid(raw,4294967295)) continue;
-        const candidates=[10,100,1000].map(scale=>raw/scale)
-            .filter(x=>Math.floor(x)===km || Math.round(x)===km);
-        if (candidates.length!==1) continue;
-        const value=Math.round(candidates[0]*10)/10;
+        const period=c.resetOption;
+        let value;
+        if (!period || unspecified(period.v)) {
+            if (index!==0 || !activeDrive || Math.round(raw/10)!==km) continue;
+            value=raw/10;
+        } else {
+            if (!fresh(period,now,8000) || !currentDrive(period.v) || !km) continue;
+            const candidates=[10,100,1000].map(scale=>raw/scale)
+                .filter(x=>Math.floor(x)===km || Math.round(x)===km);
+            if (candidates.length!==1) continue;
+            value=Math.round(candidates[0]*10)/10;
+        }
         if (result!==null && value!==result) return null;
         result=value;
     }
@@ -73,7 +85,7 @@ function snapshot(now, sample, signals, price, counters) {
     const match=matchStart && (mins===b.minutes || rollover);
     const conflict=!!(b && k && (!matchStart || (mins!==null && !match)));
     const clusterOnly=!b && !!k && mins!==null;
-    const refined=match && b.metric ? finer(now,km,counters) : null;
+    const refined=match && b.metric ? finer(now,km,counters,b.activeDrive) : null;
     const distance=refined!==null ? refined : clusterOnly || (match && b.metric) ? km : null;
     const minutes=b ? b.minutes : clusterOnly ? mins : null;
     const duration=minutes===null ? null : hm(Math.floor(minutes/60),minutes%60)+
@@ -104,7 +116,8 @@ function create(signals,log) {
         const receive=v=>{
             if (session!==active) return;
             const next=decode(v), prev=session.sample && session.sample.v;
-            if (!next || (prev && (prev.start!==next.start || next.minutes<prev.minutes))) clear();
+            if (!next || (prev && (prev.start!==next.start || next.minutes<prev.minutes ||
+                prev.activeDrive!==next.activeDrive))) clear();
             session.sample={t:Date.now(),v:next};
         };
         watch(session,iface,{bcDataAll:receive},state=>{
@@ -115,10 +128,13 @@ function create(signals,log) {
             fields.forEach(f=>{handlers[f]=value=>{
                 if (active!==session) return;
                 const c=session.counters[index];
-                const x=value && typeof value==='object' ? value[f] : value;
-                const v=valid(x,4294967295) || ['STARTOFDRIVING','KM','MLS'].includes(x) ? x : null;
-                if ((f==='resetOption' && !currentDrive(v)) || (f==='unitDistance' && !kilometres(v)))
-                    delete c.counterDistance;
+                const x=value && typeof value==='object' ? (value[f]===undefined ? value.value : value[f]) : value;
+                const v=valid(x,4294967295) || labels.includes(x) ? x : null;
+                if (f==='resetOption' && !unspecified(x)) {
+                    c.otherPeriod=!currentDrive(v);
+                    if (c.otherPeriod) delete c.counterDistance;
+                }
+                if (f==='unitDistance' && !kilometres(v)) delete c.counterDistance;
                 c[f]={v,t:Date.now()};
             };});
             watch(session,name,handlers,state=>{
@@ -133,6 +149,8 @@ function create(signals,log) {
             const values=active.counters.map(c=>fields.map(f=>fresh(c[f],now,8000)?c[f].v:null));
             const travel=last[dataKey];
             log.info('BMW trip distance '+JSON.stringify({values,whole:fresh(travel,now,15000)?travel.v.wayPassed:null,
+                activeDrive:!!(active.sample && active.sample.v && active.sample.v.activeDrive),
+                rejected:active.counters.map(c=>!!c.otherPeriod),
                 km:out.km,precise:out.precise,conflict:out.conflict}));
         }
         return out;

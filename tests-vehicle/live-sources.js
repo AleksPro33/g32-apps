@@ -114,9 +114,9 @@ async function run(){
         assert.strictEqual(w.opts.pollMs,5000);
     }
     const h=history[0].h;
-    h.resetOption('STARTOFDRIVING');h.unitDistance('KM');h.counterDistance(906);
+    h.unitDistance('KM');h.counterDistance(904);
     await tick(1100);save('trip');
-    assert.deepStrictEqual([shown['Путь'],shown['Топливо · расчёт'],shown['Стоимость · расчёт']],['90,6','8,97','825']);
+    assert.deepStrictEqual([shown['Путь'],shown['Топливо · расчёт'],shown['Стоимость · расчёт']],['90,4','8,95','823']);
     sendStart(51);sendPath(); await tick(1100);save('trip-conflict');
     assert.strictEqual(shown['Путь'],null);
     assert.strictEqual(shown['Стоимость · расчёт'],null);
