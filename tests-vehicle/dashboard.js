@@ -1,0 +1,140 @@
+'use strict';
+// Replay vehicle fields and separately recorded diagnostic replies in an offline HU.
+const fs = require('fs'), path = require('path'), assert = require('assert');
+const stage = path.resolve(__dirname, '../dist/live_data');
+const load = name => require(path.join(stage, 'source/javascript', name));
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+const dataDir = fs.mkdtempSync(path.join(stage,'dashboard-test-'));
+const warnings = [], handlers = {}, timers = [], reads = [], fuelRows = [];
+const hu = require('../kit/tools/hu-stub').headUnit(stage, {fresh:true, dataDir,
+    log:{info(s){if(/^fuel check /.test(s)) fuelRows.push(JSON.parse(s.slice(11)));},
+        debug(){},warn:s=>warnings.push(String(s)),error:console.error}});
+let now = 1798002729339, frame, last, visible = true, modeByte=1, requestCode=0;
+Date.now = () => now;
+global.setInterval = (cb,ms) => { timers.push([ms,cb]); return {unref(){}}; };
+load('kit/readonly-diag').ReadOnlyDiag = class {
+    async init(){this.stats={};}
+    wake(){} cancel(){} silent(){return false;}
+    async discover(){return new Map([[0x12,'0F1FE8'],[0x18,'0F21D0']]);}
+    async read(addr,did){
+        reads.push([addr,did]);
+        if (did===0x467e) return [0x62,0x46,0x7e,0,0x21,0,modeByte];
+        if (did===0x44bb) return [0x62,0x44,0xbb,requestCode];
+        return did === 0x6000 ? [0x62,0x60,0,126] : [0x62,0x44,0xbe,2,48];
+    }
+    async physical(addr,sid,args) {
+        const pid=args[0], mask=({0:[0,0,0,1],32:[0,0,0,1],64:[64,0,0,0]})[pid];
+        assert(mask,'Unexpected PID '+pid);
+        return [0x41,pid].concat(mask);
+    }
+};
+hu.ctx.widget = null;
+Object.assign(hu.settings.values,{trips:true,autoScan:false,demo:'off',language:'ru',details:false,hunter:true,advanced:true,theme:'m_tricolour'});
+hu.ctx.signals.hasNative = () => true;
+hu.ctx.signals.watch = async (i,n,h) => { Object.assign(handlers,h); return {iface:i,available:true}; };
+hu.ui.isVisible = () => visible;
+hu.ui.text = hu.ui.selected = () => {};
+hu.ui.image = async (n,c) => { frame=c; };
+const dash = load('dashboard'), draw = dash.draw;
+dash.draw = (cv,t,g,d) => { last=d; return draw(cv,t,g,d); };
+async function tick(ms) {
+    now+=ms;
+    for (const [d,cb] of timers) if(d===100) cb();
+    await new Promise(r=>setImmediate(r));
+    await hu.loopFn();
+}
+function save(name) {
+    if (!process.env.G32_PREVIEW) return;
+    const c=new (load('kit/canvas').Canvas)(1600,520);
+    load('kit/record').play(frame.words(),c);
+    c.text('СТЕНД',1500,28,18,'#ffb060',{literal:true});
+    fs.writeFileSync(path.join(process.env.G32_PREVIEW,name+'.png'),c.png());
+}
+async function run(){
+    const values={flow:{n:2},speed:{n:0},torque:{n:-10},rpm:{n:1200},pFL:{n:2.5},tank:{n:0}};
+    const snapshot=()=>dash.snapshot(id=>values[id],{},null,'');
+    assert.strictEqual(snapshot().instant,2);
+    assert(snapshot().perHour);
+    assert.strictEqual(snapshot().power,0);
+    assert.strictEqual(snapshot().tyres[0].p,null);
+    assert.strictEqual(snapshot().tank,0);
+    values.speed.n=50; values.rpm.stale=true;
+    assert.strictEqual(snapshot().instant,4);
+    assert.strictEqual(snapshot().power,null);
+    values.flow.n=0;
+    assert.strictEqual(snapshot().instant,0);
+    hu.start(); await new Promise(r=>setImmediate(r)); await tick(100);
+    assert.strictEqual(last.torque,null);
+    assert.strictEqual(last.atf,null);
+    handlers.statusNewCurrentUnitsStatusExt({unitOfMeasurementAirPressure:1});
+    handlers.statusEngineStatus({statusEngineRunDrive:'MOTOR_LAEUFT'});
+    handlers.statusActualValueTorque2({actualValueTorqueCrankshaft:2470});
+    handlers.statusEngineSpeed2({actualValueRPMEngineCrankshaft:6764});
+    handlers.statusEngineTemperature({temperatureEngineOilDrive:142,temperatureEngineDrive:142});
+    handlers.DataPowerTrain2({statusGearSelectionDrive:'_8'});
+    handlers.statusRangeTankStatus({fluidLevelFuelTank:43,range:527});
+    handlers.statusBattery2({conditionBatteryChargingCondition:95});
+    handlers.statusBordcomputerAverage({consumptionAverage1BC1:104,statusUnitOfMeasurementConsumptionBC:'VERBRAUCH_IN_L_S_100KM'});
+    handlers.statusTyrePressure({actualValuePressureTyreFLH:25,actualValuePressureTyreFRH:25,actualValuePressureTyreRLH:27,actualValuePressureTyreRRH:27});
+    handlers.statusTyreTemperature({actualValueTemperatureTyreFLH:54,actualValueTemperatureTyreFRH:56,actualValueTemperatureTyreRLH:52,actualValueTemperatureTyreRRH:53});
+    await tick(200);
+    assert.deepStrictEqual(reads,[]);
+    hu.display.onTab(4); hu.handlers.BTN_ACTION(); await wait(50); hu.display.onTab(0);
+    await wait(250); await tick(300);
+    assert.deepStrictEqual(warnings,[]);
+    assert.deepStrictEqual(reads,[[0x18,0x6000],[0x12,0x44be],[0x12,0x467e],[0x12,0x44bb]]);
+    assert.strictEqual(last.regen,'idle');
+    assert.deepStrictEqual([last.torque,Math.round(last.power),last.gear,last.oil,last.coolant,last.atf],[211.5,51,'D8',94,94,86]);
+    assert.deepStrictEqual([last.battery,last.tank,last.range,last.avg,last.instant],[95,43,527,10.4,null]);
+    assert.strictEqual(last.soot.toFixed(2),'8.55');
+    assert.deepStrictEqual(last.tyres.map(v=>[v.p,v.t]),[[2.5,14],[2.5,16],[2.7,12],[2.7,13]]);
+    save('dashboard');
+    async function refresh() {
+        now+=10000;
+        handlers.statusActualValueTorque2({actualValueTorqueCrankshaft:2470});
+        handlers.statusEngineSpeed2({actualValueRPMEngineCrankshaft:6764});
+        handlers.DataPowerTrain2({statusGearSelectionDrive:'_8'});
+        await wait(140); await tick(200);
+    }
+    requestCode=4;
+    await refresh();
+    assert.strictEqual(last.regen,'requested');
+    save('requested');
+    modeByte=3;
+    await refresh();
+    assert.strictEqual(last.regen,'active');
+    assert.strictEqual(reads.filter(r=>r[1]===0x44bb).length,2);
+    save('active');
+    handlers.statusNewCurrentUnitsStatusExt({unitOfMeasurementAirPressure:2});
+    await tick(200);
+    assert(last.tyres.every(v=>v.p===null));
+    handlers.statusTyrePressure({actualValuePressureTyreFLH:2500,actualValuePressureTyreFRH:65535});
+    handlers.statusActualValueTorque2({actualValueTorqueCrankshaft:-1});
+    await tick(200);
+    assert.strictEqual(last.tyres[0].p,2.5);
+    assert.strictEqual(last.tyres[1].p,null);
+    assert.strictEqual(last.torque,null);
+    assert.strictEqual(last.power,null);
+    const count=reads.length;
+    visible=false; await tick(61000); await wait(120);
+    assert.strictEqual(reads.length,count);
+    visible=true; await tick(100);
+    assert.deepStrictEqual([last.atf,last.soot,last.power,last.gear,last.battery],[null,null,null,null,null]);
+    save('dashboard-expired');
+    assert.strictEqual(last.regen,null);
+    assert.strictEqual(fuelRows.length,0);
+    hu.display.onTab(5);
+    await tick(100);
+    handlers.currentConsumption({consumptionCombustionCurrentDigit:81,consumptionCombustionCurrentScale:80,combustionUnit:1});
+    handlers.statusCarSpeed2({speedVehicleCentreOfGravity:3200});
+    const timer=timers.filter(pair=>pair[0]===250).pop()[1];
+    timer();
+    assert.strictEqual(fuelRows.length,1);
+    assert.strictEqual(fuelRows[0].current.digit,81);
+    assert.strictEqual(fuelRows[0].speed64.raw,3200);
+    hu.display.onTab(0); await tick(1100); timer();
+    assert.strictEqual(fuelRows.length,1);
+    assert.strictEqual(last.instant,null);
+    console.log('Dashboard: G32 replay, metric power, consumption, four tyres, hidden page and expiry OK');
+}
+run().then(()=>process.exit(0),e=>{ console.error(e);process.exit(1); });

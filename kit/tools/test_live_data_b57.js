@@ -58,6 +58,8 @@ async function check() {
     assert.deepStrictEqual(requested.slice().sort(),Object.keys(frames).map(Number).sort());
     const row = s => rendered.rows.find(r => (r.name || '').includes(s)).text;
     assert.strictEqual(row('Масло двигателя'),'76 °C');
+    assert(rendered.rows.some(r => r.source === 'BMW CDS' && r.text === '76 °C'));
+    assert(rendered.rows.some(r => r.source === 'OBD 42' && r.text === '13.32 V'));
     assert(!rendered.rows.some(r => /CDS2/.test(r.name) || r.text === '47 °C'));
     assert(rendered.rows.some(r => /Запас хода/.test(r.name)));
     assert.strictEqual(row('Сажа'),'5.10 g');

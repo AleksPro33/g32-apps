@@ -53,7 +53,7 @@ function selection(v) {
     if (n === 2) return { text: 'R' };
     if (n === 3) return { text: 'P' };
     if (n === 4) return { text: 'N or P' };
-    if (n >= 5 && n <= 13) return { text: 'D' + (n - 4) };
+    if (Number.isInteger(n) && n >= 5 && n <= 12) return { text: 'D' + (n - 4) };
     return { bad: true };
 }
 /** the selector and the gear from statusGearboxDrive (stage P = 1 ... D = 4, gear G1 = 3 ... G10 = 12, R = 1, N_OR_P = 2) */
@@ -208,13 +208,37 @@ function pick(it, store) {
     return best || null;
 }
 
+// G32 automatic. DisplayDataServer's fallback map belongs to a manual G8x.
+// Prefer a readable, recent source over an error on another interface.
+function carPick(it, store, now, limit) {
+    if (!it.alt) return pick(it, store);
+    let best = null, last = null;
+    sourcesOf(it).forEach(s => {
+        if (it.id === 'gear' && s.fb) return;
+        const x = store[s.i + ' ' + s.f];
+        if (!x || !Number.isFinite(x.t) || x.t > now) return;
+        if (!last || x.t > last.x.t) last = { s, x };
+        if (now - x.t >= limit || (best && best.x.t >= x.t)) return;
+        const v = value(it, s, x.v);
+        if (!v.bad) best = { s, x };
+    });
+    return best || last;
+}
+
 /** one value from the struct of a field: { n, u } / { n, raw, x } / { text } / { bad: true } */
 function value(it, src, v) {
     if (!v || typeof v !== 'object') return { bad: true };
-    if (src.fn) return src.fn(v);
+    if (src.fn) {
+        const decoded = src.fn(v);
+        if (it.id === 'gear' && !decoded.bad && !/^(?:P|R|N|N or P|D|D?[1-8])$/.test(decoded.text)) return { bad: true };
+        return decoded;
+    }
     let raw = v[src.m];
     if (typeof raw === 'string' && /^\d+$/.test(raw)) raw = Number(raw);
-    if (raw === undefined || raw === null) return { bad: true };
+    if (raw === undefined || raw === null || (typeof raw === 'number' && !Number.isFinite(raw))) return { bad: true };
+    if (/^(rpm|torque|oil|coolant|tank|range|outside|odo|speed|avgCons[12]|avgSpeed[12]|(p|t|pt)[FR][LR])$/.test(it.id) &&
+        (!Number.isInteger(raw) || raw < 0 || (it.bad && raw >= it.bad[0]))) return { bad: true };
+    if (/^avg(Cons|Speed)[12]$/.test(it.id) && !it.u(v)) return { bad: true };
     if (it.id === 'battery' && (!Number.isInteger(raw) || raw < 0 || raw > 100)) return { bad: true };
     if (it.e) {
         const t = it.e[raw];
@@ -238,7 +262,12 @@ function value(it, src, v) {
 class Flow {
     constructor(k) { this.k = k || null; this.last = null; this.acc = 0; this.accT = 0; this.rate = null; this.ratios = []; this.spread = null; }
     feed(raw, t) {
-        if (typeof raw !== 'number' || !isFinite(raw)) return;
+        // The HU catalog gives 65535 as the initial value for this UInt16 field.
+        if (!Number.isInteger(raw) || raw < 0 || raw >= 65535) {
+            this.last = this.rate = this.rateT = null;
+            this.acc = this.accT = 0;
+            return;
+        }
         if (this.last && t > this.last.t) {
             const d = (raw - this.last.raw + 65536) % 65536, dt = t - this.last.t;
             if (dt > 5000 || d > 40000) { this.acc = 0; this.accT = 0; }               // a gap or a reset: start again
@@ -319,4 +348,4 @@ function demo(s, t, st) {
     ];
 }
 
-module.exports = { GROUPS, ITEMS, POLL, sourcesOf, pick, fields, short, value, words, Flow, demo, units, pressUnitOf };
+module.exports = { GROUPS, ITEMS, POLL, sourcesOf, pick, carPick, fields, short, value, words, Flow, demo, units, pressUnitOf };

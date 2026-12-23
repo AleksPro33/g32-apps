@@ -28,6 +28,7 @@ async function tick(ms){
 }
 async function run(){
     hu.start(); await new Promise(r=>setImmediate(r));await tick(100);
+    hu.display.onTab(0); await tick(100); // first editable screen after dashboard
     handlers.statusEngineSpeed2({actualValueRPMEngineCrankshaft:6764});
     handlers.statusEngineTemperature({temperatureEngineOilDrive:142,temperatureEngineDrive:142});
     handlers.DataPowerTrain2({statusGearSelectionDrive:'_8'});
@@ -52,7 +53,12 @@ async function run(){
     assert.strictEqual(last[0].n,1000);
     await tick(5000);
     assert.strictEqual(last[0].n,null);
+    assert.strictEqual(last[0].text,'Устарело');
+    assert.strictEqual(last[3].text,'Устарело');
     assert.strictEqual(last[1].n,94);
+    await tick(60000);
+    assert.strictEqual(last[1].text,'Устарело');
+    assert.strictEqual(last[1].n,null);
     console.log('Packed G32: 1691 rpm, 94/94 C, D8. Five hidden updates produced zero frames. Visible update and expiry OK.');
 }
 run().then(()=>process.exit(0),e=>{console.error(e);process.exit(1);});

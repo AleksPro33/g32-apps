@@ -169,7 +169,7 @@ function draw(cv, t, G, L, slots, box, small, hl, fit) {
         const s = slots[i] || { empty: true };
         // a text (gear 'D4', 'standing' ...) shows as a number would, whatever the gauge
         // every cylinder's misfires: their cells, whatever the gauge
-        const kind = s.empty ? 'empty' : s.cyls && isNum(s.n) ? 'cyls' : !isNum(s.n) && s.text && !s.dim ? 'num' : L.slots[i];
+        const kind = s.empty ? 'empty' : s.cyls && isNum(s.n) ? 'cyls' : !isNum(s.n) && s.text ? 'num' : L.slots[i];
         (small ? SMALL : FULL)[kind](cv, t, G, s, b, fit, i);
         if (i === hl) cv.strokeRoundRect(b.x - 4, b.y - 4, b.w + 8, b.h + 8, 8, 3, t.sel || t.accent);
     });

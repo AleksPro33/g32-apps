@@ -9,7 +9,7 @@
  *     o.title, o.note (right of the title; o.noteColor), o.progress (0..1, -1 moving, null none)
  *     o.buttons  [{ label, run, key, busy, color }] after the title (cv.own only: elsewhere the bar has them)
  *     o.rows     [{ header } | { name, source, text, dim, warn, run, key }]: the whole list where it
- *                scrolls, else this page's; source shows with o.details
+ *                scrolls, else this page's; source is always shown when supplied
  *     o.scroll   { y, max } where it scrolls (o.key names its glide), null where it is paged
  *     o.cursor   the row the knob is on (paged, browsing), else -1
  *     o.empty    the text when there are no rows
@@ -53,9 +53,9 @@ function listPanel(cv, t, G, fit, o) {
         }
         if (i === o.cursor) cv.roundRect(40, y, 1520, ROW_H - 3, 5, withAlpha(t.sel || t.accent, 0.22));
         if (cv.own && row.run) cv.target(40, Math.max(y, clipTop), 1520, ROW_H - 3, row.run, row.key);
-        const nameW = o.details && row.source ? 820 : 1060;
+        const nameW = row.source ? 740 : 1060;
         cv.text(fit(cv, row.name, 22, nameW), 74, y + 23, 22, row.dimName ? t.dim : t.text);
-        if (o.details && row.source) cv.text(fit(cv, row.source, 18, 300), 910, y + 22, 18, row.sourceWarn ? t.warn : t.dim);
+        if (row.source) cv.text(fit(cv, row.source, 18, 300), 832, y + 22, 18, row.sourceWarn ? t.warn : t.dim);
         cv.text(fit(cv, row.text, 24, 400, { font: 'bold' }), 1544, y + 23, 24, row.warn ? t.warn : row.dim ? t.dim : t.text, { align: 'right', font: 'bold' });
         if (i < rows.length - 1 && !rows[i + 1].header) cv.fillRect(48, y + ROW_H - 2, 1504, 1, withAlpha(t.tick, 0.18));
     });

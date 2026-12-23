@@ -50,6 +50,7 @@ function create(ctx, opts) {
     let real = new Hunter(), demoH = new Hunter({ now: () => Date.now() }), demoStart = Date.now();
     let seen = false, subs = [], listening = false, demoTimer = null, saveTimer = null;
     let gen = 0;                                            // one per start: a watch from an earlier start is let go
+    let fuelCheck = null;
     const demoOn = () => require('./g32').demoEnabled(settings.get('demo'));
     const hunter = () => (demoOn() ? demoH : real);
 
@@ -99,6 +100,7 @@ function create(ctx, opts) {
     }
     function start() {
         listening = true;
+        fuelCheck = demoOn() ? null : require('./fuel-check').create(log);
         const g = ++gen;
         real = new Hunter(); seen = false; demoH = new Hunter({ now: () => Date.now() }); demoStart = Date.now(); cache = null;
         if (ctx.signals && ctx.signals.watch) {
@@ -107,6 +109,7 @@ function create(ctx, opts) {
                 fields[iface].forEach((f) => {
                     h[f] = (v) => {
                         if (g !== gen) return;                      // a watch from an earlier start, still being let go
+                        if (fuelCheck && !demoOn()) fuelCheck.feed(f, v, Date.now());
                         if (!seen) { seen = true; log.info('signal hunter: the car answers (' + iface + ')'); }
                         real.update(iface + '|' + f, v);
                     };
@@ -121,12 +124,16 @@ function create(ctx, opts) {
         demoTimer = setInterval(() => { if (demoOn()) demoAt(Date.now() - demoStart).forEach((kv) => demoH.update(kv[0], kv[1])); }, 100);
         if (demoTimer.unref) demoTimer.unref();
         // a window waiting for its "after" part, saved once that is in
-        saveTimer = setInterval(() => { if (pending && Date.now() >= pending.until) savePending(pending.until); }, 250);
+        saveTimer = setInterval(() => {
+            if (fuelCheck && !demoOn()) fuelCheck.tick(Date.now());
+            if (pending && Date.now() >= pending.until) savePending(pending.until);
+        }, 250);
         if (saveTimer.unref) saveTimer.unref();
         log.info('signal hunter: listening to ' + nFields + ' fields on ' + ifaces.length + ' interfaces');
     }
     function stop() {
         listening = false;
+        fuelCheck = null;
         gen++;
         subs.forEach((s) => { try { if (s.shutdown) Promise.resolve(s.shutdown()).catch(() => {}); } catch (e) { /* gone */ } });
         subs = [];

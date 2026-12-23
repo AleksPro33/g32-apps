@@ -35,7 +35,9 @@ const round = (x, d) => Math.round(x * Math.pow(10, d)) / Math.pow(10, d);
 /** a total: its trips, km, litres, the cost of the litres that had a price, the litres that had none (lNp) */
 const blank = () => ({ n: 0, km: 0, l: 0, cost: 0, lNp: 0, missing: 0, unknownCost: 0 });
 const SUMS = ['n', 'km', 'l', 'cost', 'lNp', 'missing', 'unknownCost'];
-const hasFuel = (tr) => !!tr && (tr.l > 0 || !!(tr.src && Object.keys(tr.src).length));
+// A real zero is valid. Partial litres cannot represent the whole distance.
+const hasFuel = (tr) => !!tr && isNum(tr.l) && tr.l >= 0 && !(tr.noFuelMs > 0) &&
+    (tr.l > 0 || !!(tr.src && Object.keys(tr.src).length));
 const valid = (tr) => tr && isNum(tr.start) && isNum(tr.end) && isNum(tr.km) && isNum(tr.l);
 function add(a, tr) {
     a.n++; a.km += tr.km; a.l += tr.l;
@@ -89,12 +91,12 @@ class Trips {
         c.km += v * dt / 3600000;
         if (v > c.vmax) c.vmax = v;
         if (moving) c.driveMs += dt; else if (on) c.idleMs += dt;
-        if (isNum(x.lph) && x.lph >= 0) {
+        if ((on || moving) && isNum(x.lph) && x.lph >= 0) {
             const l = x.lph * dt / 3600000;
             c.l += l;
             if (!moving) c.lIdle += l;
             if (x.src) c.src[x.src] = 1;
-        } else if (on) c.noFuelMs += dt;
+        } else if (on || moving) c.noFuelMs += dt;
         this.ver++;
         return { started, ended };
     }

@@ -619,7 +619,7 @@ assert.strictEqual(SCR.MAX_SLOTS, 6, 'a screen holds up to 6 gauges');
     let tq = new TR.Trips({ price: 0 }), tt0 = new Date(2026, 9, 28, 8, 0, 0).getTime(), tnow = tt0;
     const drive = (secs, o) => { let r = { started: false, ended: null }; for (let k = 0; k < secs * 2; k++) { tnow += 500; const x = tq.feed(tnow, o); if (x.started) r.started = true; if (x.ended) r.ended = x.ended; } return r; };
     assert.ok(!drive(60, { running: 'off', speed: 0 }).started, 'no trip with the engine off');
-    assert.ok(drive(1, { running: 'running', speed: 0 }).started, 'a trip starts with the engine');
+    assert.ok(drive(1, { running: 'running', speed: 0, lph: 0, src: 'signal' }).started, 'a trip starts with the engine');
     drive(60, { running: 'running', speed: 0, lph: 1.2, src: 'signal', odo: 1000, tank: 40 });
     drive(1800, { running: 'running', speed: 60, lph: 6, src: 'signal', odo: 1030, tank: 37 });
     drive(120, { running: 'off', speed: 0 });                                 // start-stop at the lights: the same trip
@@ -634,7 +634,7 @@ assert.strictEqual(SCR.MAX_SLOTS, 6, 'a screen holds up to 6 gauges');
         'engine off 10 min: the trip is kept ' + JSON.stringify(ended));
     assert.ok(Math.abs(TR.per100(ended.km, ended.l) - ended.l / ended.km * 100) < 1e-9 && TR.per100(0.5, 1) === null, 'l/100 km from 1 km');
     // the head unit asleep longer: the next start ends the old trip at its last sign of life
-    drive(1, { running: 'running', speed: 0 }); drive(600, { running: 'running', speed: 30, lph: 3 });
+    drive(1, { running: 'running', speed: 0, lph: 0 }); drive(600, { running: 'running', speed: 30, lph: 3 });
     const saved = JSON.parse(JSON.stringify(tq)); tq = new TR.Trips(saved); tnow += 3 * 3600000;
     const r2 = drive(1, { running: 'off', speed: 0 });
     assert.ok(r2.ended && Math.abs(r2.ended.km - 5) < 0.05 && r2.ended.end < tnow - 3 * 3600000 + 1000 && !tq.cur, 'asleep 3 h: the trip ended when the car stopped');
@@ -648,7 +648,7 @@ assert.strictEqual(SCR.MAX_SLOTS, 6, 'a screen holds up to 6 gauges');
     assert.strictEqual(tq.total('today', tnow).cost, null, 'no price: no cost');
     tq.setPrice(60);
     assert.ok(Math.abs(tq.cost(tq.trips[0]) - tq.trips[0].l * 60) < 1e-9, 'priced when the price is set');
-    drive(1, { running: 'running', speed: 0 }); drive(600, { running: 'running', speed: 60, lph: 6 }); drive(TR.END_MS / 1000 + 2, { running: 'off', speed: 0 });
+    drive(1, { running: 'running', speed: 0, lph: 0 }); drive(600, { running: 'running', speed: 60, lph: 6 }); drive(TR.END_MS / 1000 + 2, { running: 'off', speed: 0 });
     tq.setPrice(70);
     const lastTrip = tq.trips[tq.trips.length - 1];
     assert.ok(lastTrip.price === 60 && Math.abs(tq.cost(lastTrip) - lastTrip.l * 60) < 1e-9, 'a finished trip keeps its price');
