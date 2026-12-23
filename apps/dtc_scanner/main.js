@@ -22,7 +22,7 @@
  *           their answer or NRC, and the faults, as JSON lines in the QR log's codes (kit/tools/qrlog_decode.py reads them
  *           back). Read once on request, only while the sheet shows, 22 alone; a VIN in an answer is masked.
  *   Plausibility (plausibility.js, three pages: Checks, History, How it works): values that have to agree, watched
- *           while the page shows (like Check Control: nothing on the car while nobody is on it): speed against rpm on the learned gears, oil against coolant, the forward g against
+ *           while the page shows (like Check Control): speed against rpm on the learned gears, oil against coolant, the forward g against
  *           the speed change, the outside temperature, and whether rpm, speed and g keep arriving on time. OK, ODD,
  *           LATE or NO DATA per check, with why in plain words. Only signals the car sends the head unit anyway,
  *           nothing asked of a control unit; Settings > Plausibility checks off stops those watches. Learned gears
@@ -166,9 +166,10 @@ function warning(m) {
 module.exports = { describe, ecuName, explanation, warning, setIds: (o) => { ids = o; } };
 
 mgu.run({
+    background(bg) { return require('./blind-background').create(bg); },
     async start(ctx) {
         const { ui, settings, log } = ctx;
-        // nothing on the car's buses while nobody is on the page: the diagnostic link is opened when the page is first
+        // The separate interactive diagnostic link is opened when the page is first
         // shown, the Check Control watches run only while it shows (watching the cluster's interface disturbed
         // another app), and a scan left half way stops after the request under way
         let diag = null, diagReady = null, away = true;
@@ -218,7 +219,7 @@ mgu.run({
         let mirrors;
         const changed = () => {
             if (!busy && demoMode !== useDemo()) resetMode();
-            if (mirrors && !mirrorEnabled()) mirrors.stop();
+            if (mirrors) syncMirrors();
             version++; loop && loop.kick();
         };
 
@@ -515,6 +516,7 @@ mgu.run({
             changed();
             await new Promise((r) => setTimeout(r, 1500));
             const keep = msg;
+            if (away) { phase = 'idle'; changed(); }
             await doScan();
             // what the clear left: units that refused, and faults back at once (still present: the cause is still there)
             const back = scan && !scan.demo ? scan.ecus.filter((e) => cleared.indexOf(e.addr) >= 0 && e.dtcs.some((d) => d.mem === 'fault')).map((e) => ecuName(e.addr)) : [];
@@ -635,6 +637,7 @@ mgu.run({
                     devDrawn = Date.now();
                     dev.o.ids = ids;
                     dev.start(scan);
+                    syncMirrors();
                     // (qrlog reads opts.help on every frame: the first line follows the reading; Refresh shows what was read)
                     const opts = { title: russian() ? 'Технический отчёт' : 'Developer report', text: () => dev.lines().join('\n'), app: 'Fault Scanner', version: ctx.spec.version };
                     const help = () => russian() ? [
@@ -657,7 +660,12 @@ mgu.run({
         const filterMirrors = i => { mirrorFilter = i; mirrorScroll.y = mirrorIndex = 0; changed(); };
         const onMirrors = () => page === pageCount() - 1;
         const mirrorEnabled = () => !away && !busy && !useDemo() && !demoMode && onMirrors();
-        mirrors = Blind.monitor(ctx.dataDir, mirrorEnabled);
+        const syncMirrors = () => {
+            if (mirrors.sync) mirrors.sync();
+            else if (!mirrorEnabled()) mirrors.stop();
+        };
+        mirrors = ctx.background || Blind.monitor(ctx.dataDir, mirrorEnabled);
+        if (mirrors.attach) mirrors.attach({visible:mirrorEnabled, busy:() => busy || dev.busy || phase === 'clearing'});
         const NOSCROLL = { y: 0, max: 0 };
         const shownList = () => { const fp = pageCount() - TAIL; return page < fp ? scroll.faults : page === fp ? scroll.cc : page === fp + 1 ? scroll.ecus : onMirrors() ? mirrorScroll : NOSCROLL; };
         // a finger dragged on the page or the controller turned on it (cv.scroll): the list shown moves
@@ -852,8 +860,8 @@ mgu.run({
             if (!again && ctxCache.has(k)) { detail.ctx = ctxCache.get(k); changed(); return; }
             if (scan && scan.demo) { detail.ctx = CTX.demoContext(d.code); ctxCache.set(k, detail.ctx); changed(); return; }
             if (busy) { detail.error = 'Дождитесь окончания сканирования'; changed(); return; }
-            detail.reading = true; detail.error = ''; changed();
             busy = true;
+            detail.reading = true; detail.error = ''; changed();
             try {
                 await getDiag();
                 const c = await CTX.readContext(diag, d.addr, d.code);
@@ -1001,7 +1009,7 @@ mgu.run({
         async function render(force) {
             const live = page >= pageCount() - TAIL + 3;
             if (onMirrors()) {
-                mirrors.tick(diag);
+                if (mirrorEnabled()) mirrors.tick(diag);
                 const now = Date.now();
                 if (!force && !gliding && version === drawn && now >= mirrorDrawAt && now - mirrorDrawAt < 200) return;
                 mirrorDrawAt = now;
@@ -1078,7 +1086,8 @@ mgu.run({
         const redraw = () => { changed(); setTimeout(changed, 600); };
         const shown = (on) => {
             away = !on; listen(on); plListen(plWanted());
-            if (!on) mirrors.stop();
+            syncMirrors();
+            if (!on) mirrors.history.flush();
             if (!on && phase === 'done') { phase = 'idle'; msg = ''; }
             if (on) { getDiag(); maybeAuto(); redraw(); }
         };

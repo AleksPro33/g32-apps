@@ -1,5 +1,5 @@
 'use strict';
-// Fault Scanner: nothing on the car's buses while nobody is on its page. The diagnostic link opens when the page is
+// UI only (no autostart hook here, see test_blind_background). The interactive link opens when the page is
 // first shown, the Check Control watches (CheckControlMaster, the cluster's KombiInterface_2) and the Plausibility
 // tab's watches and checks (with its setting at the default, on) run only while it shows, and a scan left half way
 // skips what comes after the request under way. No SDK or car needed; Node 8 too:

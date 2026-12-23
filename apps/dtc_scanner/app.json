@@ -12,7 +12,8 @@
       "description": "Диагностика на русском, сверка показаний и контроль слепых зон с историей индикаторов"
     }
   },
-  "version": "2.15.18",
+  "version": "2.15.19",
+  "autostart": true,
   "vendor": "custom",
   "loggingId": "OA95",
   "iconGlyph": "engine",
@@ -121,6 +122,12 @@
     {
       "key": "autoScan",
       "label": "Scan when opened",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "blindBackground",
+      "label": "Слепые зоны · запись в фоне",
       "type": "bool",
       "default": true
     },

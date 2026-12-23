@@ -101,6 +101,8 @@ async function page(i, name) {
 }
 (async () => {
     assert.strictEqual(getLanguage(), 'ru');
+    // Start the foreground UI with the same monitor the headless hook provides.
+    ctx.background = impl.background(ctx);
     await impl.start(ctx);
     const list = await page(0, 'errors');
     for (const [code, part] of sample) {
@@ -147,6 +149,11 @@ async function page(i, name) {
     await page(5);
     assert((await page(null,'blind-empty')).includes('Срабатываний пока нет'));
     assert.strictEqual(calls,1);
+    ctx.signals.hasNative=()=>true;
+    const get=ctx.settings.get;
+    ctx.settings.get=k=>k==='blindBackground'||get(k);
+    ctx.background.backgroundAt=saved.at;
+    assert((await page(5)).includes('Ответ в фоне'));
     for(let i=0;i<11;i++){
         const stamp=saved.at + (i+1)*77000;
         if(i===7) archive.gap(); else archive.sample(0,0,stamp-500);

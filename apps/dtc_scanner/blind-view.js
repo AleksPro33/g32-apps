@@ -25,7 +25,9 @@ function draw(cv, t, m, o) {
     const status = o.demo ? 'Демо · опрос отключён' : o.busy ? 'Пауза на время диагностики' :
         m.note || (m.at === null ? 'Ожидание данных' : 'Ответ BDC · ' + o.when(m.at).slice(-8));
     cv.text(status,42,235,21,pair ? t.text : t.warn);
-    cv.text(pair ? 'Запись на этой вкладке' : 'Запись приостановлена',670,235,18,t.dim,RIGHT);
+    const recording = m.backgroundOn ? (m.backgroundAt === null ? 'Фон включён' :
+        'Ответ в фоне · ' + o.when(m.backgroundAt).slice(-8)) : 'Только на вкладке';
+    cv.text(o.demo || o.busy ? 'Запись приостановлена' : recording,670,235,18,t.dim,RIGHT);
 
     G.panel(cv,t,24,254,664,258,'Последний скан');
     const scan = o.demo ? null : o.scan;

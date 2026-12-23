@@ -45,7 +45,7 @@
       "kind": "app",
       "title": "Ошибки",
       "description": "Диагностика на русском, сверка показаний и контроль слепых зон с историей индикаторов",
-      "version": "2.15.18",
+      "version": "2.15.19",
       "path": "apps/dtc_scanner",
       "manifest": "app.json",
       "icon": "icon.png",

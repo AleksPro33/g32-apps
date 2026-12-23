@@ -1,5 +1,5 @@
 'use strict';
-// Poll only from the visible screen's loop. No autonomous or background timer.
+// Foreground and background share the same request budget and archive.
 const {create} = require('./blind-history');
 const FRESH = 1500;
 const valid = b => Number.isInteger(b) && b >= 0 && b <= 255;
@@ -31,7 +31,7 @@ function monitor(dir, enabled, now) {
         due = permanent ? Infinity : now() + Math.min(15000, 1000 * Math.pow(2, Math.min(4, misses++)));
     }
     async function tick(diag) {
-        if (!enabled()) return stop();
+        if (!enabled(diag)) return stop();
         running = true;
         const t = now();
         if (t >= flushAt || t < flushAt - 5000) { history.flush(); flushAt = t + 5000; }
@@ -43,7 +43,7 @@ function monitor(dir, enabled, now) {
         }
         if (inFlight || (t < due && due - t <= 15000)) return;
         const key = epoch;
-        const current = () => key === epoch && enabled() && usable(diag);
+        const current = () => key === epoch && enabled(diag) && usable(diag);
         inFlight = true;
         due = t + 500;
         try {
@@ -65,9 +65,11 @@ function monitor(dir, enabled, now) {
             state.pair = u.slice(3);
             state.note = '';
             misses = 0;
+            const previous = history.rows[0];
             history.sample(u[3], u[4], at);
-        } catch (_) {
-            if (key === epoch) fail('Нет связи с BDC');
+            if (previous !== history.rows[0]) history.flush();
+        } catch (e) {
+            if (key === epoch) fail(/^G32_QUEUE_/.test(e && e.message) ? 'Очередь занята' : 'Нет связи с BDC');
         } finally { inFlight = false; }
     }
     return state;
