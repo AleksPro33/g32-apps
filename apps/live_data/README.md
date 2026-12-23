@@ -1,5 +1,15 @@
 # Live Data
 
+## G32 630d · 1.2.36
+
+«История BMW» хранит 30 завершённых периодов STARTOFDRIVING, по пять строк на странице. «Раньше» и «Новее» переключают страницы. После первого запуска список пуст до подтверждения следующего периода. «Архив» открывает до пяти старых записей приложения на момент перехода. Пропущенное топливо в архиве не восстанавливается. «Итого» и пользовательские приборы по-прежнему используют отдельный локальный счётчик trips.json.
+
+При включённых поездках в реальном режиме приложение читает штатные показатели и за пределами вкладки, пока процесс работает. Во время просмотра Hunter используются его подписки на ResetLogic2 и ConsumptionHistory2/3. Для записи нужны согласованные данные БК и приборки. Смена даты и времени начала с точностью до секунды закрывает предыдущую поездку только после повторных показаний обеих служб. Простои, пропуски данных, скачок времени МГУ в 2179 год и перезапуски приложения сами по себе поездку не завершают. Нулевые по пути периоды пропускаются.
+
+Запись содержит последний согласованный путь, длительность и средние показатели BMW. Литры рассчитаны по пути и среднему расходу БК, стоимость по цене на момент записи. При смене валюты суммы в другой валюте скрыты. Максимальная скорость и бак отражают только полученные показания. Начальный уровень запоминается в первые две минуты до 1 км пути. При позднем запуске вместо него виден прочерк. При остановке процесса до завершения поездки последние изменения могут не попасть в историю.
+
+Текущая поездка, завершённые периоды и копия архива хранятся в data/bmw-trips.json. Обновление через временный файл при смене периода, периодически при изменениях и при штатном выходе. Неизвестный формат не перезаписывается. Проверки после сборки — `node tests-vehicle/trip-history.js`, `node tests-vehicle/live-sources.js`, `node tests-vehicle/board-trip.js`, `node tests-vehicle/dashboard.js`.
+
 ## G32 630d · 1.2.35
 
 На G32 ConsumptionHistory2 передал 1413, 1415, 1417 и 1419 с единицей KM без распознанного периода. Приборка в те же моменты показала 141, 142, 142 и 142 км. При отсутствующем или неопределённом периоде только для этого источника допускается шаг 0,1 км при одновременном выполнении условий.
@@ -87,7 +97,7 @@ coded, reset or actuated.
 | Tab | What it shows |
 |---|---|
 | **Gauges** | Screens of your own: dials, sport-display bars and big numbers (with the last 5 minutes as a trace and their min / max). Tap or press a gauge to choose its value: a group, then the value, with what each one reads now. The layout and the removal of a screen are in the same sheet. A new install starts with two screens: *Engine* (engine speed, oil, coolant, boost) and *Trip* (fuel consumption, and this trip's consumption, distance and cost). Up to 6; the next one starts on the page after the last. *Misfires, all cylinders* (Engine unit: Ignition and knock) shows every cylinder's misfire counter side by side on one gauge, the total big, a cylinder well ahead of the others in yellow. Values show in the units Settings names (km or miles, psi, lb-ft, hp, gallons, AFR ...); the scales follow. |
-| **Trips** | The trip computer: this trip (or the last), the last 5 trips, today, the last 7 and 30 days and everything recorded: distance, fuel, consumption, cost, time, average and top speed, tank and odometer. A trip runs from the engine start until the engine has been off for 10 minutes, and it is counted in the background, also while the app is closed. The fuel price (1.80 a litre to start with, in Settings' currency, EUR by default) is set on the Totals page. |
+| **Trips** | Current BMW period, up to 30 previous periods and a separate archive. Litres and cost are estimates based on distance and average consumption. The Totals page still uses the local counter and lets you set the fuel price. |
 | **Signals** | What the car sends the head unit on its own over SOME/IP (`signals.js`), with no request to any unit: engine speed, torque and power, the sport display's power / torque / boost, pedal, temperatures, fuel in the tank and range, odometer, the board computer's averages, speed, gear, driving mode, accelerations, yaw / roll / pitch rates, steering angle, outside temperature, battery, tyre pressures and temperatures. |
 | **Engine: Energy** | The DME's 12 V battery and charging values; when the scan identifies supported units, the BATT48 battery's voltage, current, SOC, SOH and temperature, and the PCU48 converter's 12 V / 48 V voltage, current, power and energy-flow mode. Only values in view are read. A missing unit or unsupported layout is not evidence that the car lacks a 48 V system. |
 | **Engine** | The engine unit's values worth a look, in groups (`useful.js`): engine, temperatures, oil (pressure, level, life, fuel in the oil), fuel (rail pressures, consumption, ethanol), fuel quality (the adapted octane, the time since refuelling, how many refuellings the engine unit counted as low, medium and high quality, and the last five with their mileage and quality: identifier 4035, also on the S63's master unit), boost and air, ignition and knock per cylinder, VANOS and Valvetronic, mixture and injector corrections, wear and service (spark plugs, particulate filter). The 12 V group is on its Energy pages, after the engine's own. Each value comes from the first identifier the car answers, and one the car doesn't have is left out. Per-cylinder values stop at the engine's own cylinder count, from the engine unit's list of its misfire monitors (asked once a start; a B48's engine unit also answers the cylinder 5 and 6 identifiers), so a 4-cylinder lists four; while the list isn't known all six are listed. A V8 with two engine units (N63, S63, S68: the engine unit's SGBD index says so, asked once and remembered for 90 days (asked again at once if the second unit stops answering), or a scan finds the second unit) also has misfires and rough running of cylinders 7 and 8, the master's ignition angles and injector corrections for bank 1 only, and *Bank 2* groups read from the second unit (`0x13`): its cylinders' ignition angles and injector corrections, knock, boost, VANOS, mixture, fuel consumption and exhaust. Its fuel figure for the trip computer is both units' added (never one bank's). Not yet checked on a car. |
@@ -123,9 +133,9 @@ controller scrolls the lists and the sheets are drawn over the page. Elsewhere t
 - **Gently.** One request at a time, at least 25 ms apart, while the app's screen or its widget is
   shown; the values in sight only, up to 8 identifiers of one unit in a request once their reply
   lengths are known. A value a unit doesn't have (NRC 31) is asked again after 30 s at the soonest.
-  In the background only the trip computer's fuel figure, once a second while the engine runs, until
-  the car's fuel signal has learned its scaling.
-- **Small files.** `data/trips.json` (a few kB that never grow), `screens.json`, `signals.json` (the
+  Background recording listens for BMW trip data and can also read the engine unit's fuel
+  figure while the engine runs until the injection signal's scaling is learned.
+- **Small files.** `data/bmw-trips.json`, `data/trips.json`, `screens.json`, `signals.json` (the
   fuel signal's scaling), `units.json` and the scans.
 
 ### Energy flow

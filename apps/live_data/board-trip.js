@@ -96,22 +96,28 @@ function snapshot(now, sample, signals, price, counters) {
         conflict,clusterOnly,hasBoard:!!b,precise:refined!==null};
 }
 
-// Scope the watches to the visible summary. Ignore late replies from a previous view.
+// The recorder owns these feeds, including while hidden. Hunter already watches
+// the same fields when visible, so use its messages instead of a second proxy.
 function create(signals,log) {
     let active=null;
     const close=s=>{if (s && s.shutdown) Promise.resolve(s.shutdown()).catch(()=>{});};
     function watch(session,name,handlers,onService) {
+        if (session.shared) {
+            session.shared[name]={handlers,onService};
+            return;
+        }
         Promise.resolve(signals.watch(name,'1',handlers,log,{pollMs:5000,onService}))
             .then(s=>{if (active===session) session.subs.push(s); else close(s);})
             .catch(e=>log.warn('BMW trip: '+e));
     }
     function sync(show) {
-        if (!!active===show) return;
+        if ((active ? active.mode : false)===show) return;
         const old=active;
         active=null;
         if (old) old.subs.forEach(close);
         if (!show) return;
-        const session=active={subs:[],counters:history.map(()=>({})),next:0,remaining:6};
+        const session=active={mode:show,shared:show==='hunter'?{}:null,
+            subs:[],counters:history.map(()=>({})),next:0,remaining:6};
         const clear=()=>{session.counters=history.map(()=>({}));};
         const receive=v=>{
             if (session!==active) return;
@@ -142,6 +148,16 @@ function create(signals,log) {
             });
         });
     }
+    function shared(name) {
+        return active && active.shared && active.shared[name];
+    }
+    function record(now,last,price) {
+        const out=snapshot(now,active && active.sample,last,price,active && active.counters);
+        if (!out.hasBoard || out.km===null || out.conflict) return null;
+        out.sampleAt=active.sample.t;
+        out.travelAt=last[dataKey].t;
+        return out;
+    }
     function read(now,last,price) {
         const out=snapshot(now,active && active.sample,last,price,active && active.counters);
         if (active && active.remaining && now>=active.next && log.info) {
@@ -155,6 +171,6 @@ function create(signals,log) {
         }
         return out;
     }
-    return {sync,read};
+    return {sync,read,record,shared};
 }
 module.exports={create,decode,snapshot,startKey,dataKey,departure,finer};

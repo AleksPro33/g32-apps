@@ -21,7 +21,9 @@ assert(S.value(S.ITEMS.avgCons1,S.ITEMS.avgCons1,{consumptionAverage1BC1:103}).b
 const dataDir = fs.mkdtempSync(path.join(stage,'sources-test-'));
 const trip = {start:1798002246832, end:1798002729339, driveMs:389227, idleMs:93280, noFuelMs:482507,
     km:2.726, l:0, lIdle:0, vmax:58.73, odo0:null, odo1:null, tank0:34, tank1:34, src:{}};
-fs.writeFileSync(path.join(dataDir,'trips.json'),JSON.stringify({v:2,price:92,cur:trip}));
+const legacy=Array.from({length:5},(_,i)=>Object.assign({},trip,{start:trip.start-(5-i)*3600000,src:null}));
+const damaged=Object.assign({},trip,{start:Date.UTC(2179,5,5),end:Date.UTC(2179,5,5)});
+fs.writeFileSync(path.join(dataDir,'trips.json'),JSON.stringify({v:2,price:92,cur:damaged,trips:legacy}));
 const hu = require('../kit/tools/hu-stub').headUnit(stage, {fresh:true, dataDir,
     log:{info(){},debug(){},warn:console.warn,error:console.error}});
 const handlers = {}, timers = [], watches = [];
@@ -39,13 +41,15 @@ load('kit/readonly-diag').ReadOnlyDiag = class {
     }
 };
 hu.ctx.widget = null;
+hu.ctx.canvas=(w,h)=>Object.assign(new (load('kit/record').Recorder)(w,h),{own:true});
 Object.assign(hu.settings.values,{trips:true,autoScan:false,demo:'off',language:'ru',details:false,hunter:true,advanced:true});
 hu.ctx.signals.hasNative = () => true;
 hu.ctx.signals.watch = async (i,n,h,log,opts) => {
     const w={iface:i,available:true,opts,h,shutdown(){w.closed=true;}};
     watches.push(w); Object.assign(handlers,h); return w;
 };
-hu.ui.isVisible = () => true;
+let visible=true;
+hu.ui.isVisible = () => visible;
 hu.ui.text = hu.ui.selected = () => {};
 hu.ui.image = async (n,c) => { frame=c; };
 const screens=load('screens'), draw=screens.draw, pages=load('pages'), list=pages.listPanel;
@@ -86,7 +90,7 @@ async function run(){
     assert(last[0].noFraction);
     save('range');
     await new Promise(resolve=>setTimeout(resolve,150));
-    assert(!handlers.bcDataAll);
+    assert(handlers.bcDataAll, 'BMW history already active behind the dashboard');
     const G=load('kit/gauges'), original=G.readout, shown={};
     G.readout=(cv,t,x,y,c)=>{shown[c.label]=c.text;return original(cv,t,x,y,c);};
     hu.display.onTab(1); await tick(300);save('trip-wait');
@@ -113,7 +117,7 @@ async function run(){
         assert.deepStrictEqual(manifest.proxies[w.iface].attributes,{counterDistance:'rs',resetOption:'rs',unitDistance:'rs'});
         assert.strictEqual(w.opts.pollMs,5000);
     }
-    const h=history[0].h;
+    let h=history[0].h;
     h.unitDistance('KM');h.counterDistance(904);
     await tick(1100);save('trip');
     assert.deepStrictEqual([shown['Путь'],shown['Топливо · расчёт'],shown['Стоимость · расчёт']],['90,4','8,95','823']);
@@ -129,8 +133,9 @@ async function run(){
     assert.strictEqual(fs.readFileSync(path.join(dataDir,'trips.json'),'utf8'),before);
     G.readout=original;
     hu.display.onTab(1); await tick(300);save('totals');
-    assert(bcWatch.closed);
-    assert(history.every(w=>w.closed));
+    assert(!bcWatch.closed);
+    assert(history.every(w=>!w.closed));
+    assert.strictEqual(watches.filter(w=>w.iface.endsWith('.ResetLogic2')).length,1);
     hu.display.onTab(2); await tick(300);
     assert(panel.rows.some(row=>row.sourceWarn && row.source.includes('Масштаб?')));
     assert(panel.rows.some(row=>row.source==='BMW CDS' && row.text==='62 °C'));
@@ -138,6 +143,83 @@ async function run(){
     hu.display.onTab(0); await tick(100); hu.display.onTab(0); await tick(6000);
     assert.strictEqual(last[0].text,'Устарело');
     save('expired');
+    // No rendering, just the real background timer and SOME/IP callbacks.
+    const file=path.join(dataDir,'bmw-trips.json');
+    const stored=()=>JSON.parse(fs.readFileSync(file,'utf8'));
+    const record=()=>timers.filter(t=>t[0]===500).forEach(t=>t[1]());
+    const packet=(hour,raw)=>{
+        handlers.statusBordcomputerTravelStart({yearDepartureBC:2026,monthDepartureBC:12,
+            dayDepartureBC:23,hourDepartureBC:hour,minuteDepartureBC:0});
+        handlers.statusBordcomputerTravelData({rideDurationHours:0,rideDurationMinutes:41,wayPassed:Math.round(raw/10)});
+        handlers.bcDataAll({activeResetLogic:4,bcUnits:{consumption:'CONSUMPTION_KM',tachoDigital:'KILOMETERS'},
+            bcData:[{resetOption:4,dateTimeReset:{year:26,month:12,day:23,hour,minute:0,second:12},
+                dateTimeTrip:{day:0,hour:0,minute:41,second:16},speedAverage:512,consumptionCombustionAverageDigit:99}]});
+        h.unitDistance('KM'); h.resetOption('DEFAULT'); h.counterDistance(raw);
+        handlers.statusCarSpeed2({speedVehicleCentreOfGravity:6400});
+        handlers.statusRangeTankStatus({fluidLevelFuelTank:34});
+        record();
+    };
+    visible=false;
+    const prev=now;
+    now=Date.UTC(2179,5,5); record();
+    assert.strictEqual(fs.readFileSync(path.join(dataDir,'trips.json'),'utf8'),before);
+    now=prev;
+    packet(1,354);
+    assert.deepStrictEqual(stored().legacy,legacy);
+    assert.strictEqual(stored().current.km,35.4);
+    assert.strictEqual(JSON.parse(fs.readFileSync(path.join(dataDir,'trips.json'),'utf8')).clockError.start,damaged.start);
+    for(let i=2;i<=8;i++) {
+        now+=3600000; packet(i,353+i);
+        assert.strictEqual(stored().trips.length,i-2);
+        now+=10000; packet(i,353+i);
+        assert.strictEqual(stored().trips.length,i-1);
+    }
+    const row=stored().trips[0];
+    assert.strictEqual(row.vmax,100);
+    assert.strictEqual(row.litres.toFixed(2),'3.50');
+    assert.strictEqual(row.cost.toFixed(0),'322');
+    assert.strictEqual(row.tank1,34);
+    assert.strictEqual(row.tank0,null);
+    assert.deepStrictEqual(stored().legacy,legacy);
+    const table=G.table;let rows;
+    const tap=key=>frame.targets.find(t=>t.key===key).run();
+    G.table=(c,t,x,y,w,cols,data,opts)=>{
+        if(cols.length===9) rows=data;
+        return table(c,t,x,y,w,cols,data,opts);
+    };
+    visible=true;
+    hu.display.onTab(1); await tick(1100);save('history');
+    assert.strictEqual(rows.length,5);
+    assert.strictEqual(rows[0][2],'36,0');
+    tap('trip-older');await tick(1100);save('older');
+    assert.strictEqual(rows.length,2);
+    assert.deepStrictEqual(rows[1].slice(2,7),['35,4','51,2','9,9','3,50','322']);
+    tap('trip-newer');await tick(1100);
+    tap('trip-archive');await tick(1100);save('archive');
+    assert.strictEqual(rows.length,5);
+    assert.deepStrictEqual(rows[0].slice(4,7),['—','—','—']);
+    tap('trip-bmw');await tick(1100);
+    assert.strictEqual(rows[0][2],'36,0');
+    hu.display.onTab(5);await tick(1100);
+    const active=name=>watches.filter(w=>w.iface.endsWith('.'+name) && !w.closed);
+    assert.strictEqual(active('ResetLogic2').length,1);
+    assert.strictEqual(active('ConsumptionHistory2').length,1);
+    handlers.bcDataAll=active('ResetLogic2')[0].h.bcDataAll;
+    h=active('ConsumptionHistory2')[0].h;
+    // The recorder keeps its own cluster receiver while Hunter observes it too.
+    const cluster=watches.find(w=>w.iface.endsWith('.KombiIF')).h;
+    handlers.statusBordcomputerTravelStart=cluster.statusBordcomputerTravelStart;
+    handlers.statusBordcomputerTravelData=cluster.statusBordcomputerTravelData;
+    now+=3600000;packet(9,371);
+    now+=10000;packet(9,372);
+    assert.strictEqual(stored().current.km,37.2);
+    assert.strictEqual(stored().trips.length,8);
+    hu.display.onTab(1);await tick(1100);
+    assert.strictEqual(active('ResetLogic2').length,1);
+    hu.settings.set('demo','on');await tick(300);
+    assert(bcWatch.closed && history.every(w=>w.closed));
+    assert.strictEqual(active('ResetLogic2').length,0);
+    assert.deepStrictEqual(stored().legacy,legacy);
     console.log('G32 replay OK: both screens, gear selection, elapsed data, signal sources, trip pages');
 }
 run().then(()=>process.exit(0),e=>{ console.error(e);process.exit(1); });

@@ -9,10 +9,8 @@
  *            removal there too. A new install starts with two (screens.js DEFAULTS), up to 6; the next
  *            one starts on the page after the last. data/screens.json. The one Settings names is the
  *            home-screen widget.
- *   Trips    the trip computer (trips.js): every drive from engine start until the engine has been off for
- *            10 minutes, counted in the background from what the car sends - distance, fuel, time, cost
- *            (litres x the fuel price); this trip, the last 5, today, 7 / 30 days, all recorded, in
- *            data/trips.json (a few kB that never grow). Its values are gauge values too.
+ *   Trips    BMW STARTOFDRIVING, last 30 confirmed periods and the original archive
+ *            (bmw-trips.json). Local gauge counters and totals still use trips.json.
  *   Signals  what the car sends the head unit on its own over SOME/IP (signals.js: rpm, torque, tank,
  *            range, board computer, speed, gear, accelerations, tyres ...): no request to any unit, as fast
  *            as the car sends them. Subscribed while shown (and in the background for the trip computer).
@@ -71,6 +69,8 @@ const DASH = require('./dashboard');
 const DashDiag = require('./dash-diag');
 const TRIPS = require('./trips');
 const BOARD = require('./board-trip');
+const HISTORY = require('./trip-history');
+const drawHistory = require('./trip-table');
 const DEMO = require('./demo');
 const G32 = require('./g32');
 const B57 = require('./b57');
@@ -738,8 +738,18 @@ mgu.run({
         // second while the engine runs). data/trips.json: at a trip's start and end, every minute during one.
         const TRIPS_FILE = path.join(ctx.dataDir, 'trips.json');
         const currency = () => settings.get('currency') || 'RUB';
-        const tc = new TRIPS.Trips(readJson(TRIPS_FILE, null), currency());
+        const savedTrips = readJson(TRIPS_FILE, null);
+        const tc = new TRIPS.Trips(savedTrips, currency());
+        // Preserve the damaged open segment from a clock jump separately.
+        // It must not be completed, counted or displayed as a future departure.
+        let clockError = savedTrips && savedTrips.clockError;
+        if (tc.cur && (!HISTORY.saneTime(tc.cur.start) || !HISTORY.saneTime(tc.cur.end))) {
+            clockError = tc.cur;
+            tc.cur = null;
+        }
         const board = BOARD.create(ctx.signals,log);
+        const history = HISTORY.open(ctx.dataDir, tc.trips, log);
+        let lastRunning = false;
         let tcSaved = tc.ver, tcSavedAt = 0, tcDrawn = -1, tcErrs = 0;
         const tripsOn = () => settings.get('trips') !== false;
         /** a car signal as the car sent it (never the demo's), null when none came (or it is older than maxAge) */
@@ -755,13 +765,18 @@ mgu.run({
         const tripsNeedDme = () => tripsOn() && !flow.k && engineOn() && !engineUnit().demo && !engineUnit().silent;
         function saveTrips() {
             try {
-                fs.writeFileSync(TRIPS_FILE + '.tmp', JSON.stringify(tc));
+                const out = tc.toJSON();
+                if (clockError) out.clockError = clockError;
+                fs.writeFileSync(TRIPS_FILE + '.tmp', JSON.stringify(out));
                 fs.renameSync(TRIPS_FILE + '.tmp', TRIPS_FILE);
                 tcSaved = tc.ver; tcSavedAt = Date.now();
             } catch (e) { log.warn('save trips: ' + e); }
         }
         // the head unit going to sleep ends the app (kit/mgu.js): the trip so far is kept
-        process.on('exit', () => { if (tc.ver !== tcSaved) saveTrips(); });
+        process.on('exit', () => {
+            history.save(true);
+            if (tc.ver !== tcSaved) saveTrips();
+        });
         /** the fuel flow now: { lph, src } (lph null: no figure) */
         function tripFuel(now) {
             if (flow.k && flow.last) { const v = flow.lph(now); if (v !== null) return { lph: v, src: 'signal' }; }
@@ -771,7 +786,6 @@ mgu.run({
         }
         const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
         const pad2 = (n) => (n < 10 ? '0' : '') + n;
-        const clock = (ms) => { const d = new Date(ms); return pad2(d.getHours()) + ':' + pad2(d.getMinutes()); };
         const day = (ms) => { const d = new Date(ms); return d.getDate() + ' ' + MON[d.getMonth()]; };
         const dur = (ms) => Math.floor(ms / 3600000) + ':' + pad2(Math.floor(ms / 60000) % 60);
         const tripLine = (tr) => tr.km.toFixed(1) + ' km, ' + (TRIPS.hasFuel(tr) ? tr.l.toFixed(2) + ' l' : 'fuel unavailable') + (TRIPS.hasFuel(tr) && TRIPS.per100(tr.km, tr.l) !== null ? ' (' + TRIPS.per100(tr.km, tr.l).toFixed(1) + ' l/100 km)' : '')
@@ -781,8 +795,17 @@ mgu.run({
             if (!tripsOn()) return;
             sigStart();
             const now = Date.now(), n = (id, age) => { const v = realValue(id, age); return v && typeof v.n === 'number' && !v.raw ? v.n : null; };
+            if (!HISTORY.saneTime(now)) return;
             const run = realValue('running'), f = tripFuel(now);
-            const r = tc.feed(now, { speed: n('speed'), lph: f.lph, src: f.src, running: run && run.text, odo: n('odo'), tank: n('tank') });
+            const speed = n('speed'), tank = n('tank', 15000);
+            if (!useDemo() && native()) {
+                const b = board.record(now, sigLast, tc.price);
+                const running = run && (run.text === 'running' || run.text === 'starting');
+                const force = history.data.feed(b,{speed,tank,price:tc.price,currency:currency()});
+                history.save(force || (lastRunning && !running));
+                lastRunning = running;
+            }
+            const r = tc.feed(now, { speed, lph: f.lph, src: f.src, running: run && run.text, odo: n('odo'), tank: n('tank') });
             if (r.ended) log.info('trip ended: ' + tripLine(r.ended));
             if (r.started) driveReset('a new trip');
             if (r.started) log.info('trip started' + (tc.cur.odo0 !== null ? ' at ' + tc.cur.odo0 + ' km' : '') + ', fuel from ' + (f.src || 'nothing yet'));
@@ -1034,7 +1057,7 @@ mgu.run({
         let inline = null, picker = null;
         // the Signal Hunter tab (a developer tool, Settings > Advanced settings): listening only while it is turned on,
         // the MAIN screen is visible and a Hunter page is the current one (see syncReaders)
-        const hunterTab = HunterTab.create(ctx, { native });
+        const hunterTab = HunterTab.create(ctx, { native, board });
         const pickerItems = () => (picker ? picker.listed().map((it) => item(it.key, it.fav)) : []);
         function openSheet(sh) {
             sh.onClose = () => { if (picker === sh) picker = null; };
@@ -1454,13 +1477,18 @@ mgu.run({
 
         /* ---------- the bar's buttons (where the kit runs the screen, the page has them instead) ---------- */
         const readAll = (u) => { if (sweep && sweep.u === u) endSweep('stopped'); else startSweep(u); buttons(); };
-        /** Keep the high-rate BC feed exclusive to the summary or Hunter. */
+        /** Keep the recorder alive behind other pages, without duplicate Hunter watches. */
         function syncReaders() {
             const pg = ui.isVisible && ui.isVisible('MAIN') && current();
-            const summary = !!pg && pg.group === 'trips' && pg.p === 0 && !useDemo() && native();
-            if (!summary) board.sync(false);
-            hunterTab.sync(!!pg && pg.group === 'hunter');
-            if (summary) board.sync(true);
+            const hunter = !!pg && pg.group === 'hunter' && hunterTab.on();
+            const record = tripsOn() && !useDemo() && native();
+            if (!record) {
+                history.save(true);
+                history.data.pending=null;
+            }
+            if (!hunter) hunterTab.sync(false);
+            board.sync(record && (hunter ? 'hunter' : true));
+            if (hunter) hunterTab.sync(true);
         }
         function buttons() {
             const pg = current();
@@ -1617,8 +1645,8 @@ mgu.run({
             }) || gliding;
         }
 
-        /** Page 1: BMW trip and local history. Page 2: local totals and fuel price. */
-        const f1 = (x) => (x === null || x === undefined ? '--' : x.toFixed(1)), f2 = (x) => (x === null || x === undefined ? '--' : x.toFixed(2));
+        /** Page 1: BMW trip, history and archive. Page 2: local totals and fuel price. */
+        const f2 = (x) => (x === null || x === undefined ? '--' : x.toFixed(2));
         /** buttons right of a panel's title; y: the panel's top (each panel's own row, not the first one's) */
         function titleButtons(cv, t, title, list, y) {
             let bx = 42 + cv.textWidth(title, 26, { font: 'bold' }) + 28;
@@ -1674,19 +1702,10 @@ mgu.run({
             const price = tc.price ? 'Цена топлива  '+tc.price.toFixed(2).replace('.',',')+' '+money+'/л' : 'Задайте цену топлива в итогах';
             cv.text(price,1552,230,20,t.dim,{align:'right'});
             cv.text(b.hasBoard ? 'БК BMW  ·  С начала поездки' : b.clusterOnly ? 'Приборка BMW' : '',1552,88,21,t.dim,{align:'right'});
-            G.panel(cv, t, 24, 260, 1552, 252, 'Last ' + TRIPS.KEEP + ' trips');
-            const cols = [{ label: 'Started', w: 240 }, { label: 'Time', w: 130, align: 'right' }, { label: 'Distance', w: 190, align: 'right' },
-                { label: 'Fuel', w: 170, align: 'right' }, { label: 'l/100 km', w: 170, align: 'right' }, { label: 'Cost', w: 240, align: 'right' },
-                { label: 'Top speed', w: 180, align: 'right' }, { label: 'Tank', w: 184, align: 'right' }];
-            const rows = tc.trips.slice().reverse().map((x) => {
-                const c = tc.cost(x);
-                return [day(x.start) + ', ' + clock(x.start), dur(x.driveMs + x.idleMs) + ' h', f1(x.km) + ' km', TRIPS.hasFuel(x) ? f2(x.l) + ' l' : '--', TRIPS.hasFuel(x) ? f1(TRIPS.per100(x.km, x.l)) : '--',
-                    c === null ? '--' : f2(c) + ' ' + cu, Math.round(x.vmax) + ' km/h', x.tank0 !== null ? x.tank0 + ' - ' + x.tank1 + ' l' : '--'];
-            });
-            G.table(cv, t, 48, 316, 1504, cols, rows, { rowH: 32, size: 22, empty: 'No finished trip yet' });
+            drawHistory(cv, t, G, titleButtons, history.data, cu, changed);
         }
         function drawTotals(cv, t, now, cu) {
-            const title = 'Итоги по записям приложения';
+            const title = 'Итоги локального счётчика · отдельно от истории BMW';
             G.panel(cv, t, 24, 52, 1552, 300, title);
             titleButtons(cv, t, title, [{ label: 'Поездка BMW', run: () => turnPage(-1), key: 'trips' }]);
             const cur = tc.cur, row = (name, x) => {
@@ -1877,7 +1896,7 @@ mgu.run({
         const redraw = () => { changed(); setTimeout(changed, 600); };
         ui.onVisible((name, on) => {
             if (name !== 'MAIN') return;
-            if (on) { maybeAuto(); redraw(); buttons(); } else { link.cancel(); browse(false); syncReaders(); }
+            if (on) { maybeAuto(); redraw(); buttons(); } else { history.save(true); link.cancel(); browse(false); syncReaders(); }
         });
         if (ui.onFocus) ui.onFocus((name, on) => { if (name === 'MAIN' && on) redraw(); });
         if (ui.isVisible('MAIN')) maybeAuto();
@@ -1892,7 +1911,7 @@ mgu.run({
             }
             // the ranges, peaks and traces so far are in the unit shown before
             if (UNITS.KEYS.indexOf(key) >= 0) { ranges.clear(); peaks.clear(); traces.clear(); }
-            if (key === 'hunter' || key === 'advanced' || key === 'demo') { pagesCache = null; syncReaders(); }
+            if (key === 'hunter' || key === 'advanced' || key === 'demo' || key === 'trips') { pagesCache = null; syncReaders(); }
             relayout();
         });
         buttons();

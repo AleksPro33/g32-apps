@@ -128,7 +128,8 @@ async function run(){
     save('dashboard-expired');
     assert.strictEqual(last.regen,null);
     assert.strictEqual(fuelRows.length,0);
-    assert.deepStrictEqual(Object.keys(bcWatch),[]);
+    const recorder = ['de.bmw.infotainment.resetlogic.ResetLogic2'];
+    assert.deepStrictEqual(Object.keys(bcWatch),recorder);
     hu.display.onTab(5);
     await tick(100);
     const manifest = require(path.join(stage,'source/manifest.json'));
@@ -168,6 +169,8 @@ async function run(){
     assert.strictEqual(fuelRows[0].travel.gwsz.data.drivenDistance,100002);
     hu.display.onTab(0); await tick(1100); timer();
     handlers.gwsz({drivenDistance:123456,unit:0}); timer();
+    assert.deepStrictEqual(Object.keys(bcWatch),recorder);
+    hu.settings.set('trips',false);
     assert.deepStrictEqual(Object.keys(bcWatch),[]);
     assert.strictEqual(fuelRows.length,1);
     assert.strictEqual(last.instant,null);

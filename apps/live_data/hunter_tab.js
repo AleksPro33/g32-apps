@@ -107,12 +107,24 @@ function create(ctx, opts) {
             ifaces.forEach((iface) => {
                 if (!fuelCheck && /\.ConsumptionHistory[23]$/.test(iface)) return;
                 const h = {};
-                const watchOptions = fuelCheck && fuelCheck.options(iface);
+                let watchOptions = fuelCheck && fuelCheck.options(iface);
+                const shared = () => opts && opts.board && opts.board.shared(iface);
+                if (fuelCheck && shared()) {
+                    const notify = watchOptions && watchOptions.onService;
+                    watchOptions = Object.assign({}, watchOptions, { pollMs:5000, onService:state=>{
+                        if (g !== gen) return;
+                        if (notify) notify(state);
+                        const sink = shared();
+                        if (sink) sink.onService(state);
+                    } });
+                }
                 fields[iface].forEach((f) => {
                     const probe = f === 'bcDataAll' || f === 'gwsz' || f === 'statusBordcomputerTravelStart';
                     if (probe && !watchOptions) return;
                     h[f] = (v) => {
                         if (g !== gen) return;                      // a watch from an earlier start, still being let go
+                        const sink = shared();
+                        if (sink && sink.handlers[f]) sink.handlers[f](v);
                         const fuel = fuelCheck && !demoOn() && fuelCheck.feed(f, v, Date.now(), iface);
                         if (probe && !fuel) return;
                         if (!seen) { seen = true; log.info('signal hunter: the car answers (' + iface + ')'); }
