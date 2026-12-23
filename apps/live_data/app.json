@@ -12,7 +12,7 @@
       "description": "Сводка B57, данные DDE и OBD-II, поездки и экраны приборов"
     }
   },
-  "version": "1.2.31",
+  "version": "1.2.32",
   "vendor": "custom",
   "loggingId": "OA9D",
   "iconGlyph": "gauge",
@@ -72,6 +72,7 @@
       "statusRangeTankStatus": "rs",
       "statusBordcomputerAverage": "rs",
       "statusBordcomputerTravelData": "rs",
+      "statusBordcomputerTravelStart": "rs",
       "statusDisplayElectricalPowerDistribution": "rs"
     },
     "de.bmw.infrastructure.VehicleInformation": {
@@ -197,7 +198,8 @@
     },
     "de.bmw.infotainment.resetlogic.ResetLogic2": {
       "_optional": "Read-only trip computer comparison in Signal Hunter",
-      "bcDataAll": "rs"
+      "bcDataAll": "rs",
+      "gwsz": "rs"
     },
     "de.bmw.infotainment.resetlogic.ResetLogic3": {
       "_optional": "Read-only trip computer comparison in Signal Hunter",

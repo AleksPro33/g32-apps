@@ -26,6 +26,7 @@ module.exports = {
   "de.bmw.infotainment.KombiIF": [
    "statusBordcomputerAverage",
    "statusBordcomputerTravelData",
+   "statusBordcomputerTravelStart",
    "statusDisplayElectricalPowerDistribution",
    "statusRangeTankStatus"
   ],
@@ -93,7 +94,8 @@ module.exports = {
    "currentConsumption"
   ],
   "de.bmw.infotainment.resetlogic.ResetLogic2": [
-   "bcDataAll"
+   "bcDataAll",
+   "gwsz"
   ],
   "de.bmw.infotainment.resetlogic.ResetLogic3": [
    "bcDataAll"

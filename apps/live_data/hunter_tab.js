@@ -108,13 +108,14 @@ function create(ctx, opts) {
                 const h = {};
                 const watchOptions = fuelCheck && fuelCheck.options(iface);
                 fields[iface].forEach((f) => {
-                    if (f === 'bcDataAll' && !watchOptions) return;
+                    const probe = f === 'bcDataAll' || f === 'gwsz' || f === 'statusBordcomputerTravelStart';
+                    if (probe && !watchOptions) return;
                     h[f] = (v) => {
                         if (g !== gen) return;                      // a watch from an earlier start, still being let go
                         const fuel = fuelCheck && !demoOn() && fuelCheck.feed(f, v, Date.now(), iface);
-                        if (f === 'bcDataAll' && !fuel) return;
+                        if (probe && !fuel) return;
                         if (!seen) { seen = true; log.info('signal hunter: the car answers (' + iface + ')'); }
-                        real.update(iface + '|' + f, f === 'bcDataAll' ? fuel : v);
+                        real.update(iface + '|' + f, probe ? fuel : v);
                     };
                 });
                 if (!Object.keys(h).length) return;
@@ -148,6 +149,7 @@ function create(ctx, opts) {
     /** Listening only while the setting is on and a Hunter page is on screen (shown). */
     function sync(shown) {
         const want = on() && !!shown;
+        if (want && listening && !!fuelCheck === demoOn()) stop();
         if (want && !listening) start();
         else if (!want && listening) stop();
     }

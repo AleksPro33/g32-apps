@@ -142,9 +142,16 @@ async function run(){
         assert.strictEqual(w.opts.pollMs,5000);
         w.opts.onService('online');
         w.opts.onSubscription('bcDataAll','ok');
-        const row = {resetOption:'STARTOFDRIVING',currentConsumption:42,consumptionCombustionCurrentDigit:50+index};
+        const row = {resetOption:'STARTOFDRIVING',currentConsumption:42,consumptionCombustionCurrentDigit:50+index,
+            dateTimeTrip:{day:0,hour:0,minute:5,second:1},speedAverage:240};
         w.receive(index===2 ? {bcData3:[row]} : {bcData:[row]});
     });
+    assert.strictEqual(manifest.proxies['de.bmw.infotainment.resetlogic.ResetLogic2'].attributes.gwsz,'rs');
+    assert.strictEqual(manifest.proxies['de.bmw.infotainment.KombiIF'].attributes.statusBordcomputerTravelStart,'rs');
+    handlers.statusBordcomputerTravelStart({hourDepartureBC:9,minuteDepartureBC:15});
+    handlers.statusBordcomputerTravelData({rideDurationMinutes:5,wayPassed:2});
+    handlers.statusRangeTankStatus({mileageKilometre:100002});
+    handlers.gwsz({drivenDistance:100002,unit:'KM'});
     handlers.currentConsumption({consumptionCombustionCurrentDigit:81,consumptionCombustionCurrentScale:80,combustionUnit:1});
     handlers.statusCarSpeed2({speedVehicleCentreOfGravity:3200});
     const timer=timers.filter(pair=>pair[0]===250).pop()[1];
@@ -154,7 +161,13 @@ async function run(){
     assert.deepStrictEqual(names.map(k=>fuelRows[0].bc[k].data.rows[0][1]),[42,51,52]);
     assert(names.every(k=>fuelRows[0].bc[k].sub==='ok' && fuelRows[0].bc[k].service==='online'));
     assert.strictEqual(fuelRows[0].speed64.raw,3200);
+    assert.strictEqual(fuelRows[0].bc.ResetLogic2.data.trip.dateTimeTrip.minute,5);
+    assert.strictEqual(fuelRows[0].travel.statusBordcomputerTravelStart.data.hour,9);
+    assert.strictEqual(fuelRows[0].travel.statusBordcomputerTravelData.data.wayPassed,2);
+    assert.strictEqual(fuelRows[0].travel.statusRangeTankStatus.data.mileageKilometre,100002);
+    assert.strictEqual(fuelRows[0].travel.gwsz.data.drivenDistance,100002);
     hu.display.onTab(0); await tick(1100); timer();
+    handlers.gwsz({drivenDistance:123456,unit:0}); timer();
     assert.deepStrictEqual(Object.keys(bcWatch),[]);
     assert.strictEqual(fuelRows.length,1);
     assert.strictEqual(last.instant,null);

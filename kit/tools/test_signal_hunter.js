@@ -93,7 +93,7 @@ ok(new Windows(path.join(dir, 'windows')).list()[0].at === T && ws.load(ws.list(
     const tab = require(path.join(APP, 'hunter_tab')).create({
         log: { info: noop, warn: noop, error: noop }, dataDir: appDir, spec,
         settings: { get: (k) => S[k], set: (k, v) => { S[k] = v; } },
-        signals: { watch: async (i,n,h) => { watched++; if (h.bcDataAll) bcInDemo=true; return { shutdown: async () => { shut++; } }; } },
+        signals: { watch: async (i,n,h) => { watched++; if (h.bcDataAll || h.gwsz || h.statusBordcomputerTravelStart) bcInDemo=true; return { shutdown: async () => { shut++; } }; } },
     }, { native: () => false });
     tab.sync(true);
     ok(!tab.on() && watched === 0, 'off: nothing watched');
@@ -103,7 +103,7 @@ ok(new Windows(path.join(dir, 'windows')).list()[0].at === T && ws.load(ws.list(
     tab.sync(true);
     await new Promise((r) => setImmediate(r));
     const fields = require(path.join(APP, 'hunter_fields')).fields;
-    const demoInterfaces=Object.keys(fields).filter(i=>fields[i].some(f=>f!=='bcDataAll')).length;
+    const demoInterfaces=Object.keys(fields).filter(i=>fields[i].some(f=>!['bcDataAll','gwsz','statusBordcomputerTravelStart'].includes(f))).length;
     ok(tab.on() && !bcInDemo && watched === demoInterfaces, 'demo: normal watches without bcDataAll (' + watched + ')');
     tab.sync(false);
     await new Promise((r) => setImmediate(r));
