@@ -1,17 +1,58 @@
 'use strict';
 const mgu=require('./kit/mgu');
-const {Reader}=require('./reader');
+const {Reader,OFFROAD}=require('./reader');
 const {Archive,sample,damperSample}=require('./history');
 const {draw,tabs}=require('./view');
 const demo=require('./demo');
+const {Run,Pump,clock,WINDOW}=require('./steering');
 mgu.run({
     async start(ctx) {
         const {ui,settings}=ctx;
         const reader=new Reader(ctx), archive=new Archive(ctx.dataDir);
         const dampers=new Archive(ctx.dataDir,true);
-        const flush=()=>{ archive.flush(); dampers.flush(); };
+        const offroad=new Archive(ctx.dataDir,'offroad');
+        const steering=new Archive(ctx.dataDir,'steering');
+        const flush=()=>{ archive.flush(); dampers.flush(); offroad.flush(); steering.flush(); };
         const v={page:0,metric:0,offset:0,codes:0};
         const simulation=()=>settings.get('simulation')==='on';
+        const pump=new Pump(reader,()=>ctx.log.warn('Опрос рулевого управления прерван'));
+        const newRun=()=>{
+            v.run=new Run();
+            v.origin=clock();
+            v.runId=Date.now();
+            v.demoEnd=null;
+        };
+        reader.onBreak=u=>{
+            if(!u) pump.stop();
+            if(v.run && !reader.hold) v.run.interrupt(u);
+        };
+        reader.onSteer=row=>{
+            v.run.add(row);
+            if(!simulation() && settings.get('history')===true) {
+                row.run=v.runId;
+                row.ms=Math.round(row.end-v.origin);
+                row.readMs=Math.round(row.end-row.start);
+                steering.add(row);
+            }
+        };
+        const fast=()=>{
+            if(v.page!==3) return;
+            if(!reader.fast) { flush(); newRun(); }
+            else steering.flush();
+            reader.setFast(!reader.fast);
+        };
+        const pause=()=>{
+            if(!reader.fast) return;
+            v.frozen=clock();
+            reader.setFast(true,!reader.hold);
+            steering.flush();
+        };
+        const restart=()=>{
+            if(!reader.fast) return;
+            steering.flush();
+            newRun();
+            reader.setFast(true);
+        };
         const history=()=>v.metric>=5?dampers:archive;
         const records=()=>simulation()?120:history().rows.length;
         reader.onDamper=row=>{
@@ -19,12 +60,16 @@ mgu.run({
         };
         const page=i=>{
             if(i<0 || i>=tabs.length) return;
+            if(v.page===OFFROAD && i!==OFFROAD) offroad.flush();
+            if(reader.fast && i!==3) steering.flush();
             v.page=reader.page=i;
             if(i!==5) reader.todo=[];
         };
         const actions={
+            fast,pause,restart,
             select:()=>{
-                if(v.page===4) {
+                if(v.page===3) fast();
+                else if(v.page===4) {
                     v.metric=(v.metric+1)%9;
                     if(v.metric===5 || !v.metric) v.offset=0;
                 } else if(v.page===5) v.codes++;
@@ -39,24 +84,47 @@ mgu.run({
         ui.onClick('BTN_PAGE',()=>page((v.page+1)%tabs.length));
         ui.onClick('BTN_SELECT',actions.select);
         ui.onClick('BTN_ACTION',()=>{
-            if(v.page===5) actions.scan();
+            if(reader.fast) pause();
+            else if(v.page===5) actions.scan();
             else if(v.page===4) { if(records()-v.offset>60) actions.older(); else v.offset=0; }
             else actions.reset();
         });
         ctx.hideButton('BTN_SELECT');ctx.hideButton('BTN_ACTION');
         settings.onChange(k=>{
-            if(k==='simulation') { flush(); reader.reset(); v.offset=v.codes=0; }
-            if(k==='history') flush();
+            if(k==='simulation') { flush(); reader.setFast(false); reader.reset(); v.run=null; v.offset=v.codes=0; }
+            if(k==='history') { flush(); if(reader.fast) restart(); }
         });
         reader.init();
         ui.onVisible((name,on)=>{ if(name==='MAIN' && !on) flush(); });
-        if(ctx.app && ctx.app.on) ctx.app.on('shutdown',()=>{reader.set('visible',false);flush();});
+        if(ctx.app && ctx.app.on) ctx.app.on('shutdown',()=>{pump.stop(); reader.set('visible',false);flush();});
         ctx.loop('MAIN',5,()=>{
             const now=Date.now(), sim=simulation(), t=ctx.theme();
-            if(!sim) reader.tick(now).catch(()=>ctx.log.warn('Опрос шасси прерван'));
+            if(!sim && reader.fast) {
+                if(!reader.hold && !reader.reason()) pump.wake();
+            } else if(!sim) reader.tick(now).catch(()=>ctx.log.warn('Опрос шасси прерван'));
             const s=sim?demo(now):reader.snapshot(now);
             v.record=settings.get('history')===true;
+            v.fast=reader.fast;
+            v.hold=reader.hold;
+            if(v.fast) {
+                v.elapsed=v.hold?v.frozen:clock();
+                v.storage=sim?'Демонстрация':steering.error||(!v.record?'Без записи':'Запись');
+                if(sim && !v.hold) {
+                    if(v.demoEnd==null || v.demoEnd<v.elapsed-WINDOW) v.demoEnd=v.elapsed-WINDOW;
+                    while(v.demoEnd+50<=v.elapsed) {
+                        const end=v.demoEnd+=50, d=demo(now+end-v.elapsed);
+                        const unit=Math.floor(end/50)%2?'HSR':'EPS';
+                        v.run.add(Object.assign({start:end-18,end,unit},unit==='HSR'?
+                            {actual:d.actual,target:d.target}:{pinion:d.pinion}));
+                    }
+                }
+            }
             if(!sim && v.record) archive.add(s);
+            if(v.page===OFFROAD) {
+                if(!sim && v.record) offroad.add(s);
+                v.offroadStatus=sim?'Демонстрация':offroad.error||(!v.record?'Запись выключена':
+                    s.reason?'Запись на паузе':'Записей  '+offroad.rows.length);
+            }
             v.archiveError=sim?'':history().error;
             v.damperStatus=sim?'Демонстрация':dampers.error||(!v.record?'Запись выключена':
                 s.reason?'Запись на паузе':'Замеров в журнале  '+dampers.rows.length);

@@ -2,7 +2,8 @@
 const G=require('./kit/gauges');
 const {units,profiles}=require('./reader');
 const {compare}=require('./history');
-const tabs=['Обзор','Пневма','Амортизаторы','Рулевое','История','Диагностика'];
+const {WINDOW}=require('./steering');
+const tabs=['Обзор','Пневма','Амортизаторы','Рулевое','История','Диагностика','Бездорожье'];
 const wheels=['Переднее левое','Переднее правое','Заднее левое','Заднее правое'];
 const blue='#74c5ff', aqua='#53dfc5', muted='#a5b6ca', gold='#ffbd60', white='#f3f8ff';
 const ok=Number.isFinite;
@@ -67,8 +68,9 @@ function draw(cv,t,s,v,rows,actions) {
     const action=(x,w,msg,fn,disabled)=>G.button(cv,t,x,bottom-67,w,56,msg,fn,{key:'p'+page+x,primary:true,busy:!!disabled});
     const ids=s.ids||{}, errors=s.errors||{};
     const seen=units.filter(u=>ids[u]===profiles[u][1]).length;
-    const status=s.demo?'ДЕМО':s.reason || (seen?'Блоки  '+seen+' / 4':'Нет данных');
-    G.frame(cv,t,tabs,page,[{text:status,color:s.demo||s.reason||!seen?gold:aqua},{text:speedText(s.speed),color:blue}]);
+    const status=s.demo?'ДЕМО':s.reason || (v.fast?(v.hold?'Пауза':'Быстрый режим'):seen?'Блоки  '+seen+' / 4':'Нет данных');
+    G.frame(cv,t,tabs,page,[{text:status,reserveText:'Ждём зажигание',color:s.demo||s.reason||!seen?gold:aqua},
+        {text:speedText(s.speed),reserveText:'999 км/ч',color:blue}]);
     if(page===0) {
         panel(16,54,431,bottom-58); panel(1153,54,431,bottom-58);
         const metric=(x,y,title,value,clr)=>{
@@ -127,8 +129,73 @@ function draw(cv,t,s,v,rows,actions) {
             label('Белая метка показывает цель',1076,bottom-77,22,muted);
         }
         label(errors.VDP||errors[air?'DC05':'DC75']||(air&&(errors.DC06||errors.D7A4))||(air?'VDP  ·  DC05   DC06   D7A4':v.damperStatus),1076,bottom-28,22,muted);
+    } else if(page===3 && v.fast) {
+        const run=v.run, now=v.elapsed, left=now-WINDOW;
+        const area=bottom-134, half=(area-10)/2;
+        const angle=(a,d)=>fmt(a,d,'°');
+        const chart=(u,title,k,clr,dec,minimum,y)=>{
+            const list=run.lines[u], points=list.filter(r=>r.end>=left && r.end<=now);
+            const recent=run.last[u], fresh=recent && now-recent.end<800;
+            const fields=u==='HSR'?['target',k]:[k];
+            let max=minimum;
+            for(const r of points) for(const key of fields) if(ok(r[key])) max=Math.max(max,Math.abs(r[key]));
+            const step=u==='HSR'?(max<=0.5?0.1:0.5):(max<=100?10:50);
+            max=Math.ceil(max/step)*step;
+            const mid=y+(half+40)/2, h=(half-72)/2;
+            const x0=138, x1=1076;
+            panel(16,y,1084,half);
+            label(title,40,y+36,23,clr,'left',true);
+            num(angle(fresh?recent[k]:null,dec),582,y+36,26,white,'right');
+            if(u==='HSR') label('Цель  '+angle(fresh?recent.target:null,2),636,y+36,22,gold);
+            label('Пик  '+angle(run.peak[k],dec),1074,y+36,22,white,'right');
+            for(const i of [-1,0,1]) {
+                const line=mid-h*i;
+                cv.line(x0,line,x1,line,1,i?'#263950':'#536981');
+                label(i?fmt(i*max,dec):'0',122,line+6,18,muted,'right');
+            }
+            for(let i=0;i<5;i++) {
+                const x=x0+(x1-x0)*i/4;
+                cv.line(x,mid-h,x,mid+h,1,'#2a3c51');
+            }
+            for(const key of fields) {
+                const target=key==='target', color=target?gold:clr;
+                let prev=null;
+                for(const r of points) {
+                    if(!ok(r[key])) { prev=null; continue; }
+                    const x=x0+(x1-x0)*(r.end-left)/WINDOW, v=mid-h*r[key]/max;
+                    if(prev && !r.cut) cv.line(prev.x,prev.y,x,v,target?5:2,color);
+                    else cv.circle(x,v,2,color);
+                    prev={x,y:v};
+                }
+                if(prev) cv.circle(prev.x,prev.y,target?5:3,color);
+            }
+            if(!points.length) label(errors[u]||errors[u==='HSR'?'DB33':'DB57']||s.reason||'Ждём данные',610,mid-10,21,muted,'center');
+        };
+        chart('EPS','Передняя рейка  ·  шестерня','pinion',blue,1,10,54);
+        chart('HSR','Задняя ось  ·  факт','actual',aqua,2,0.2,64+half);
+        panel(1114,54,470,area);
+        const lag=run.lag;
+        label('Задержка HSR  ·  оценка',1140,94,25,white,'left',true);
+        num(lag?(lag.low?lag.low+'–'+lag.high:'до '+lag.high)+' мс':'—',1140,151,38,aqua);
+        label('От цели до факта  ·  порог ±0,2°',1140,185,21,muted);
+        label(lag?'Последний замер  ·  '+Math.floor((now-lag.end)/1000)+' с назад':
+            run.pending?'Ждём отклик':'Нет полного перехода',1140,217,20,muted);
+        sep(1140,235,414);
+        for(const [i,u] of ['EPS','HSR'].entries()) {
+            const y=275+i*42, r=run.last[u];
+            label('Интервал '+u,1140,y,22,muted);
+            label(errors[u]||errors[u==='HSR'?'DB33':'DB57']||fmt(r && now-r.end<800?run.period[u]:null,0,' мс'),1556,y,21,white,'right');
+        }
+        label('Окно графиков',1140,359,22,muted);
+        label('12 с',1556,359,22,white,'right');
+        label(v.hold?'Пауза':s.reason||v.storage,1140,bottom-104,22,gold);
+        label(run.count+' зам.',1556,bottom-104,21,white,'right');
+        action(16,310,v.hold?'Продолжить':'Пауза',actions.pause);
+        action(346,300,'Новый замер',actions.restart);
+        action(666,292,'К рулевому',actions.fast);
+        label(cv.own?'Время идёт слева направо':'Выбор — выйти, просмотр — пауза',1556,bottom-30,21,muted,'right');
     } else if(page===3) {
-        car(cv,800,cy,s.actual);
+        car(cv,800,cy-24,s.actual);
         [[16,'Передняя рейка  ·  EPS',blue],[966,'Задняя ось  ·  HSR',aqua]].forEach((item,i)=>{
             const x=item[0], col=item[2];
             panel(x,54,618,bottom-58);
@@ -142,7 +209,8 @@ function draw(cv,t,s,v,rows,actions) {
             lines.forEach((r,j)=>{ label(r[0],x+30,cy+90+j*59,25,muted); num(r[1],x+586,cy+90+j*59,28,col,'right'); });
             label(i?errors.HSR||errors.DB33||'HSR  ·  DB33':errors.EPS||errors.DB57||'EPS  ·  DB57',x+30,bottom-26,20,muted);
         });
-        label('Условная схема',800,bottom-20,21,muted,'center');
+        action(647,306,'Быстрый режим',actions.fast);
+        if(!cv.own) label('Выбор · быстрый режим',800,bottom-36,20,muted,'center');
     } else if(page===4 && v.metric===4) {
         const pair=compare(rows);
         panel(16,54,1568,bottom-142);
@@ -201,6 +269,40 @@ function draw(cv,t,s,v,rows,actions) {
         action(344,230,'Раньше',actions.older,end<=60);
         action(594,230,'Позже',actions.newer,!v.offset);
         label(v.archiveError||(!cv.own?'Выбор — показатель, просмотр — период':s.demo?'Пример графика':v.record?'Записей  '+rows.length:'Запись выключена'),1550,bottom-30,22,muted,'right');
+    } else if(page===6) {
+        const values=s.wheels||[], quality=s.wheelQuality||[];
+        const center=524, axisY=cy+8;
+        panel(16,54,1016,bottom-58); panel(1048,54,536,bottom-58);
+        car(cv,center,axisY,s.actual);
+        [0,1,2,3].forEach(i=>{
+            const dir=i%2?1:-1, front=i<2, x=center+dir*307, y=axisY+(front?-109:109);
+            const col=front?blue:aqua, speed=values[i], q=quality[i];
+            const link=ok(speed)?col:muted;
+            cv.line(center+dir*104,y,center+dir*155,y,2,link);
+            cv.circle(center+dir*155,y,4,link);
+            label(wheels[i],x,y-49,24,white,'center');
+            num(fmt(speed,2,' км/ч'),x,y+12,44,link,'center');
+            label('Высота  '+fmt(h[i],1,' мм'),x,y+54,22,muted,'center');
+            if(!ok(speed) && ok(q) && q>=0 && q<=50)
+                label(q<10?'Нет сигнала':'Слабый сигнал',x,y+84,19,gold,'center');
+        });
+        sep(46,axisY+5,338); sep(664,axisY+5,338);
+        label('Режим стабилизации',1078,101,24,muted);
+        const mode=s.dscMode||'—';
+        num(mode,1078,160,mode.length>12?35:46,!s.dscMode?muted:mode==='DSC ON'?aqua:gold);
+        sep(1078,187+ex/4,476);
+        label('Разница скоростей колёс',1078,230+ex/2,24,muted);
+        num(fmt(s.spread,2,' км/ч'),1078,cy+14,43,ok(s.spread)?white:muted);
+        sep(1078,316+ex/2,476);
+        [['Тяга  ·  ASC',s.ascState],['Курс  ·  FDR',s.fdrState]].forEach((row,i)=>{
+            const y=366+ex*0.75+i*49;
+            label(row[0],1078,y,24,muted);
+            num(row[1]||'—',1554,y,25,row[1]?white:muted,'right');
+        });
+        sep(1078,bottom-66,476);
+        const error=errors.DSC||errors.DBE4||errors.DC6D||errors.DC6E;
+        label(s.demo?'Только демонстрация':s.reason||error||v.offroadStatus||'Только чтение',
+            1078,bottom-26,21,s.demo||error?gold:muted);
     } else {
         const all=[];
         units.forEach(u=>{ if(s.scans[u]) s.scans[u].value.forEach(d=>all.push([u,d])); });

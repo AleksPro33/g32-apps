@@ -15,12 +15,44 @@ function damperSample(s) {
     });
     return row;
 }
+// A row is a time-aligned snapshot, not an assertion that all sensors replied
+// simultaneously. Keep only the selected readings, never a full bus trace.
+function offroadSample(s) {
+    const row={at:s.at};
+    ['DBE4At','DC6DAt','DC6EAt','modeAt','modeCode','speed','reference','spread'].forEach(k=>{ row[k]=number(s[k]); });
+    const sizes={wheels:4,wheelQuality:4,direction:5,speedCounts:5,ascBytes:3,fdrBytes:3};
+    Object.keys(sizes).forEach(k=>{
+        const n=sizes[k];
+        row[k]=Array.from({length:n},(_,i)=>number(Array.isArray(s[k])?s[k][i]:null));
+    });
+    for(const k of ['DSC','DBE4','DC6D','DC6E']) {
+        const e=s.errors && s.errors[k];
+        if(typeof e==='string' && /^(NRC [0-9A-F]{1,2}|Нет ответа|Формат|Чужой ответ|Длина ответа|Канал занят|Другой вариант)$/.test(e)) {
+            if(!row.errors) row.errors={};
+            row.errors[k]=e;
+        }
+    }
+    return row;
+}
+function steeringSample(s) {
+    const row={at:s.at,unit:s.unit==='EPS'?'EPS':'HSR',cut:!!s.cut};
+    for(const k of ['run','ms','readMs','speed'].concat(row.unit==='EPS'?
+        ['pinion','quality']:['actual','target','lagLow','lagHigh'])) row[k]=number(s[k]);
+    return row;
+}
 class Archive {
-    constructor(dir,dampers) {
-        this.dampers=!!dampers;
-        this.limit=dampers?1200:720;
-        this.sample=dampers?damperSample:sample;
-        this.file=path.join(dir,dampers?'dampers.json':'chassis.json');
+    constructor(dir,kind) {
+        this.offroad=kind==='offroad';
+        this.dampers=kind===true;
+        this.limit=this.offroad?720:this.dampers?1200:720;
+        this.sample=this.offroad?offroadSample:this.dampers?damperSample:sample;
+        this.file=path.join(dir,this.offroad?'offroad.json':this.dampers?'dampers.json':'chassis.json');
+        this.steering=kind==='steering';
+        if(this.steering) {
+            this.limit=2000;
+            this.sample=steeringSample;
+            this.file=path.join(dir,'steering.json');
+        }
         this.rows=[]; this.dirty=false; this.lastWrite=0; this.error='';
         try {
             if(fs.statSync(this.file).size>500000) throw Error();
@@ -32,9 +64,17 @@ class Archive {
     add(s) {
         if(s.demo || s.reason || this.error==='Архив не прочитан') return;
         const last=this.rows[this.rows.length-1];
-        if(!this.dampers && last && s.at>=last.at && s.at-last.at<5000) return;
+        const general=!this.dampers && !this.offroad && !this.steering;
+        if(general && last && s.at>=last.at && s.at-last.at<5000) return;
         const row=this.sample(s);
-        if(!this.dampers && !row.height.some(Number.isFinite) && !keys.slice(1).some(k=>Number.isFinite(row[k]))) return;
+        if(general && !row.height.some(Number.isFinite) && !keys.slice(1).some(k=>Number.isFinite(row[k]))) return;
+        if(this.offroad) {
+            if(!row.DBE4At && !row.DC6DAt && !row.DC6EAt && !row.modeAt && !row.errors) return;
+            if(last && last.DBE4At===row.DBE4At && last.modeCode===row.modeCode &&
+                (!row.modeAt || row.modeAt-last.at<5000) &&
+                JSON.stringify(last.errors)===JSON.stringify(row.errors) &&
+                last.DC6DAt===row.DC6DAt && last.DC6EAt===row.DC6EAt) return;
+        }
         this.rows.push(row);
         if(this.rows.length>this.limit) this.rows.shift();
         this.dirty=true;

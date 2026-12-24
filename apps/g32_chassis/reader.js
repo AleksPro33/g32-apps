@@ -2,15 +2,21 @@
 const { Diag, replyTo, parseDtcReply } = require('./kit/diag');
 const { watchCondition, watchPower } = require('./kit/condition');
 const decode = require('./decode');
+const queue = require('./kit/g32-queue');
+const {clock} = require('./steering');
 
 const units = ['VDP','HSR','EPS','DSC'];
 const profiles = {
     VDP: [0x76,'0F1F50',['DC05','DC06','D7A4','DC75']],
     HSR: [0x2B,'0F2010',['DB33']],
     EPS: [0x30,'0F2020',['DB57']],
-    DSC: [0x29,'0F2100',[]]
+    DSC: [0x29,'0F2100',['DBE4','DC6D','DC6E']]
 };
-const life = {DC05:6000,DC06:6000,D7A4:11000,DC75:5500,DB33:3500,DB57:3500};
+const life = {DC05:6000,DC06:6000,D7A4:11000,DC75:5500,DB33:3500,DB57:3500,DBE4:2000,DC6D:6500,DC6E:6500};
+const OFFROAD = 6;
+const modeField = 'statusDSCSwitchHMI';
+const modeNames = ['DSC ON','DSC OFF','Помощь при старте',null,'TRACTION'];
+const modeIds = { DSC_EIN:0, DSC_AUS:1, ANFAHRHILFE_AKTIV:2, TRAKTIONSMODUS_EIN:4 };
 const owner = {};
 units.forEach(u => profiles[u][2].forEach(k => { owner[k]=u; }));
 const validTime = (r,now,ms) => r && now >= r.at && now - r.at <= ms;
@@ -56,12 +62,17 @@ class Reader {
         this.link.quiet=true;
         this.epoch=0;
         this.visible=false;
-        this.page=0;
+        this._page=0;
+        this.fast=false;
+        this.hold=false;
+        this.visit=0;
         this.stopId=0;
         this.reset();
     }
     reset() {
+        if(this.fast && this.onBreak) this.onBreak();
         this.epoch++;
+        this.clearOffroad();
         const ticket=this.link.pendingTicket;
         if (ticket && ticket.cancel) ticket.cancel();
         this.ids={}; this.errors={}; this.data={}; this.due={};
@@ -70,6 +81,35 @@ class Reader {
         this.speedPending=null;
         this.speedNext=0;
         this.acceptSpeed(null);
+    }
+    clearOffroad() {
+        this.visit++;
+        this.mode=null;
+        this.modePending=null;
+        this.modeNext=0;
+        if(this.data) profiles.DSC[2].forEach(k=>{
+            delete this.data[k];
+            if(!this.errors[k]) delete this.due[k];
+        });
+    }
+    get page() { return this._page; }
+    set page(i) {
+        if(i!==3 && this.fast) this.setFast(false);
+        if(this._page===OFFROAD && i!==OFFROAD) this.clearOffroad();
+        this._page=i;
+    }
+    setFast(on,hold) {
+        this.fast=on && this.page===3;
+        this.hold=this.fast && !!hold;
+        this.epoch++;
+        const ticket=this.link.pendingTicket;
+        if(ticket && ticket.cancel) ticket.cancel();
+        this.pair=null;
+        this.todo=[];
+        this.turn=0;
+        this.data={};
+        Object.keys(this.due).forEach(k=>{ if(!this.errors[k]) delete this.due[k]; });
+        if(this.onBreak) this.onBreak();
     }
     set(k,v) {
         if (this[k]!==v) { this[k]=v; this.reset(); }
@@ -91,8 +131,45 @@ class Reader {
         const steer=field('raw','actualValueSteeringAngleDriver',1);
         const watch=(i,handlers)=>Promise.resolve().then(()=>s.watch(i,'1',handlers,c.log)).catch(()=>{});
         this.watchSpeed().catch(()=>c.log.warn('Скорость недоступна'));
+        this.watchMode().catch(()=>c.log.warn('Нет канала индикации DSC'));
         watch('de.bmw.chassis.SteeringAngle',{ActualSteeringAngleDriver:steer,actualSteeringAngleDriverNoCRC:steer});
         this.link.init().catch(()=>c.log.warn('Нет канала диагностики'));
+    }
+    acceptMode(v,at) {
+        this.modePending=null;
+        const x=v && typeof v==='object' ? v.displayStatusDSC2 : null;
+        const code=typeof x==='string' && Object.prototype.hasOwnProperty.call(modeIds,x)?modeIds[x]:x;
+        this.mode=Number.isInteger(code) && code>=0 && code<=255 ? {at,code} : null;
+    }
+    async watchMode() {
+        const {signals,log}=this.ctx;
+        let skipped=false;
+        const receive=v=>{
+            if(this.page===OFFROAD && this.modeOnline!==false && !this.reason()) this.acceptMode(v,Date.now());
+        };
+        const sub=await signals.watch('de.bmw.infotainment.drivingexcitement.FES','1',{[modeField]:receive},log,{
+            manualRead:true,
+            onService:state=>{
+                if(state==='unknown') return;
+                this.modeOnline=state==='online';
+                if(!this.modeOnline) this.acceptMode(null);
+            },
+            onSubscription:(name,state)=>{ skipped=state==='skipped'; }
+        });
+        if(!sub || !sub.proxy) return;
+        this.modeProxy=sub.proxy;
+        if(skipped) await signals.on(sub.proxy,modeField,receive,log);
+    }
+    async refreshMode(now) {
+        const p=this.modeProxy;
+        if(this.page!==OFFROAD || this.reason() || !p || !p.getValue || this.modeOnline===false ||
+            now<this.modeNext || validTime(this.mode,now,900) || validTime(this.modePending,now,900)) return;
+        this.modeNext=now+1000;
+        const ticket=this.modePending={at:now};
+        let value=null;
+        try { value=await p.getValue(modeField,800); } catch(e) { /* optional signal */ }
+        if(this.modePending!==ticket || this.reason()) return;
+        this.acceptMode(validTime(ticket,Date.now(),800)?value:null,now);
     }
     async watchSpeed() {
         const {signals,log}=this.ctx;
@@ -153,6 +230,18 @@ class Reader {
     }
     plan(now) {
         if (this.page!==5 || !this.stopped(now)) this.todo=[];
+        if(this.fast) {
+            if(this.hold || this.page!==3) return;
+            const units=['HSR','EPS'];
+            const id=units.find(u=>!this.ids[u] && !(now<this.due[u]));
+            if(id) return [id,'F150'];
+            for(let i=0;i<2;i++) {
+                const u=units[this.turn], k=profiles[u][2][0];
+                this.turn=1-this.turn;
+                if(this.ids[u]===profiles[u][1] && !(now<this.due[k])) return [u,k];
+            }
+            return;
+        }
         if (this.pair) return ['VDP','DC06'];
         if (this.todo.length) {
             const u=this.todo[0];
@@ -163,31 +252,39 @@ class Reader {
         const u=units.find(k=>!this.ids[k] && !(now<this.due[k]));
         if (u) return [u,'F150'];
         const keys=['DC05','DB33','DB57','D7A4','DC75'];
+        if(this.page===OFFROAD) keys.unshift(...profiles.DSC[2]);
         const eligible=keys.filter(k=>this.ids[owner[k]]===profiles[owner[k]][1] && !(now<this.due[k]));
         const k=eligible.sort((a,b)=>(this.due[a]||0)-(this.due[b]||0))[0];
         return k ? [owner[k],k] : null;
     }
     async tick(now) {
-        if (this.reason()) return;
+        if (this.reason() || this.hold) return;
         if(!this.stopped(now) && (this.todo.length || /^DTC/.test(this.busy||''))) {
             this.todo=[];
             this.stopId++;
         }
         this.refreshSpeed(now);
+        if(this.page===OFFROAD) this.refreshMode(now);
         if (this.busy || now<this.next) return;
         const task=this.plan(now);
         if (!task) return;
         const [u,k]=task, key=k==='F150'?u:k==='DTC'?'DTC'+u:k;
         const [addr,sid,bytes]=request(u,k,this.ids[u]);
-        const epoch=this.epoch, stopId=this.stopId, current=()=>epoch===this.epoch && !this.reason() &&
+        const epoch=this.epoch, stopId=this.stopId, visit=this.visit;
+        const current=()=>epoch===this.epoch && !this.reason() &&
+            (owner[k]!=='DSC' || (this.page===OFFROAD && this.visit===visit)) &&
             (k!=='DTC' || (stopId===this.stopId && this.page===5 && this.stopped(Date.now())));
-        const interval={DC05:2000,DB33:this.page===3?450:950,DB57:1100,D7A4:5000,DC75:this.page===2?750:2700};
+        const interval={DC05:2000,DB33:this.page===3?450:950,DB57:1100,D7A4:5000,DC75:this.page===2?750:2700,
+            DBE4:400,DC6D:3200,DC6E:3200};
         this.busy=key;
+        const fast=this.fast, start=clock();
+        let delay=180;
         try {
             const b=await this.link.physical(addr,sid,bytes,1200,replyTo(sid,bytes),
                 {current,maxRetries:0,callTimeoutMs:1800,hardTimeoutMs:2600,pendingTimeoutMs:1700});
             if (!current()) return;
             const value=parse(u,k,b), at=Date.now();
+            if(fast && queue.required()) delay=25;
             delete this.errors[key];
             if (k==='F150') {
                 this.ids[u]=value;
@@ -206,7 +303,11 @@ class Reader {
                         this.onDamper(Object.assign({at,speed},value));
                     }
                 }
-                if (interval[k]) this.due[k]=at+interval[k];
+                if(fast && this.onSteer) {
+                    const speed=validTime(this.speed,at,1200)?this.speed.value:null;
+                    this.onSteer(Object.assign({at,start,end:clock(),speed,unit:u},value));
+                }
+                if (!fast && interval[k]) this.due[k]=at+interval[k];
             }
         } catch(e) {
             if (!current()) return;
@@ -214,6 +315,8 @@ class Reader {
             const err=/^(NRC |Нет ответа|Формат|Чужой ответ)/.test(msg)?msg:
                 /байт/.test(msg)?'Длина ответа':'Канал занят';
             this.errors[key]=err;
+            if(fast && err==='NRC 21') delay=1000;
+            if(fast && this.onBreak) this.onBreak(u);
             delete this.data[k];
             if (k==='F150' && this.todo[0]===u) this.todo.shift();
             this.due[key]=/NRC (11|12|31|33)|Длина ответа|Формат/.test(err)?Infinity:Date.now()+10000;
@@ -224,7 +327,7 @@ class Reader {
                 this.due.DC05=this.due[key];
             }
         } finally {
-            this.next=Date.now()+180;
+            this.next=Date.now()+delay;
             this.busy='';
         }
     }
@@ -234,8 +337,16 @@ class Reader {
         if (out.reason) return out;
         ['speed','raw'].forEach(k=>{ if(validTime(this[k],now,1200)) out[k]=this[k].value; });
         Object.keys(life).forEach(k=>{
-            if (validTime(this.data[k],now,life[k])) Object.assign(out,this.data[k].value);
+            if (validTime(this.data[k],now,this.fast?800:life[k])) {
+                Object.assign(out,this.data[k].value);
+                if(owner[k]==='DSC') out[k+'At']=this.data[k].at;
+            }
         });
+        if(this.page===OFFROAD && validTime(this.mode,now,2800)) {
+            out.modeAt=this.mode.at;
+            out.modeCode=this.mode.code;
+            out.dscMode=modeNames[this.mode.code] || null;
+        }
         if (out.height) {
             const paired=out.valid && Math.abs(this.data.DC06.at-this.data.DC05.at)<=2500;
             out.height=out.height.map((v,i)=>paired && out.valid[i]?v:null);
@@ -243,4 +354,4 @@ class Reader {
         return out;
     }
 }
-module.exports={Reader,units,profiles,request,parse};
+module.exports={Reader,units,profiles,request,parse,OFFROAD};

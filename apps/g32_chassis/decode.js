@@ -1,9 +1,9 @@
 'use strict';
 
-// EdiabasX SGBD: HSR_G11 / VDP_G11, RES_0x<DID>_D.
+// EdiabasX SGBD: HSR_G11 / VDP_G11 / DSC_G11, RES_0x<DID>_D.
 // The caller checks ECU variant, response SID and echoed DID. Payload starts
 // AFTER 62 xx xx. Do not try another layout or reuse values on a mismatch.
-const SIZE = { DB33: 11, DC05: 16, DC06: 8, D7A4: 28, DC75: 56 };
+const SIZE = { DB33: 11, DC05: 16, DC06: 8, D7A4: 28, DC75: 56, DBE4: 19, DC6D: 3, DC6E: 3 };
 const WHEELS = [0, 1, 2, 3]; // VL, VR, HL, HR
 
 // Deliberately wide display sanity limits, not BMW fault or service thresholds.
@@ -23,6 +23,26 @@ function decode(did, payload) {
         throw new Error(did + ' · ожидалось байт: ' + SIZE[did]);
     }
     switch (did) {
+    case 'DBE4': {
+        // DSC_G11: 5 signed speeds, 5 direction flags, 4 signal qualities.
+        // All four corners belong to one response. Never fill gaps from another frame.
+        const speedCounts = [0,1,2,3,4].map(i => payload.readInt16BE(i * 2));
+        const speed = i => within(speedCounts[i] / 100, -320, 320);
+        const wheelQuality = WHEELS.map(i => within(payload[15 + i], 0, 100));
+        const direction = [0,1,2,3,4].map(i => within(payload[10 + i], 0, 2));
+        const wheels = WHEELS.map(i => wheelQuality[i] > 50 ? speed(i) : null);
+        const spread = wheels.every(Number.isFinite) ?
+            Math.round((Math.max(...wheels) - Math.min(...wheels)) * 100) / 100 : null;
+        return { wheels, wheelQuality, direction, reference: speed(4), speedCounts, spread };
+    }
+    case 'DC6D':
+    case 'DC6E': {
+        // Availability, NOT an intervention flag or the selected DSC mode.
+        const asc = did === 'DC6D';
+        const states = ['Недоступна','Доступна',asc ? 'Резерв' : null,'Допуск выше',asc ? 'Резерв +' : null];
+        const name = asc ? 'asc' : 'fdr';
+        return { [name+'State']: states[payload[0]] || null, [name+'Bytes']: Array.from(payload) };
+    }
     case 'DB33':
         // TAB_LENKWINKEL_ISTWERT_GUELTIGKEIT_NR applies only to actual.
         // Remaining six bytes are reference positions, not additional angles.
