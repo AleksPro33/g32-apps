@@ -120,7 +120,7 @@ function shell(cv, hits, tabIndex, accent, fiber) {
         x += tw + 8;
     }
     cv.text('G32 COMFORT', 1488, 30, 16, C.champagne, R);
-    cv.text('1.0.0', 1560, 30, 16, '#6c8099', R);
+    cv.text('1.0.1', 1560, 30, 16, '#6c8099', R);
     cv.gradientRect(0, 504, 1600, 13, [[0, alpha(acc, 0)], [1, alpha(acc, 0.18)]]);
     cv.rampRect(0, 517, 1600, 3, 0, fiber || ['#0c40a8', acc, C.emerald]);
 }
@@ -311,14 +311,14 @@ function renderClimate(cv, snap, state, phase, hits) {
     const pHeat = rowLevel(rows[3]), pVent = rowLevel(rows[4]);
     const rlHeat = rowLevel(rearRows[0]), rrHeat = rowLevel(rearRows[1]);
 
-    // Symmetrical frontal LZFF seats (200x382 scaled to 132x252)
-    assets.drawSeatFront(cv, 0, 560, 58, 132, 252);
-    drawClimateOverlay(cv, 560, 58, 132, 252, dHeat || 0, dVent || 0, phase);
-    hit(hits, 'seat-0', 548, 58, 156, 265);
+    // Symmetrical frontal LZFF seats (larger hero scale: 185x305)
+    assets.drawSeatFront(cv, 0, 546, 56, 185, 305);
+    drawClimateOverlay(cv, 546, 56, 185, 305, dHeat || 0, dVent || 0, phase);
+    hit(hits, 'seat-0', 540, 56, 198, 310);
 
-    assets.drawSeatFront(cv, 1, 874, 58, 132, 252);
-    drawClimateOverlay(cv, 874, 58, 132, 252, pHeat || 0, pVent || 0, phase);
-    hit(hits, 'seat-1', 862, 58, 156, 265);
+    assets.drawSeatFront(cv, 1, 869, 56, 185, 305);
+    drawClimateOverlay(cv, 869, 56, 185, 305, pHeat || 0, pVent || 0, phase);
+    hit(hits, 'seat-1', 862, 56, 198, 310);
 
     const modes = (snap && snap.modes) || [];
     const sides = [
@@ -419,8 +419,8 @@ function renderSeats(cv, snap, hits) {
     }
     vline(cv, 512, 68, 416);
 
-    // Center: 3/4 LZFF Comfort Seat with crisp highlighted zone
-    assets.drawSeat34(cv, side, activeTile.icon, 566, 68, 280, 400);
+    // Center: 3/4 LZFF Comfort Seat with crisp highlighted zone (larger hero scale: 315x434)
+    assets.drawSeat34(cv, side, activeTile.icon, 572, 58, 315, 434);
 
     // Right: Driver/Passenger switch + large hold buttons
     vline(cv, 948, 68, 412);
@@ -499,12 +499,12 @@ function renderMassage(cv, snap, state, phase, hits) {
     const dM = massageState(rows[2], state, 0);
     const pM = massageState(rows[5], state, 1);
 
-    // Symmetrical frontal LZFF seats (200x382 scaled to 168x321)
-    assets.drawSeatFront(cv, 0, 548, 66, 168, 321);
-    drawMassageNodes(cv, 548, 66, 168, 321, 0, dM.level, phase, dM.prog - 1);
+    // Symmetrical frontal LZFF seats (larger hero scale: 236x389)
+    assets.drawSeatFront(cv, 0, 532, 74, 236, 389);
+    drawMassageNodes(cv, 532, 74, 236, 389, 0, dM.level, phase, dM.prog - 1);
 
-    assets.drawSeatFront(cv, 1, 840, 66, 168, 321);
-    drawMassageNodes(cv, 840, 66, 168, 321, 1, pM.level, phase, pM.prog - 1);
+    assets.drawSeatFront(cv, 1, 832, 74, 236, 389);
+    drawMassageNodes(cv, 832, 74, 236, 389, 1, pM.level, phase, pM.prog - 1);
 
     const sides = [
         { name: 'ВОДИТЕЛЬ', info: dM, ch: 2, x: 40 },
@@ -561,8 +561,8 @@ function renderMemory(cv, snap, hits) {
     const p = m && m.presets;
     const side = m ? m.index : 0;
 
-    // Center hero seat (3/4 LZFF)
-    assets.drawSeat34(cv, side, '', 632, 76, 260, 372);
+    // Center hero seat (3/4 LZFF, larger hero scale: 303x418)
+    assets.drawSeat34(cv, side, '', 627, 62, 303, 418);
 
     // Left: Memory M1-M3
     const lx = 42, lw = 510;
