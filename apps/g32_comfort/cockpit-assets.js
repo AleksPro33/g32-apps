@@ -162,4 +162,19 @@ function drawIcon(cv, name, active, cx, cy) {
     else if (cv.drawImage) cv.drawImage(img.data, img.w, img.h, x, y, img.w, img.h);
 }
 
-module.exports = { drawSeat34, drawSeatFront, drawIcon, SEAT34, SEATFRONT };
+function prewarm() {
+    getFront();
+    get34();
+    // Pre-composite frontal seats (Tab 0 & Tab 2), default 3/4 seat (LKV + plain), and all 8 icons
+    const dummy = { image: function() {} };
+    drawSeatFront(dummy, 0, 0, 0, 1, 1);
+    drawSeatFront(dummy, 1, 0, 0, 1, 1);
+    drawSeat34(dummy, 0, 'shoulder', 0, 0, 1, 1);
+    drawSeat34(dummy, 0, '', 0, 0, 1, 1);
+    for (let i = 0; i < ICON_KEYS.length; i++) {
+        drawIcon(dummy, ICON_KEYS[i], false, 0, 0);
+        drawIcon(dummy, ICON_KEYS[i], true, 0, 0);
+    }
+}
+
+module.exports = { drawSeat34, drawSeatFront, drawIcon, prewarm, SEAT34, SEATFRONT };

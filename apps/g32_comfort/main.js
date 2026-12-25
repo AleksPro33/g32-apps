@@ -7,18 +7,24 @@ const comfort=require('./comfort-probe');
 const {createReview,surface,menu}=require('./interface');
 const transferScreen=require('./transfer-screen');
 const cockpit=require('./cockpit-view');
+const cockpitAssets=require('./cockpit-assets');
 
 mgu.run({
     async start(ctx){
-        const ui=ctx.ui, monitor=create(ctx.signals,parking.time,ui.isVisible('MAIN'));
+        let dirty=true, last=0, loop, shown=ctx.ui.isVisible('MAIN');
+        const ui=ctx.ui, monitor=create(ctx.signals,parking.time,shown,()=>{
+            dirty=true;
+            if(loop&&shown)loop.kick();
+        });
+        // Pre-warm OP.IMAGE seat & icon buffers in background so Frame 1 renders in ~4 ms
+        setTimeout(()=>{try{cockpitAssets.prewarm();}catch(_){}},60);
         const backs=require('./rear-backrest').create(ctx.signals,parking.time);
         const storage={
             getItem:()=>ctx.settings.get('localDemoM1'),
             setItem:(key,value)=>ctx.settings.set('localDemoM1',value)
         };
         const bmw=createReview(), demo=createReview(Date.now,storage);
-        let model=bmw, page=0, dirty=true, last=0, loop;
-        let shown=ui.isVisible('MAIN');
+        let model=bmw, page=0;
         let wantManual=false, wantPresets=false;
         let serviceOpen=false, diagOpen=false;
         let panic=!ctx.onPanic, revision=0;

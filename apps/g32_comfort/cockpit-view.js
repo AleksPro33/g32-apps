@@ -101,26 +101,28 @@ function cockpitBtn(cv, hits, id, x, y, w, h, label, active, accent, opts) {
 
 function shell(cv, hits, tabIndex, accent, fiber) {
     const acc = accent || C.ice;
+    // Pure obsidian #02040a matches OP.IMAGE seat background pixel-for-pixel (zero box on GPU)
     cv.fillRect(0, 0, 1600, 520, C.bg);
-    cv.gradientRect(0, 48, 1600, 472, [[0, '#02040a'], [0.68, '#081326'], [1, '#02040a']]);
-    cv.fillRect(0, 0, 1600, 48, C.bg);
-    cv.line(0, 47, 1600, 47, 1, alpha('#8bd4ff', 0.10));
-    let x = 36;
-    for (let i = 0; i < TABS.length; i++) {
-        const up = TABS[i].toUpperCase();
-        const tw = Math.max(106, Math.round(cv.textWidth(up, 18, L)) + 40);
-        const on = i === tabIndex;
-        if (on) {
-            cv.gradientRect(x + 4, 8, tw - 8, 36, [[0, alpha(acc, 0)], [1, alpha(acc, 0.18)]]);
-            cv.roundRect(x + 12, 41, tw - 24, 5, 2, alpha(acc, 0.35));
-            cv.rampRect(x + 14, 42, tw - 28, 2.5, 1, [acc, C.emerald]);
+    if (!cv.chrome) {
+        // Standard / software layout: draw full Cockpit v2.0 top tab bar inside 1600x520
+        cv.line(0, 47, 1600, 47, 1, alpha('#8bd4ff', 0.10));
+        let x = 36;
+        for (let i = 0; i < TABS.length; i++) {
+            const up = TABS[i].toUpperCase();
+            const tw = Math.max(106, Math.round(cv.textWidth(up, 18, L)) + 40);
+            const on = i === tabIndex;
+            if (on) {
+                cv.gradientRect(x + 4, 8, tw - 8, 36, [[0, alpha(acc, 0)], [1, alpha(acc, 0.18)]]);
+                cv.roundRect(x + 12, 41, tw - 24, 5, 2, alpha(acc, 0.35));
+                cv.rampRect(x + 14, 42, tw - 28, 2.5, 1, [acc, C.emerald]);
+            }
+            cv.text(up, x + tw / 2, 30, 18, on ? C.white : '#6c8099', M);
+            hit(hits, 'page-' + i, x, 0, tw, 48);
+            x += tw + 8;
         }
-        cv.text(up, x + tw / 2, 30, 18, on ? C.white : '#6c8099', M);
-        hit(hits, 'page-' + i, x, 0, tw, 48);
-        x += tw + 8;
+        cv.text('G32 COMFORT', 1488, 30, 16, C.champagne, R);
+        cv.text('1.0.2', 1560, 30, 16, '#6c8099', R);
     }
-    cv.text('G32 COMFORT', 1488, 30, 16, C.champagne, R);
-    cv.text('1.0.1', 1560, 30, 16, '#6c8099', R);
     cv.gradientRect(0, 504, 1600, 13, [[0, alpha(acc, 0)], [1, alpha(acc, 0.18)]]);
     cv.rampRect(0, 517, 1600, 3, 0, fiber || ['#0c40a8', acc, C.emerald]);
 }

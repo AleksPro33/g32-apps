@@ -109,9 +109,10 @@ function decode(f, value) {
     return result;
 }
 
-function create(signals, clock, visible) {
+function create(signals, clock, visible, onChange) {
     const now = clock || Date.now;
     let observer = null;
+    const notify = () => { if (onChange) onChange(); };
     let active = null, groups = [], rows = [], rear = [], history = [], start = 0;
     let mode = null, serial = 0, checking = false, summary = false, epoch = 0;
     function resetCheck(on) {
@@ -129,6 +130,7 @@ function create(signals, clock, visible) {
             row.previous = null;
             row.reason = row.missing ? 'Нет поля' : message;
         }
+        notify();
     }
     function sync(group) {
         const sub = group.sub;
@@ -166,6 +168,7 @@ function create(signals, clock, visible) {
             observer(row.field.name, data);
         row.data = data;
         row.time = t;
+        notify();
     }
     async function listen(group) {
         try {
@@ -182,7 +185,7 @@ function create(signals, clock, visible) {
                 handlers[MODE] = value => {
                     if (!group.alive) return;
                     sync(group);
-                    if (!group.offline && !(group.sub && group.sub.error)) mode = { at: now(), values: modes(value) };
+                    if (!group.offline && !(group.sub && group.sub.error)) { mode = { at: now(), values: modes(value) }; notify(); }
                 };
             }
             if (!Object.keys(handlers).length) return;
