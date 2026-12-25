@@ -161,14 +161,14 @@ function draw(cv,t,s,v,rows,actions) {
             field(1,isFast?'Интервал HSR  ·  медиана':'Шаг истории  ·  медиана',fmt(r.intervals,0,' мс'));
             field(2,'Наибольшая цель',fmt(r.maxTarget,3,'°'));
             const info=!isFast?'Нужен быстрый режим':!r.pairs?'Нет данных':r.stationary===r.pairs?'Только стоянка':
-                r.maxTarget<0.2?'Цель ниже 0,2°':'Нет полного перехода';
-            field(3,lag?'Отклик в '+time(lag.at):'Отклик HSR',
+                r.isolated?'Разрывы опроса':r.maxTarget<0.2?'Цель ниже 0,2°':'Нет полного перехода';
+            field(3,lag?(lag.lagSame?'Один кадр · ':'Отклик в ')+time(lag.at):'Отклик HSR',
                 lag?(lag.lagLow?lag.lagLow+'–'+lag.lagHigh:'до '+lag.lagHigh)+' мс':info,lag?aqua:gold);
         }
         action(16,295,'Источник',actions.select);
         action(328,265,'Назад',actions.review);
         const modes=isWheel && r.modes && r.modes.map(i=>['DSC ON','DSC OFF','Старт','','TRACTION'][i]).join(' / ');
-        const note=isFast && r.count?'Завершённых замеров задержки  '+r.events:modes||'Данные на момент открытия';
+        const note=isFast && r.count?'Оценок отклика  '+r.events+'    Разрывов HSR  '+r.gaps:modes||'Данные на момент открытия';
         label(!cv.own?'Выбор — источник, просмотр — назад':note,1552,bottom-30,22,muted,'right');
     } else if(page===3 && v.fast) {
         const run=v.run, now=v.elapsed, left=now-WINDOW;
@@ -176,7 +176,8 @@ function draw(cv,t,s,v,rows,actions) {
         const angle=(a,d)=>fmt(a,d,'°');
         const chart=(u,title,k,clr,dec,minimum,y)=>{
             const list=run.lines[u], points=list.filter(r=>r.end>=left && r.end<=now);
-            const recent=run.last[u], fresh=recent && now-recent.end<800;
+            const recent=run.last[u], age=recent?now-recent.end:Infinity;
+            const fresh=age<800, prior=!fresh && age<(u==='EPS'?3200:1250);
             const fields=u==='HSR'?['target',k]:[k];
             let max=minimum;
             for(const r of points) for(const key of fields) if(ok(r[key])) max=Math.max(max,Math.abs(r[key]));
@@ -186,7 +187,8 @@ function draw(cv,t,s,v,rows,actions) {
             const x0=138, x1=1076;
             panel(16,y,1084,half);
             label(title,40,y+36,23,clr,'left',true);
-            num(angle(fresh?recent[k]:null,dec),582,y+36,26,white,'right');
+            num(angle(fresh||prior?recent[k]:null,dec),582,y+36,26,prior?muted:white,'right');
+            if(prior) label(fmt(age/1000,1,' с назад'),u==='EPS'?636:914,y+36,18,muted,u==='EPS'?'left':'right');
             if(u==='HSR') label('Цель  '+angle(fresh?recent.target:null,2),636,y+36,22,gold);
             label('Пик  '+angle(run.peak[k],dec),1074,y+36,22,white,'right');
             for(const i of [-1,0,1]) {
@@ -219,16 +221,19 @@ function draw(cv,t,s,v,rows,actions) {
         label('Задержка HSR  ·  оценка',1140,94,25,white,'left',true);
         num(lag?(lag.low?lag.low+'–'+lag.high:'до '+lag.high)+' мс':'—',1140,151,38,aqua);
         label('От цели до факта  ·  порог ±0,2°',1140,185,21,muted);
-        label(lag?'Последний замер  ·  '+Math.floor((now-lag.end)/1000)+' с назад':
-            run.pending?'Ждём отклик':'Нет полного перехода',1140,217,20,muted);
+        label(lag?(run.same?'Один ответ HSR':'Последний замер')+'  ·  '+Math.floor((now-lag.end)/1000)+' с назад':
+            run.pending && now-run.pending.latest<=1500?'Ждём отклик':
+            run.gap || (run.last.HSR && now-run.last.HSR.end>1250)?'Разрыв опроса HSR':'Нет полного перехода',1140,217,20,muted);
         sep(1140,235,414);
         for(const [i,u] of ['EPS','HSR'].entries()) {
             const y=275+i*42, r=run.last[u];
             label('Интервал '+u,1140,y,22,muted);
-            label(errors[u]||errors[u==='HSR'?'DB33':'DB57']||fmt(r && now-r.end<800?run.period[u]:null,0,' мс'),1556,y,21,white,'right');
+            label(errors[u]||errors[u==='HSR'?'DB33':'DB57']||fmt(r && now-r.end<(u==='EPS'?3200:1250)?run.period[u]:null,0,' мс'),1556,y,21,white,'right');
         }
-        label('Окно графиков',1140,359,22,muted);
-        label('12 с',1556,359,22,white,'right');
+        const hsr=run.lines.HSR.filter(r=>r.end>=left && r.end<=now && ok(r.actual) && ok(r.target));
+        const span=hsr.length>2?hsr[hsr.length-1].end-hsr[0].end:0;
+        label('HSR за 12 с',1140,359,22,muted);
+        label(fmt(span>0 && now-hsr[hsr.length-1].end<1250?1000*(hsr.length-1)/span:null,2,' Гц'),1556,359,22,white,'right');
         label(v.hold?'Пауза':s.reason||v.storage,1140,bottom-104,22,gold);
         label(run.count+' зам.',1556,bottom-104,21,white,'right');
         action(16,310,v.hold?'Продолжить':'Пауза',actions.pause);

@@ -106,7 +106,7 @@ class Reader {
         if(ticket && ticket.cancel) ticket.cancel();
         this.pair=null;
         this.todo=[];
-        this.turn=0;
+        this.hsrBurst=0;
         this.data={};
         Object.keys(this.due).forEach(k=>{ if(!this.errors[k]) delete this.due[k]; });
         if(this.onBreak) this.onBreak();
@@ -235,11 +235,16 @@ class Reader {
             const units=['HSR','EPS'];
             const id=units.find(u=>!this.ids[u] && !(now<this.due[u]));
             if(id) return [id,'F150'];
-            for(let i=0;i<2;i++) {
-                const u=units[this.turn], k=profiles[u][2][0];
-                this.turn=1-this.turn;
-                if(this.ids[u]===profiles[u][1] && !(now<this.due[k])) return [u,k];
+            // Same serialized queue. Reserve one slot for EPS after three HSR
+            // reads, with at most one extra HSR while feedback is pending.
+            const ready=u=>this.ids[u]===profiles[u][1] && !(now<this.due[profiles[u][2][0]]);
+            const eps=ready('EPS');
+            const limit=this.waitingHSR && this.waitingHSR()?4:3;
+            if(ready('HSR') && (!eps || this.hsrBurst<limit)) {
+                this.hsrBurst=Math.min(4,this.hsrBurst+1);
+                return ['HSR','DB33'];
             }
+            if(eps) { this.hsrBurst=0; return ['EPS','DB57']; }
             return;
         }
         if (this.pair) return ['VDP','DC06'];

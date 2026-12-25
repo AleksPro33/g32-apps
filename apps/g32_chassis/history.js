@@ -36,6 +36,7 @@ function offroadSample(s) {
 }
 function steeringSample(s) {
     const row={at:s.at,unit:s.unit==='EPS'?'EPS':'HSR',cut:!!s.cut};
+    if(row.unit==='HSR' && s.lagSame===true) row.lagSame=true;
     for(const k of ['run','ms','readMs','speed'].concat(row.unit==='EPS'?
         ['pinion','quality']:['actual','target','lagLow','lagHigh'])) row[k]=number(s[k]);
     return row;

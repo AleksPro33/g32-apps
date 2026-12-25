@@ -52,6 +52,8 @@ function report(source,rows) {
         if(!finite(out.maxTarget) || Math.abs(r.target)>out.maxTarget) out.maxTarget=Math.abs(r.target);
     }
     if(fast) {
+        out.gaps=rear.slice(1).filter(r=>r.cut).length;
+        out.isolated=rear.length>1 && out.gaps===rear.length-1;
         // Count completed measurements only. Label the last with its actual
         // timestamp even if the latest live view no longer has a lag estimate.
         const events=pairs.filter(r=>!r.cut && finite(r.lagLow) && finite(r.lagHigh) &&

@@ -27,6 +27,7 @@ mgu.run({
             if(!u) pump.stop();
             if(v.run && !reader.hold) v.run.interrupt(u);
         };
+        reader.waitingHSR=()=>v.run && v.run.pending;
         reader.onSteer=row=>{
             v.run.add(row);
             if(!simulation() && settings.get('history')===true) {
