@@ -18,7 +18,7 @@ const valid = b => b && key(b.start) && elapsed(b.duration)>=0 && measured(b.km)
 
 // BMW gives local civil dates. Count calendar days, including today, even
 // across a change in UTC offset. Never parse a DD.MM.YYYY string as an ISO date.
-function totals(data,now,currency) {
+function totals(data,now,currency,live) {
     const local=new Date(now);
     const today=Date.UTC(local.getFullYear(),local.getMonth(),local.getDate());
     const day=86400000;
@@ -31,8 +31,17 @@ function totals(data,now,currency) {
             +k.slice(8,10)>23 || +k.slice(10,12)>59 || +k.slice(12)>59 || stamp>today) return Infinity;
         return (today-stamp)/day;
     }
-    const current=Number.isFinite(age(data.current)) ? [data.current] : [];
-    const seen=new Set(current.map(x=>x.start));
+    // board.record already checks freshness, units and period alignment. A
+    // saved row survives restarts and signal loss, but isn't a live reading.
+    const saved=Number.isFinite(age(data.current)) ? data.current : null;
+    const confirmed=!!(saved && valid(live) && live.hasBoard && !live.conflict &&
+        live.start===saved.start && elapsed(live.duration)>=elapsed(saved.duration) &&
+        (live.km>=saved.km || (live.precise!==saved.precise && Math.round(live.km)===Math.round(saved.km))));
+    // The screen can update before the next recorder tick. A missing average
+    // invalidates derived quantities immediately, even at the same distance.
+    const row=confirmed && !measured(live.avg)
+        ? Object.assign({},saved,{avg:null,litres:null,cost:null}) : saved;
+    const seen=new Set(row ? [row.start] : []);
     const done=[];
     for (let i=data.trips.length-1;i>=0;i--) {
         const x=data.trips[i];
@@ -40,20 +49,21 @@ function totals(data,now,currency) {
         seen.add(x.start);
         done.push(x);
     }
-    const all=current.concat(done);
+    const all=row ? [row].concat(done) : done;
     const recent=days=>all.filter(x=>age(x)<days);
     function sum(rows) {
         const add=field=>rows.reduce((n,x)=>n+x[field],0);
         const km=add('km');
         // An unknown reading is not zero. Never reprice a past trip or
         // combine costs from different currencies.
-        const fuel=rows.length && rows.every(x=>measured(x.litres));
+        const fuel=rows.length && rows.every(x=>measured(x.avg) && measured(x.litres));
         const paid=fuel && rows.every(x=>measured(x.cost) && x.currency===currency);
         const litres=fuel ? add('litres') : null;
         return {n:rows.length,km:rows.length ? km : null,litres,
             avg:fuel && km>0 ? litres*100/km : null,cost:paid ? add('cost') : null};
     }
-    return {current:sum(current),last:sum(done.slice(0,5)),today:sum(recent(1)),
+    return {current:sum(confirmed ? [row] : []),savedOnly:!!saved && !confirmed,
+        last:sum(done.slice(0,5)),today:sum(recent(1)),
         week:sum(recent(7)),month:sum(recent(30)),all:sum(all)};
 }
 
@@ -72,11 +82,11 @@ function update(row, b, x) {
     const retain = row && row.precise && !b.precise && Math.round(row.km)===b.km;
     const km = retain ? row.km : b.km;
     if (row && km<row.km && !(b.precise && !row.precise && Math.round(km)===row.km)) return v;
-    const avg = measured(b.avg) ? b.avg : row && km===row.km ? row.avg : null;
+    const avg = measured(b.avg) ? b.avg : null;
     const litres = km>0 && measured(avg) ? km*avg/100 : null;
     const price = x.price>0 && Number.isFinite(x.price) ? x.price : null;
     return Object.assign(v, {start:b.start, duration:b.duration, km, precise:!!(retain || b.precise),
-        speed:measured(b.speed) ? b.speed : row && km===row.km ? row.speed : null,
+        speed:measured(b.speed) ? b.speed : null,
         avg, litres, price, currency:x.currency, cost:litres!==null && price ? litres*price : null});
 }
 
@@ -116,7 +126,7 @@ class History {
         if (old && JSON.stringify(old)===JSON.stringify(this.current)) return false;
         this.dirty=true;
         return !old || old.start!==b.start || (!old.precise && this.current.precise) ||
-            (old.avg==null && this.current.avg!=null) || (old.km===0 && this.current.km>0) ||
+            ((old.avg==null)!==(this.current.avg==null)) || (old.km===0 && this.current.km>0) ||
             (old.tank0==null && this.current.tank0!=null);
     }
 }

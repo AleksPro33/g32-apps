@@ -25,8 +25,8 @@ const units = { press: null };
 const PRESS_UNITS = { 1: 'BAR', 2: 'KPA', 3: 'PSI' };
 const pressUnitOf = (x) => PRESS_UNITS[x] || (['BAR', 'KPA', 'PSI'].indexOf(x) >= 0 ? x : null);
 // boost: 0.01 bar or 1 kPa a step, 0.1 psi a step (issue #186); tyres: 0.1 bar / kPa / psi a step
-const boostK = () => (units.press === 'PSI' ? 0.1 / 14.5038 : 0.01);
-const tyreK = () => (units.press === 'PSI' ? 0.1 / 14.5038 : units.press === 'KPA' ? 0.001 : 0.1);
+const boostK = unit => (unit === 'PSI' ? 0.1 / 14.5038 : 0.01);
+const tyreK = unit => (unit === 'PSI' ? 0.1 / 14.5038 : unit === 'KPA' ? 0.001 : 0.1);
 const KOMBI = 'de.bmw.infotainment.KombiIF', FES = 'de.bmw.infotainment.drivingexcitement.FES', TPMS = 'de.bmw.infotainment.vehicle.TPMS';
 const VI = 'de.bmw.infrastructure.VehicleInformation', ENV = 'de.bmw.infrastructure.EnvironmentalInformation';
 const PEDAL = 'de.bmw.powertrain.AcceleratorPedal', PT = 'de.bmw.powertrain.Powertrain';
@@ -227,8 +227,10 @@ function carPick(it, store, now, limit) {
 }
 
 /** one value from the struct of a field: { n, u } / { n, raw, x } / { text } / { bad: true } */
-function value(it, src, v) {
+function value(it, src, v, demo) {
     if (!v || typeof v !== 'object') return { bad: true };
+    const pressureUnit = demo ? 'BAR' : pressUnitOf(units.press);
+    if ((it.k === tyreK || it.k === boostK) && !pressureUnit) return { bad: true };
     if (src.fn) {
         const decoded = src.fn(v);
         if (it.id === 'gear' && !decoded.bad && !/^(?:P|R|N|N or P|D|D?[1-8])$/.test(decoded.text)) return { bad: true };
@@ -250,7 +252,8 @@ function value(it, src, v) {
     if ((it.bad && it.bad.indexOf(raw) >= 0) || (it.max !== undefined && raw >= it.max)) return { bad: true };
     if (it.raw) return { n: raw, raw: true, x: !!it.x };
     if (it.s16 && raw >= 32768) raw -= 65536;
-    const n = raw * (it.k === undefined ? 1 : typeof it.k === 'function' ? it.k() : it.k) + (it.o || 0);
+    const n = raw * (it.k === undefined ? 1 : typeof it.k === 'function' ? it.k(pressureUnit) : it.k) + (it.o || 0);
+    if (!Number.isFinite(n) || (it.k === tyreK && (n < 0 || n >= 10 || (n === 0 && it.id.slice(0, 2) === 'pt')))) return { bad: true };
     if (it.lim && (n < it.lim[0] || n > it.lim[1])) return { bad: true };
     return { n, u: typeof it.u === 'function' ? it.u(v) : it.u };
 }
@@ -352,17 +355,16 @@ function demo(s, t, st) {
     ];
 }
 
-// CDS may remain silent for minutes while SOC is unchanged. Reuse its
-// existing proxy and leave the other fields (rpm, temperatures...) alone.
-function batteryReader(last, feed, log) {
-    const item = ITEMS.battery, key = item.i + ' ' + item.f;
+// Re-read only the requested field on the existing CDS proxy after a gap.
+function cdsReader(last, feed, log, item, interval) {
+    const key = item.i + ' ' + item.f;
     let pending = false, tried = null, reports = 6;
     function report(status) {
-        if (reports > 0) { reports--; log.info('CDS battery refresh ' + status); }
+        if (reports > 0) { reports--; log.info('CDS ' + item.id + ' refresh ' + status); }
     }
     return async function refresh(subs, now) {
         const previous = last[key];
-        const recent = t => t != null && now >= t && now - t < 30000;
+        const recent = t => t != null && now >= t && now - t < interval;
         if (!subs || pending || recent(tried) || (previous && recent(previous.t))) return;
         const sub = subs.find(s => s.iface === item.i);
         if (!sub || !sub.available || sub.error || !sub.proxy || !sub.proxy.getValue) return;
@@ -373,12 +375,14 @@ function batteryReader(last, feed, log) {
             // An event received during the request wins over the older read.
             if (!sub.available || sub.error || previous !== last[key]) return;
             const decoded = value(item, item, v);
-            if (decoded.bad) { report('invalid'); return; }
+            if (decoded.bad && (item !== ITEMS.oil || value(ITEMS.coolant, ITEMS.coolant, v).bad)) { report('invalid'); return; }
             feed(item.i, item.f, v, false);
-            report(decoded.n + '%');
+            report(item === ITEMS.battery ? decoded.n + '%' : 'ok');
         } catch (e) { report('failed'); }
         finally { pending = false; }
     };
 }
 
-module.exports = { batteryReader, GROUPS, ITEMS, POLL, sourcesOf, pick, carPick, fields, short, value, words, Flow, demo, units, pressUnitOf };
+const batteryReader = (last, feed, log) => cdsReader(last, feed, log, ITEMS.battery, 30000);
+const temperatureReader = (last, feed, log) => cdsReader(last, feed, log, ITEMS.oil, 10000);
+module.exports = { batteryReader, temperatureReader, GROUPS, ITEMS, POLL, sourcesOf, pick, carPick, fields, short, value, words, Flow, demo, units, pressUnitOf };

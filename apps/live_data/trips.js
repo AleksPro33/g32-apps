@@ -54,6 +54,7 @@ class Trips {
         this.days = {};
         if (s.days && typeof s.days === 'object') Object.keys(s.days).forEach((k) => { if (/^\d{4}-\d\d-\d\d$/.test(k)) this.days[k] = Object.assign(blank(), s.days[k]); });
         this.all = Object.assign(blank(), { since: null }, s.all && typeof s.all === 'object' ? s.all : {});
+        this.currency = s.currency || currency || 'RUB';
         this.price = isNum(s.price) ? Math.max(0, s.price) : PRICE;      // (none saved yet: the default)
         // v1 stored the foreign default without a currency. Keep historical records,
         // suppress ambiguous totals rather than trying to reprice old litres.
@@ -66,11 +67,13 @@ class Trips {
         }
         this.last = null;           // when the last sample came (not saved: after a restart nothing is counted over the gap)
         this.ver = 0;               // changes with every sample counted
+        this.setCurrency(currency || this.currency);
     }
 
     feed(now, x) {
         const on = x.running === 'running' || x.running === 'starting';
-        const v = isNum(x.speed) && x.speed > 0 ? x.speed : 0, moving = v > 2;
+        const knownSpeed = isNum(x.speed) && x.speed >= 0;
+        const v = knownSpeed ? x.speed : 0, moving = v > 2;
         let ended = null, started = false;
         // a trip whose last sign of life is END_MS old is over (the engine was off, or the head unit asleep)
         if (this.cur && now - this.cur.end > END_MS) ended = this.finish();
@@ -78,11 +81,19 @@ class Trips {
             this.last = now;
             if (!on && !moving) return { started, ended };
             this.cur = { start: now, end: now, km: 0, l: 0, lIdle: 0, driveMs: 0, idleMs: 0, noFuelMs: 0, vmax: 0,
-                odo0: num(x.odo), odo1: num(x.odo), tank0: num(x.tank), tank1: num(x.tank), src: {} };
+                odo0: num(x.odo), odo1: num(x.odo), tank0: num(x.tank), tank1: num(x.tank), src: {},
+                speedGap: !knownSpeed };
             this.ver++;
             return { started: true, ended };
         }
         const c = this.cur, dt = this.last === null ? 0 : now - this.last;
+        // A missing speed is not an observation of a stationary car. Keep
+        // the partial integral for the archive but flag it for live gauges.
+        if (!c.speedGap && ((!knownSpeed && x.running !== 'off') || dt > MAX_DT || dt < 0 ||
+            (this.last === null && now - c.end > MAX_DT))) {
+            c.speedGap = true;
+            this.ver++;
+        }
         this.last = now;
         if (on || moving) c.end = now;
         if (isNum(x.odo)) { if (c.odo0 === null) c.odo0 = x.odo; c.odo1 = x.odo; }
@@ -90,11 +101,11 @@ class Trips {
         if (dt <= 0 || dt > MAX_DT) return { started, ended };
         c.km += v * dt / 3600000;
         if (v > c.vmax) c.vmax = v;
-        if (moving) c.driveMs += dt; else if (on) c.idleMs += dt;
+        if (moving) c.driveMs += dt; else if (on && knownSpeed) c.idleMs += dt;
         if ((on || moving) && isNum(x.lph) && x.lph >= 0) {
             const l = x.lph * dt / 3600000;
             c.l += l;
-            if (!moving) c.lIdle += l;
+            if (!moving && knownSpeed) c.lIdle += l;
             if (x.src) c.src[x.src] = 1;
         } else if (on || moving) c.noFuelMs += dt;
         this.ver++;
@@ -110,6 +121,7 @@ class Trips {
             start: c.start, end: c.end, km: round(c.km, 3), l: round(c.l, 4), lIdle: round(c.lIdle, 4),
             driveMs: c.driveMs, idleMs: c.idleMs, noFuelMs: c.noFuelMs, vmax: round(c.vmax, 1),
             odo0: c.odo0, odo1: c.odo1, tank0: c.tank0, tank1: c.tank1, price: this.price || null, src: Object.keys(c.src || {}).join('+') || null,
+            currency: this.currency, speedGap: !!c.speedGap,
         };
         this.trips.push(tr);
         while (this.trips.length > KEEP) this.trips.shift();
@@ -123,9 +135,20 @@ class Trips {
     }
 
     setPrice(p) { this.price = isNum(p) && p > 0 ? round(p, 2) : 0; this.ver++; }
+    setCurrency(currency) {
+        if (!currency || currency === this.currency) return;
+        // Legacy individual entries used the active currency. Keep that
+        // identity on a switch. Mixed aggregate costs cannot be converted.
+        this.trips = this.trips.map(tr => tr.currency ? tr : Object.assign({}, tr, { currency: this.currency }));
+        [this.all].concat(Object.keys(this.days).map(k => this.days[k])).forEach(a => {
+            if (a.cost > 0 || a.lNp > 0) a.unknownCost = 1;
+        });
+        this.currency = currency;
+        this.setPrice(0);
+    }
     /** what a trip cost: its own price, else the price now; null without either */
     cost(tr) {
-        if (!hasFuel(tr) || tr.unknownCost) return null;
+        if (!hasFuel(tr) || tr.unknownCost || (tr.currency && tr.currency !== this.currency)) return null;
         const p = tr && (tr.price || this.price);
         return p ? tr.l * p : null;
     }
@@ -136,7 +159,10 @@ class Trips {
      */
     total(kind, now) {
         const out = blank(), days = { today: 1, week: 7, month: 30 }[kind], today = dayKey(now), from = days ? dayKey(now - (days - 1) * DAY) : null;
-        if (kind === 'last') this.trips.forEach((tr) => add(out, tr));
+        if (kind === 'last') this.trips.forEach((tr) => {
+            add(out, tr);
+            if (tr.currency && tr.currency !== this.currency) out.unknownCost++;
+        });
         else if (kind === 'all') SUMS.forEach((k) => { out[k] = this.all[k] || 0; });
         else Object.keys(this.days).forEach((d) => { if (d >= from && d <= today) SUMS.forEach((k) => { out[k] += this.days[d][k] || 0; }); });
         const c = this.cur;
@@ -150,7 +176,7 @@ class Trips {
     }
 
     toJSON() {
-        return { v: 2, price: this.price, cur: this.cur, trips: this.trips, days: this.days, all: this.all };
+        return { v: 2, currency: this.currency, price: this.price, cur: this.cur, trips: this.trips, days: this.days, all: this.all };
     }
 }
 

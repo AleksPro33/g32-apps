@@ -51,19 +51,25 @@ function sample(row, reply, now) {
     return Object.assign(r, { ok: 1, n: raw * row.k + row.o });
 }
 
-function due(r, now) {
+// A single expiry for the dashboard, engine overview and detailed list.
+function value(r, now) {
+    return r && r.ok && Number.isFinite(r.n) && Number.isFinite(r.t) &&
+        now >= r.t && now - r.t < 15000 ? r.n : null;
+}
+
+function due(r, now, period = 5000, retry = 15000) {
     if (!r) return true;
     // A rescan creates a new unit, allowing a fresh attempt at unsupported channels.
     if ([0x11, 0x12, 0x31, 0x33].indexOf(r.nrc) >= 0) return false;
-    return now < r.t || now - r.t >= (r.ok ? 5000 : 15000);
+    return now < r.t || now - r.t >= (r.ok ? period : retry);
 }
 
 function display(row, r, now, unitText) {
     if (!r) return { text: 'Ожидание', dim: true };
     if (r.nrc !== undefined) return { text: 'DDE · NRC ' + r.nrc.toString(16).toUpperCase(), dim: true };
     if (!r.ok) return { text: r.why, dim: true };
-    if (now < r.t || now - r.t >= 15000) return { text: 'Устарело', dim: true };
+    if (value(r, now) === null) return { text: 'Устарело', dim: true };
     return { text: unitText(r.n, row.u, row.decimals) };
 }
 
-module.exports = { matches, summary, sample, due, display };
+module.exports = { matches, summary, sample, due, value, display };

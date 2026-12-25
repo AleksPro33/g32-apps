@@ -10,10 +10,19 @@ try { assets = require('./cockpit-assets'); } catch (e) { assets = null; }
 
 const finite = Number.isFinite;
 const fmtDec = (n, d) => finite(n) ? n.toFixed(d).replace('.', ',') : '—';
+function readings(d) {
+    const units = d.displayUnits;
+    const label = u => ({bar:'бар',kPa:'кПа',km:'км',l:'л','l/100 km':'л/100 км'})[u] || u;
+    const unit = u => label(units ? units.unit(u) : u);
+    const num = (n,u) => units && finite(n) ? units.shown({n,u}).n : n;
+    const text = (n,u,decimals) => finite(n) ? fmtDec(num(n,u),decimals) + ' ' + unit(u) : '—';
+    return {unit,num,text};
+}
 const fmtSpace = n => finite(n) ? String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') : '—';
 
 // ==================== SCREEN 2: «СИГНАЛЫ 1/2» (3D G32 + TPMS + ONBOARD) ====================
 function drawSignalsHero(cv, t, G, d, onAll) {
+    const show = readings(d), pressure = show.unit('bar'), digits = pressure === 'бар' ? 1 : 0;
     const extra = cv.extra || 0;
     const carCx = 516, carCy = 278 + Math.round(extra * 0.42);
 
@@ -57,24 +66,24 @@ function drawSignalsHero(cv, t, G, d, onAll) {
         }
 
         // Eyebrow: wheel name · temp · target
-        const tempTxt = finite(v.t) ? ((v.t >= 0 ? '+' : '') + Math.round(v.t) + ' °C') : '';
-        const tgtTxt = finite(v.pt) ? ('ЦЕЛЬ ' + fmtDec(v.pt, 1)) : '';
+        const tempTxt = finite(v.t) ? ((show.num(v.t,'°C') >= 0 ? '+' : '') + show.text(v.t,'°C',0)) : '';
+        const tgtTxt = finite(v.pt) ? ('ЦЕЛЬ ' + fmtDec(show.num(v.pt,'bar'), digits)) : '';
         const eye = [c.name, tempTxt, tgtTxt].filter(Boolean).join(' · ');
         const textX = c.right ? c.tx : c.tx;
         const align = c.right ? 'left' : 'right';
         cv.text(eye, textX, c.ty - 32, 13, C.dim, { align, font: 'bold', spacing: 0.4, literal: true });
 
         // Big pressure numeral + unit
-        const pTxt = hasP ? fmtDec(v.p, 1) : '—';
+        const pTxt = hasP ? fmtDec(show.num(v.p,'bar'), digits) : '—';
         if (c.right) {
             cv.text(pTxt, textX, c.ty + 20, 56, hasP ? col : C.muted, { align: 'left', font: 'num', literal: true });
             if (hasP) {
                 const nw = cv.textWidth(pTxt, 56, { font: 'num', literal: true });
-                cv.text('бар', textX + nw + 8, c.ty + 18, 22, C.dim, { align: 'left', font: 'label', literal: true });
+                cv.text(pressure, textX + nw + 8, c.ty + 18, 22, C.dim, { align: 'left', font: 'label', literal: true });
             }
         } else {
-            const unitW = hasP ? cv.textWidth('бар', 22, { font: 'label', literal: true }) + 8 : 0;
-            if (hasP) cv.text('бар', textX, c.ty + 18, 22, C.dim, { align: 'right', font: 'label', literal: true });
+            const unitW = hasP ? cv.textWidth(pressure, 22, { font: 'label', literal: true }) + 8 : 0;
+            if (hasP) cv.text(pressure, textX, c.ty + 18, 22, C.dim, { align: 'right', font: 'label', literal: true });
             cv.text(pTxt, textX - unitW, c.ty + 20, 56, hasP ? col : C.muted, { align: 'right', font: 'num', literal: true });
         }
     });
@@ -92,14 +101,15 @@ function drawSignalsHero(cv, t, G, d, onAll) {
     K.hairline(cv, rx, ey + 14, rw, true);
 
     const batCol = !finite(d.battery) ? C.muted : d.battery >= 75 ? C.emerald : d.battery >= 50 ? C.gold : C.ruby;
-    const outTxt = finite(d.outside) ? ((d.outside > 0 ? '+' : '') + fmtDec(d.outside, 1) + ' °C') : '—';
+    const outTxt = (show.num(d.outside,'°C') > 0 ? '+' : '') + show.text(d.outside,'°C',1);
+    const distance = n => finite(n) ? fmtSpace(show.num(n,'km')) + ' ' + show.unit('km') : '—';
     const rows = [
         { label: 'ЗАРЯД АКБ 12 В (SOC)', val: finite(d.battery) ? (Math.round(d.battery) + ' %') : '—', col: batCol },
-        { label: 'ТОПЛИВО В БАКЕ', val: finite(d.tank) ? (fmtDec(d.tank, 0) + ' л') : '—', col: finite(d.tank) && d.tank < 12 ? C.amber : C.white },
-        { label: 'ЗАПАС ХОДА', val: finite(d.range) ? (fmtSpace(d.range) + ' км') : '—', col: finite(d.range) ? C.ice : C.muted },
+        { label: 'ТОПЛИВО В БАКЕ', val: show.text(d.tank,'l',show.unit('l') === 'л' ? 0 : 1), col: finite(d.tank) && d.tank < 12 ? C.amber : C.white },
+        { label: 'ЗАПАС ХОДА', val: distance(d.range), col: finite(d.range) ? C.ice : C.muted },
         { label: 'НАРУЖНАЯ ТЕМПЕРАТУРА', val: outTxt, col: finite(d.outside) ? C.ice : C.muted },
-        { label: 'СРЕДНИЙ РАСХОД · БК 1', val: finite(d.avg) ? (fmtDec(d.avg, 1) + ' л/100') : '—', col: finite(d.avg) ? C.champagne : C.muted },
-        { label: 'ПРОБЕГ', val: finite(d.odo) ? (fmtSpace(d.odo) + ' км') : '—', col: finite(d.odo) ? C.white : C.muted }
+        { label: 'РАСХОД БК 1 · ОЦЕНКА', val: show.text(d.avg,'l/100 km',1), col: finite(d.avg) ? C.champagne : C.muted },
+        { label: 'ПРОБЕГ', val: distance(d.odo), col: finite(d.odo) ? C.white : C.muted }
     ];
     const rowStep = 58;
     rows.forEach((r, i) => {
@@ -117,28 +127,30 @@ function drawEngineHero(cv, t, G, d, onDetails, onEnergy) {
     const extra = cv.extra || 0;
     const cy = 282 + Math.round(extra * 0.42);
 
-    // ==================== LEFT COLUMN: B57D30 · DDE + OBD-II ====================
+    // ==================== LEFT COLUMN: LIVE ENGINE AND GEARBOX DATA ====================
     const lx = 44, lw = 448;
     const ly = 104 + Math.round(extra * 0.12);
-    cv.text('B57D30 · DDE + OBD-II', lx, ly, 14, C.champagne, {
+    cv.text('ДВИГАТЕЛЬ И АКПП', lx, ly, 14, C.champagne, {
         font: 'bold', spacing: 0.8, literal: true
     });
     K.hairline(cv, lx, ly + 14, lw, false);
 
-    const oilCol = !finite(d.oil) ? C.muted : d.oil < 65 ? C.ice : d.oil <= 105 ? C.ice : d.oil <= 115 ? C.gold : C.ruby;
-    const voltCol = !finite(d.volt) ? C.muted : d.volt >= 13.0 ? C.emerald : d.volt >= 12.0 ? C.gold : C.ruby;
+    const source = key => key === 'OBD' ? ' · OBD-II' : key === 'CDS' ? ' · BMW CDS' : '';
+    const show = readings(d);
+    const temp = n => show.text(n,'°C',0);
     const leftRows = [
-        { label: 'МАСЛО · BMW CDS', val: finite(d.oil) ? (Math.round(d.oil) + ' °C') : '—', col: oilCol },
-        { label: 'ОХЛ. ЖИДКОСТЬ', val: finite(d.coolant) ? (Math.round(d.coolant) + ' °C') : '—', col: finite(d.coolant) ? C.white : C.muted },
-        { label: 'ОБОРОТЫ', val: finite(d.rpm) ? (fmtDec(d.rpm, 1) + ' об/мин') : '—', col: finite(d.rpm) ? C.white : C.muted },
-        { label: 'НАПРЯЖЕНИЕ DDE', val: finite(d.volt) ? (fmtDec(d.volt, 2) + ' V') : '—', col: voltCol },
-        { label: 'РАСХОД ВОЗДУХА', val: finite(d.maf) ? (fmtDec(d.maf, 2) + ' г/с') : '—', col: finite(d.maf) ? C.ice : C.muted }
+        { label: 'МАСЛО ДВС · BMW CDS', val: temp(d.oil), col: C.ice },
+        { label: 'МАСЛО АКПП · EGS', val: temp(d.atf), col: C.white },
+        { label: 'ОХЛ. ЖИДКОСТЬ' + source(d.coolantSource), val: temp(d.coolant), col: C.ice },
+        { label: 'ОБОРОТЫ' + source(d.rpmSource), val: finite(d.rpm) ? (fmtDec(d.rpm, 1) + ' об/мин') : '—', col: C.white },
+        { label: 'НАПРЯЖЕНИЕ DDE · OBD-II', val: finite(d.volt) ? (fmtDec(d.volt, 2) + ' В') : '—', col: C.white },
+        { label: 'РАСХОД ВОЗДУХА · OBD-II', val: finite(d.maf) ? (fmtDec(d.maf, 2) + ' г/с') : '—', col: C.ice }
     ];
     leftRows.forEach((r, i) => {
-        const y = ly + 56 + i * 62;
+        const y = ly + 46 + i * (51 + Math.round(extra * 0.08));
         cv.text(r.label, lx, y, 14, C.dim, { font: 'bold', spacing: 0.4, literal: true });
-        cv.text(r.val, lx + lw, y + 6, 30, r.col, { align: 'right', font: 'num', literal: true });
-        if (i < leftRows.length - 1) K.hairline(cv, lx, y + 24, lw, false);
+        cv.text(r.val, lx + lw, y + 6, 30, r.val === '—' ? C.muted : r.col, { align: 'right', font: 'num', literal: true });
+        if (i < leftRows.length - 1) K.hairline(cv, lx, y + 22, lw, false);
     });
 
     // Subtle navigation buttons below left column
@@ -157,7 +169,7 @@ function drawEngineHero(cv, t, G, d, onDetails, onEnergy) {
     const dpfCol = active ? C.amber : requested ? C.gold : d.regen === 'idle' ? C.emerald : C.muted;
     const dpfStatus = active ? 'Идёт регенерация'
         : requested ? 'Есть запрос на прожиг'
-        : d.regen === 'idle' ? 'Прожиг не требуется'
+        : d.regen === 'idle' ? 'Нет запроса на прожиг'
         : (d.matched ? 'Статус не определён' : 'Откройте «Блоки» · «Сканировать»');
 
     cv.text('САЖЕВЫЙ ФИЛЬТР · DPF', rx + rw - 16, ry, 14, C.champagne, {
@@ -190,8 +202,8 @@ function drawEngineHero(cv, t, G, d, onDetails, onEnergy) {
 
     const dpfRows = [
         { label: 'МАСЛЯНАЯ ЗОЛА', val: finite(d.ash) ? (fmtDec(d.ash, 2) + ' г') : '—', col: finite(d.ash) ? C.white : C.muted },
-        { label: 'ПОСЛЕ РЕГЕНЕРАЦИИ', val: finite(d.sinceRegen) ? (fmtDec(d.sinceRegen, 1) + ' км') : '—', col: finite(d.sinceRegen) ? C.ice : C.muted },
-        { label: 'ТЕМП. ПЕРЕД DPF', val: finite(d.dpfTemp) ? (fmtDec(d.dpfTemp, 1) + ' °C') : '—', col: finite(d.dpfTemp) && d.dpfTemp >= 500 ? C.amber : (finite(d.dpfTemp) ? C.white : C.muted) }
+        { label: 'ПОСЛЕ РЕГЕНЕРАЦИИ', val: show.text(d.sinceRegen,'km',1), col: finite(d.sinceRegen) ? C.ice : C.muted },
+        { label: 'ТЕМП. ПЕРЕД DPF', val: show.text(d.dpfTemp,'°C',1), col: finite(d.dpfTemp) && d.dpfTemp >= 500 ? C.amber : (finite(d.dpfTemp) ? C.white : C.muted) }
     ];
     dpfRows.forEach((r, i) => {
         const y = ry + 190 + i * 66;

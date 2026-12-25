@@ -3,7 +3,7 @@
 // BMW Munich Cockpit Concept v2.0 — Hero ALPINA Gauges Dashboard for «Параметры».
 // Matches Designer mockup 02-params-01-gauges.png with 100% real vehicle telemetry (ZERO fake values).
 // Left dial: RPM (0–6000). Right dial: Oil temp (0–150 °C). Center: Gear + 3D B57 cutaway.
-// Bottom strip: Coolant, 12 V Battery SoC (%), DPF Soot (g).
+// Bottom strip: coolant, transmission oil, 12 V battery SoC and DPF soot.
 const K = require('./cockpit');
 const C = K.C;
 let assets = null;
@@ -61,50 +61,40 @@ function draw(cv, t, G, d) {
 
     // ==================== LEFT ALPINA DIAL: RPM ====================
     const hasRpm = finite(d.rpm);
-    const rpmStatus = !hasRpm ? 'ОЖИДАНИЕ ДАННЫХ'
-        : d.rpm >= 4500 ? 'ПОВЫШЕННЫЕ ОБОРОТЫ'
-        : d.rpm >= 1100 ? 'НОРМАЛЬНЫЙ РЕЖИМ'
-        : d.rpm > 0 ? 'ХОЛОСТОЙ ХОД'
-        : 'ДВИГАТЕЛЬ ВЫКЛ.';
-    const rpmCol = !hasRpm ? C.muted : d.rpm >= 4500 ? C.ruby : C.emerald;
+    const source = key => key === 'OBD' ? 'OBD-II' : key === 'CDS' ? 'BMW CDS' : '';
 
     K.radialDial(cv, 260, cy, dialR, {
         min: 0, max: 6000, value: hasRpm ? d.rpm : null,
         majors: 6, minors: 1,
         labels: ['0', '1', '2', '3', '4', '5', '6'],
-        redFrom: 4800,
-        rimColor: hasRpm && d.rpm >= 4500 ? C.ruby : C.ice,
+        rimColor: C.ice,
         subtitle: 'ALPINA · B57',
         valueText: hasRpm ? fmtSpace(d.rpm) : '—',
         valueSize: hasRpm && d.rpm >= 1000 ? 44 : 46,
         valueColor: hasRpm ? C.white : C.muted,
         unit: 'ОБ/МИН',
-        status: rpmStatus,
-        statusColor: rpmCol
+        status: hasRpm ? source(d.rpmSource) : 'ОЖИДАНИЕ ДАННЫХ',
+        statusColor: hasRpm ? C.ice : C.muted
     });
 
     // ==================== RIGHT ALPINA DIAL: OIL TEMP ====================
     const hasOil = finite(d.oil);
-    const oilStatus = !hasOil ? 'ОЖИДАНИЕ ДАННЫХ'
-        : d.oil < 65 ? 'ПРОГРЕВ'
-        : d.oil <= 105 ? 'РАБОЧАЯ ТЕМПЕРАТУРА'
-        : d.oil <= 115 ? 'ВЫСОКАЯ ТЕМПЕРАТУРА'
-        : 'ПЕРЕГРЕВ';
-    const oilCol = !hasOil ? C.muted : d.oil < 65 ? C.ice : d.oil <= 105 ? C.emerald : d.oil <= 115 ? C.gold : C.ruby;
+    const fahrenheit = d.displayUnits && d.displayUnits.unit('°C') === '°F';
+    const temp = n => Math.round(fahrenheit ? n * 1.8 + 32 : n);
+    const unit = fahrenheit ? '°F' : '°C';
 
     K.radialDial(cv, 1340, cy, dialR, {
-        min: 0, max: 150, value: hasOil ? d.oil : null,
+        min: 0, max: 150, value: hasOil && d.oil >= 0 && d.oil <= 150 ? d.oil : null,
         majors: 6, minors: 1,
-        labels: ['0', '25', '50', '75', '100', '125', '150'],
-        redFrom: 120,
-        rimColor: hasOil ? oilCol : C.emerald,
-        subtitle: 'BMW CDS · B57',
-        valueText: hasOil ? (Math.round(d.oil) + '°') : '—',
+        labels: [0,25,50,75,100,125,150].map(n => String(temp(n))),
+        rimColor: C.emerald,
+        subtitle: 'МАСЛО ДВС · B57',
+        valueText: hasOil ? String(temp(d.oil)) : '—',
         valueSize: 48,
         valueColor: hasOil ? C.white : C.muted,
-        unit: 'МАСЛО ДВС',
-        status: oilStatus,
-        statusColor: oilCol
+        unit,
+        status: hasOil ? 'BMW CDS' : 'ОЖИДАНИЕ ДАННЫХ',
+        statusColor: hasOil ? C.emerald : C.muted
     });
 
     // ==================== CENTER: GEAR + 3D B57 CUTAWAY ====================
@@ -112,7 +102,7 @@ function draw(cv, t, G, d) {
     cv.text('ТРАНСМИССИЯ ZF 8HP · XDRIVE', 800, topY, 15, C.champagne, {
         align: 'center', font: 'bold', spacing: 1.4, literal: true
     });
-    const gearText = d.gear || '—';
+    const gearText = d.gear === 'N or P' ? 'N / P' : d.gear || '—';
     cv.text(gearText, 800, d.gear ? (topY + 94) : (topY + 76), d.gear ? 90 : 56, d.gear ? C.white : C.muted, {
         align: 'center', font: 'bold', literal: true
     });
@@ -121,21 +111,22 @@ function draw(cv, t, G, d) {
     const engCy = topY + 226;
     if (assets) assets.drawEngineSmall(cv, 800, engCy);
 
-    // ==================== BOTTOM 3-COLUMN FRAMELESS STRIP ====================
+    // ==================== BOTTOM 4-COLUMN FRAMELESS STRIP ====================
     const stripY = 442 + Math.round(extra * 0.72);
-    const coolCol = !finite(d.coolant) ? C.muted : d.coolant < 65 ? C.ice : d.coolant <= 105 ? C.ice : d.coolant <= 112 ? C.gold : C.ruby;
+    const coolantSource = finite(d.coolant) && source(d.coolantSource);
     const batCol = !finite(d.battery) ? C.muted : d.battery >= 75 ? C.emerald : d.battery >= 50 ? C.gold : C.ruby;
     const sootCol = !finite(d.soot) ? C.muted : d.regen === 'active' ? C.amber : d.regen === 'requested' ? C.gold : C.champagne;
     const regenTag = d.regen === 'active' ? ' · ПРОЖИГ' : d.regen === 'requested' ? ' · ЗАПРОС' : '';
 
     const items = [
-        { label: 'ОХЛ. ЖИДКОСТЬ', val: finite(d.coolant) ? (Math.round(d.coolant) + ' °C') : '—', color: coolCol },
+        { label: coolantSource ? 'ОЖ · ' + coolantSource : 'ОХЛ. ЖИДКОСТЬ', val: finite(d.coolant) ? (temp(d.coolant) + ' ' + unit) : '—', color: finite(d.coolant) ? C.ice : C.muted },
+        { label: 'МАСЛО АКПП · EGS', val: finite(d.atf) ? (temp(d.atf) + ' ' + unit) : '—', color: finite(d.atf) ? C.white : C.muted },
         { label: 'АКБ 12 В · SOC', val: finite(d.battery) ? (Math.round(d.battery) + ' %') : '—', color: batCol },
         { label: 'САЖА DPF' + regenTag, val: finite(d.soot) ? (fmtDec(d.soot, 1) + ' г') : '—', color: sootCol }
     ];
     items.forEach((it, i) => {
-        const ix = 590 + i * 210;
-        if (i) K.vline(cv, ix - 105, stripY - 12, 54);
+        const ix = 500 + i * 200;
+        if (i) K.vline(cv, ix - 100, stripY - 12, 54);
         cv.text(it.label, ix, stripY, 13, C.dim, { align: 'center', font: 'bold', spacing: 0.7, literal: true });
         cv.text(it.val, ix, stripY + 38, 32, it.color, { align: 'center', font: 'num', literal: true });
     });

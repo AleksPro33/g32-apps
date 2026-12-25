@@ -5,21 +5,23 @@ const sootRow = B57.summary([]).find(r => r.key === '44BE');
 // Same B57 profile and state priority as apps/dpf. Only the mode bit proves activity.
 const modeRow = {key:'467E', e:{id:0x467E}, bytes:4, k:1, o:0};
 const requestRow = {key:'44BB', e:{id:0x44BB}, bytes:1, k:1, o:0};
-const fresh = (r, now, ms) => r && r.ok && now >= r.t && now - r.t < ms ? r.n : null;
+const ddeRows = [sootRow, modeRow, requestRow];
+const MODE_MS = 5000;
 function regeneration(data, now) {
-    const mode = fresh(data[modeRow.key], now, 20000);
+    const mode = B57.value(data[modeRow.key], now);
     if (mode === null) return null;
     if (mode & 2) return 'active';
-    const request = fresh(data[requestRow.key], now, 20000);
+    const request = B57.value(data[requestRow.key], now);
     return request === null || request > 6 ? null : request >= 4 ? 'requested' : 'idle';
 }
 
 function create(B1 = require('./kit/gszfb1')) {
-    let egs, dde, pending, atf, nextAt, did, first, moved;
+    let egs, dde, pending, atf, nextAt, did, first, moved, cursor;
     function reset() {
         egs = dde = pending = atf = first = null;
         moved = false;
         nextAt = 0;
+        cursor = 0;
         did = 0x6000;
     }
     reset();
@@ -28,7 +30,10 @@ function create(B1 = require('./kit/gszfb1')) {
         const engine = units.find(B57.matches);
         if (box !== egs || engine !== dde) {
             if (box !== egs) reset();
-            else if (pending && pending.addr === 0x12) pending = null;
+            else {
+                if (pending && pending.addr === 0x12) pending = null;
+                cursor = 0;
+            }
             egs = box;
             dde = engine;
         }
@@ -36,20 +41,29 @@ function create(B1 = require('./kit/gszfb1')) {
     function next(units, now) {
         sync(units);
         if (pending || !Number.isFinite(now)) return null;
-        if (egs && !egs.silent && did && now >= nextAt) {
-            nextAt = now + 10000;
-            pending = {addr: egs.addr, did};
-        } else if (dde && !dde.silent) {
-            const data = dde.b57 || {};
-            const mode = fresh(data[modeRow.key], now, 10000);
-            for (const row of [sootRow,modeRow,requestRow]) {
-                if (row === requestRow && (mode === null || (mode & 2))) continue;
-                const r = data[row.key], interval = row === sootRow ? 30000 : 10000;
-                if (r && now >= r.t && now - r.t < interval) continue;
-                if (!B57.due(r, now)) continue;
+        // Rotate after each dispatch. Even on a slow shared link a newly due EGS
+        // or soot read must not repeatedly jump ahead of the mode/request pair.
+        const slots = 1 + ddeRows.length;
+        for (let i = 0; i < slots; i++) {
+            const slot = (cursor + i) % slots;
+            if (slot === 0) {
+                if (!egs || egs.silent || !did || now < nextAt) continue;
+                nextAt = now + 10000;
+                pending = {addr: egs.addr, did};
+            } else {
+                if (!dde || dde.silent) continue;
+                const row = ddeRows[slot - 1], data = dde.b57 || {};
+                if (row === requestRow) {
+                    const r = data[modeRow.key], mode = B57.value(r, now);
+                    if (mode === null || (mode & 2) || now - r.t >= MODE_MS) continue;
+                }
+                // Preserve the longer retry delay for a failed soot read.
+                const soot = row === sootRow;
+                if (!B57.due(data[row.key], now, soot ? 10000 : MODE_MS, soot ? 30000 : 15000)) continue;
                 pending = {addr:dde.addr, did:row.e.id};
-                break;
             }
+            cursor = (slot + 1) % slots;
+            break;
         }
         return pending;
     }
@@ -60,12 +74,13 @@ function create(B1 = require('./kit/gszfb1')) {
         if (job.addr === 0x12) {
             // Share the result and unsupported-channel state with the B57 engine page.
             if (!dde.b57) dde.b57 = {};
-            const row = [sootRow, modeRow, requestRow].find(r=>r.e.id === job.did);
+            const row = ddeRows.find(r=>r.e.id === job.did);
             const result = B57.sample(row, reply, now);
             const previous = dde.b57[requestRow.key];
             if (row === modeRow && previous && previous.ok && (!result.ok || (result.n & 2)))
                 delete dde.b57[requestRow.key];
-            dde.b57[row.key] = result;
+            dde.b57[row.key] = row === requestRow && result.ok && result.n > 6
+                ? {t: now, why: 'Неизвестный код запроса'} : result;
             return;
         }
         const sample = B1.decode(did === 0x6000 ? '6000' : 'DA12', reply);
@@ -88,8 +103,8 @@ function create(B1 = require('./kit/gszfb1')) {
     function values(units, now) {
         sync(units);
         return {
-            atf: egs && !egs.silent ? fresh(atf, now, 20000) : null,
-            soot: dde && !dde.silent && dde.b57 ? fresh(dde.b57[sootRow.key], now, 60000) : null,
+            atf: egs && !egs.silent && atf && now >= atf.t && now - atf.t < 20000 ? atf.n : null,
+            soot: dde && !dde.silent && dde.b57 ? B57.value(dde.b57[sootRow.key], now) : null,
             regen: dde && !dde.silent && dde.b57 ? regeneration(dde.b57, now) : null,
         };
     }

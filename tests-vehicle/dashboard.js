@@ -42,6 +42,10 @@ hu.ui.text = hu.ui.selected = () => {};
 hu.ui.image = async (n,c) => { frame=c; };
 const dash = load('dashboard'), draw = dash.draw;
 dash.draw = (cv,t,g,d) => { last=d; return draw(cv,t,g,d); };
+const views = load('cockpit-views'), signals = views.drawSignalsHero, engine = views.drawEngineHero;
+let signalData, engineData;
+views.drawSignalsHero = (cv,t,g,d,more) => { signalData=d; return signals(cv,t,g,d,more); };
+views.drawEngineHero = (cv,t,g,d,more,energy) => { engineData=d; return engine(cv,t,g,d,more,energy); };
 async function tick(ms) {
     now+=ms;
     for (const [d,cb] of timers) if(d===100) cb();
@@ -67,6 +71,7 @@ function checkTyres() {
     const views = load('cockpit-views');
     views.drawSignalsHero(cv,{text:'#ffffff'},Object.assign({},G,{panel:noop}),snapshot('PSI'),noop);
     assert(!rows.some(r=>r.s==='Сверить с БК 1'));
+    assert(rows.some(r=>r.s.includes('БК 1') && r.s.includes('ОЦЕНКА')));
     const actual = rows.filter(r=>r.x<1000 && r.opts.font==='num');
     assert.deepStrictEqual(actual.map(r=>r.s),['2,4','2,4','2,6','2,0']);
     assert.deepStrictEqual(rows.filter(r=>r.s.includes('ЦЕЛЬ ')).map(r=>r.s.slice(r.s.indexOf('ЦЕЛЬ '))),
@@ -82,8 +87,39 @@ function checkTyres() {
         assert.strictEqual(tyre.pt,null);
     }
 }
+function checkTemperatures() {
+    const engine = load('cockpit-views').drawEngineHero;
+    const noop = () => {};
+    for (const extra of [0,49]) {
+        const rows = [];
+        const cv = {extra,roundRect:noop,strokeRoundRect:noop,quad:noop,fillRect:noop,
+            textWidth:()=>10,text:(s,x,y,size)=>rows.push({s,x,y,size})};
+        for (const [atf,expected] of [[-18,'-18 °C'],[0,'0 °C'],[86,'86 °C'],[null,'—'],[NaN,'—']]) {
+            const d = {atf,oil:116,rpm:950,rpmSource:'CDS',coolant:88,coolantSource:'OBD',regen:'idle'};
+            for (const render of [draw,engine]) {
+                rows.length=0;
+                render(cv,{}, {},d,noop,noop);
+                const label=rows.findIndex(r=>r.s==='МАСЛО АКПП · EGS');
+                assert(label>=0);
+                const value=rows[label+1];
+                assert.strictEqual(value.s,expected);
+                assert(value.size>=30 && value.y<504+extra);
+                assert(!rows.some(r=>/ПЕРЕГРЕВ|ХОЛОСТОЙ ХОД|Прожиг не требуется/.test(r.s)));
+                if (render===draw) {
+                    assert(rows.some(r=>r.s==='ОЖ · OBD-II'));
+                    assert.strictEqual(rows.filter(r=>r.y===value.y && r.size===value.size).length,4);
+                } else {
+                    assert(rows.some(r=>r.s==='ОБОРОТЫ · BMW CDS'));
+                    assert(rows.some(r=>r.s==='ОХЛ. ЖИДКОСТЬ · OBD-II'));
+                    assert(rows.some(r=>r.s==='Нет запроса на прожиг'));
+                }
+            }
+        }
+    }
+}
 async function run(){
     checkTyres();
+    checkTemperatures();
     const values={flow:{n:2},speed:{n:0},torque:{n:-10},rpm:{n:1200},pFL:{n:2.5},tank:{n:0}};
     const snapshot=()=>dash.snapshot(id=>values[id],{},null,'');
     assert.strictEqual(snapshot().instant,2);
@@ -123,12 +159,23 @@ async function run(){
     assert.deepStrictEqual(last.tyres.map(v=>[v.p,v.t]),[[2.5,14],[2.5,16],[2.7,12],[2.7,13]]);
     assert(last.tyres.every(v=>v.pt===null));
     save('dashboard');
+    const sameDashboard = frame;
     handlers.statusTyrePressure({actualValuePressureTyreFLH:24,actualValuePressureTyreFRH:24,actualValuePressureTyreRLH:20,actualValuePressureTyreRRH:26});
     handlers.statusTargetTyrePressure({targetPressureTyreFLH:25,targetPressureTyreFRH:25,targetPressureTyreRLH:27,targetPressureTyreRRH:27});
     handlers.statusTyreTemperature({actualValueTemperatureTyreFLH:45,actualValueTemperatureTyreFRH:45,actualValueTemperatureTyreRLH:44,actualValueTemperatureTyreRRH:44});
     await tick(200);
-    assert.deepStrictEqual(last.tyres.map(v=>[v.p,v.pt,v.t]),[[2.4,2.5,5],[2.4,2.5,5],[2,2.7,4],[2.6,2.7,4]]);
+    assert.strictEqual(frame,sameDashboard,'invisible wheel data must not repaint the gauges');
+    hu.display.onTab(2); await tick(100);
+    assert.deepStrictEqual(signalData.tyres.map(v=>[v.p,v.pt,v.t]),[[2.4,2.5,5],[2.4,2.5,5],[2,2.7,4],[2.6,2.7,4]]);
     save('tyres');
+    const sameWheels = frame;
+    handlers.statusEngineSpeed2({actualValueRPMEngineCrankshaft:4000});
+    await tick(100);
+    assert.strictEqual(frame,sameWheels,'invisible rpm must not repaint wheel data');
+    hu.display.onTab(3); await tick(100);
+    assert.deepStrictEqual([engineData.atf,engineData.rpm,engineData.rpmSource,engineData.coolantSource],[86,1000,'CDS','CDS']);
+    save('engine');
+    hu.display.onTab(0); await tick(100);
     async function refresh() {
         now+=10000;
         handlers.statusActualValueTorque2({actualValueTorqueCrankshaft:2470});
@@ -145,16 +192,18 @@ async function run(){
     assert.strictEqual(last.regen,'active');
     assert.strictEqual(reads.filter(r=>r[1]===0x44bb).length,2);
     save('active');
+    hu.display.onTab(2); await tick(100);
     handlers.statusNewCurrentUnitsStatusExt({unitOfMeasurementAirPressure:2});
     await tick(200);
-    assert(last.tyres.every(v=>v.p===null && v.pt===null));
+    assert(signalData.tyres.every(v=>v.p===null && v.pt===null));
     handlers.statusTyrePressure({actualValuePressureTyreFLH:2500,actualValuePressureTyreFRH:65535});
     handlers.statusTargetTyrePressure({targetPressureTyreFLH:2600,targetPressureTyreFRH:2500,targetPressureTyreRLH:65535,targetPressureTyreRRH:0});
     handlers.statusActualValueTorque2({actualValueTorqueCrankshaft:-1});
     await tick(200);
-    assert.strictEqual(last.tyres[0].p,2.5);
-    assert.strictEqual(last.tyres[1].p,null);
-    assert.deepStrictEqual(last.tyres.map(v=>v.pt),[2.6,2.5,null,null]);
+    assert.strictEqual(signalData.tyres[0].p,2.5);
+    assert.strictEqual(signalData.tyres[1].p,null);
+    assert.deepStrictEqual(signalData.tyres.map(v=>v.pt),[2.6,2.5,null,null]);
+    hu.display.onTab(0); await tick(100);
     assert.strictEqual(last.torque,null);
     assert.strictEqual(last.power,null);
     const count=reads.length;
