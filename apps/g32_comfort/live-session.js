@@ -5,10 +5,10 @@ const {catalog}=require('./capabilities');
 const {inspect}=require('./command-schema');
 
 // Session local to the current live control page. Discard all selections on exit.
-function create(signals,monitor,active,changed){
+function create(signals,monitor,active,changed,onLog){
     let job=null;
     const ctl=commands.create(signals,monitor,i=>!!job&&active(job.page)&&
-        (i>=6?(job.page===0||job.page===4):(i%3===2?2:0)===job.page));
+        (i>=6?(job.page===0||job.page===4):(i%3===2?2:0)===job.page),undefined,onLog);
     function close(){
         job=null;
         ctl.arm(null);

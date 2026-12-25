@@ -121,7 +121,7 @@ function shell(cv, hits, tabIndex, accent, fiber) {
             x += tw + 8;
         }
         cv.text('G32 COMFORT', 1488, 30, 16, C.champagne, R);
-        cv.text('1.0.2', 1560, 30, 16, '#6c8099', R);
+        cv.text('1.0.3', 1560, 30, 16, '#6c8099', R);
     }
     cv.gradientRect(0, 504, 1600, 13, [[0, alpha(acc, 0)], [1, alpha(acc, 0.18)]]);
     cv.rampRect(0, 517, 1600, 3, 0, fiber || ['#0c40a8', acc, C.emerald]);
@@ -359,14 +359,18 @@ function renderClimate(cv, snap, state, phase, hits) {
                 s.vent === n, n ? C.ice : C.dim, { size: n ? 24 : 17, disabled: !vOk });
         }
 
-        const hintTxt = (state && state.result) || (state && state.hints && state.hints[si]) || '';
+        const rc = state && typeof state.resultChannel === 'number' ? state.resultChannel : null;
+        const sideMatch = rc === null ? false : (si === 0 ? (rc === 0 || rc === 1) : (rc === 3 || rc === 4));
+        const hintTxt = (sideMatch && state && state.result) || (state && state.hints && state.hints[si]) || '';
         cv.text(hintTxt || 'Нажмите на кресло для регулировок', x + w / 2, 358, 15, hintTxt ? C.champagne : C.muted, M);
     }
 
     // Bottom glass strip: REAR ROW
     hairline(cv, 42, 396, 610, true);
     hairline(cv, 948, 396, 610, false);
-    cv.text('ЗАДНИЙ РЯД · ПОДОГРЕВ', 800, 402, 15, C.champagne, M);
+    const rearRc = state && typeof state.resultChannel === 'number' ? state.resultChannel : null;
+    const rearTxt = (rearRc === 6 || rearRc === 7) && state && state.result;
+    cv.text(rearTxt ? rearTxt.toUpperCase() : 'ЗАДНИЙ РЯД · ПОДОГРЕВ', 800, 402, 15, C.champagne, M);
 
     const rear = [
         { name: 'СЗАДИ СЛЕВА', level: rlHeat, ch: 6, x: 42 },
@@ -541,7 +545,9 @@ function renderMassage(cv, snap, state, phase, hits) {
                 BMW_PROGRAMS[pi].name.toUpperCase(), on, C.amethyst, { size: 15, disabled: !canPick });
         }
 
-        const hintTxt = (state && state.result) || (state && state.hints && state.hints[si]) || '';
+        const rc = state && typeof state.resultChannel === 'number' ? state.resultChannel : null;
+        const sideMatch = rc === null ? false : rc === s.ch;
+        const hintTxt = (sideMatch && state && state.result) || (state && state.hints && state.hints[si]) || '';
         if (hintTxt) cv.text(hintTxt, x + w / 2, 494, 14, C.champagne, M);
     }
 }

@@ -8,6 +8,7 @@ const {createReview,surface,menu}=require('./interface');
 const transferScreen=require('./transfer-screen');
 const cockpit=require('./cockpit-view');
 const cockpitAssets=require('./cockpit-assets');
+const cockpitRender=require('./cockpit-render');
 
 mgu.run({
     async start(ctx){
@@ -79,7 +80,8 @@ mgu.run({
         const liveSession=require('./live-session').create(ctx.signals,monitor,p=>
             model===bmw&&shown&&!panic&&ui.hasFocus&&ui.hasFocus('MAIN')&&ui.isVisible('MAIN')&&
             !serviceOpen&&!diagOpen&&!transferOpen&&!capabilitiesOpen&&
-            (page===p&&(p===0||p===2)),()=>{dirty=true;if(loop&&shown)loop.kick();});
+            (page===p&&(p===0||p===2)),()=>{dirty=true;if(loop&&shown)loop.kick();},
+            msg=>{if(ctx.log&&ctx.log.warn)ctx.log.warn(msg);});
 
         function ensureManual(){
             if(model!==bmw||page!==1||!shown||panic||serviceOpen||diagOpen)return;
@@ -400,6 +402,7 @@ mgu.run({
             const state=(live&&(page===0||page===2))?liveSession.view(snap):null;
 
             if(useCockpit){
+                cockpitRender.prepare(ctx.display);
                 r.clear('#02040a');
                 const phase=(time%2400)/2400;
                 const result=cockpit.render(r,page,snap,state,{phase:phase,serviceOpen:serviceOpen});

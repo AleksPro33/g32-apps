@@ -30,8 +30,8 @@ function encode(index, level) {
 }
 
 function key(i){return i===2?'seatMassageFL':i===5?'seatMassageFR':FIELD;}
-function create(signals, source, safe, clock=time) {
-    let pending=null, result='', inFlight=false, profile=null;
+function create(signals, source, safe, clock=time, onLog=null) {
+    let pending=null, result='', resultChannel=null, inFlight=false, profile=null;
     const proxy=i=>FIELDS[i].pos?source.massageProxy():source.climateProxy();
     const fresh=r=>r&&!r.stale&&r.data&&Number.isInteger(r.seq)&&Number.isInteger(r.age)&&r.age>=0&&r.age<FRESH_SECONDS;
     let rights={};
@@ -87,39 +87,53 @@ function create(signals, source, safe, clock=time) {
     function request(index,level,program) {
         if(pending||inFlight||!valid(level)||!ALL.includes(index))return false;
         const snap=expand(source.snapshot()),why=reason(index,snap,true);
-        if(why){result=why;return false;}
+        if(why){result=why;resultChannel=index;return false;}
         const row=snap.rows[index],data=row.data;
         let payload;
         if(FIELDS[index].pos){
             const shape=profile[index];
             if(!shape.programs.includes(program))return false;
-            if(level===0&&data.active===false){result='Уже выключено';return false;}
-            if(level&&data.active===true&&data.program===program&&data.intensity===level){result='Уже установлено';return false;}
+            if(level===0&&data.active===false){result='Уже выключено';resultChannel=index;return false;}
+            if(level&&data.active===true&&data.program===program&&data.intensity===level){result='Уже установлено';resultChannel=index;return false;}
             // Structure requires a valid intensity and program even for INACTIVE.
             const intensity=level||data.intensity||data.reportedStrength||1;
             payload=Object.assign({},shape.idle,{[shape.on]:level?'MASSAGE_ACTIVE':'MASSAGE_INACTIVE',
                 [shape.strength]:'STUFE_'+intensity,[shape.program]:'PROGRAMM_'+program});
         }else{
-            if(data.level===level){result='Уже установлено';return false;}
+            if(data.level===level){result='Уже установлено';resultChannel=index;return false;}
             payload=encode(index,level);
         }
         const peer=snap.rows[index===2?5:2];
         const p=pending={index,level,program,other:peer.data&&peer.data.raw,proxy:proxy(index),seq:row.seq,raw:data.raw,epoch:snap.epoch,at:clock(),
             accepted:false,before:snap.rows.map(r=>r.data&&r.data.level)};
         result='Ждём ответ BMW';
+        resultChannel=index;
         inFlight=true;
         // The kit serializes native operations. Recheck at actual dispatch,
         // including screen ownership, freshness and the original target state.
         const guarded={setValue(field,value,timeout){
             const now=expand(source.snapshot()),dt=clock()-p.at;
-            if(pending!==p||dt<0||dt>900||now.epoch!==p.epoch||reason(index,now,true)||proxy(index)!==p.proxy||
-                now.rows[index].data.raw!==p.raw||field!==key(index)||value!==payload||
-                (!FIELDS[index].pos&&checked(index).some(k=>now.rows[k].data&&now.rows[k].data.level!==p.before[k])))
-                throw Error('cancelled');
+            let cancelWhy='';
+            if(pending!==p)cancelWhy='superseded';
+            else if(dt<0||dt>900)cancelWhy='timeout dt='+dt;
+            else if(now.epoch!==p.epoch)cancelWhy='epoch changed';
+            else {
+                const rw=reason(index,now,true);
+                if(rw)cancelWhy='reason='+rw;
+                else if(proxy(index)!==p.proxy)cancelWhy='proxy changed';
+                else if(now.rows[index].data.raw!==p.raw)cancelWhy='raw changed';
+                else if(field!==key(index)||value!==payload)cancelWhy='payload mismatch';
+                else if(!FIELDS[index].pos&&checked(index).some(k=>now.rows[k].data&&now.rows[k].data.level!==p.before[k]))cancelWhy='peer changed';
+            }
+            if(cancelWhy)throw Error('cancelled: '+cancelWhy);
             p.seq=now.rows[index].seq;
             return p.proxy.setValue(field,value,timeout);
         }};
-        const fail=()=>{inFlight=false;if(pending===p)finish('Ошибка запроса BMW');};
+        const fail=err=>{
+            inFlight=false;
+            if(onLog)try{onLog('climate set fail ch='+p.index+' lvl='+p.level+': '+(err&&(err.message||err.code)||String(err)));}catch(_){}
+            if(pending===p)finish('Ошибка запроса BMW');
+        };
         try {
             Promise.resolve(signals.set(guarded,key(index),payload,3000)).then(reply=>{
                 inFlight=false;
@@ -137,9 +151,9 @@ function create(signals, source, safe, clock=time) {
         check(snap);
         const reasons={};
         for(const i of ALL)reasons[i]=reason(i,snap);
-        return {result,pending,enabled:!!profile,reasons,allowed:pending||inFlight?[]:ALL.filter(i=>!reasons[i])};
+        return {result,resultChannel,pending,enabled:!!profile,reasons,allowed:pending||inFlight?[]:ALL.filter(i=>!reasons[i])};
     }
     return {request,view,cancel(){if(pending)finish('Проверка прервана');},
-        arm(schema){finish('');profile=schema;rights={};}};
+        arm(schema){finish('');resultChannel=null;profile=schema;rights={};}};
 }
 module.exports={create,encode,FIELD,CHANNELS,ALL,HEAT_AND_VENT};

@@ -143,6 +143,18 @@ function drawSeatFront(cv, side, x, y, w, h) {
     else if (cv.drawImage) cv.drawImage(img.data, img.w, img.h, x, y, dw, dh);
 }
 
+function scaleAlpha(src, factor) {
+    if (factor >= 0.999) return Buffer.from(src);
+    const out = Buffer.allocUnsafe(src.length);
+    for (let i = 0; i < src.length; i += 4) {
+        out[i] = src[i];
+        out[i + 1] = src[i + 1];
+        out[i + 2] = src[i + 2];
+        out[i + 3] = Math.round(src[i + 3] * factor);
+    }
+    return out;
+}
+
 const ICON_KEYS = ['headrest', 'shoulder', 'backrest', 'bolsters', 'position', 'height', 'tilt', 'length'];
 function drawIcon(cv, name, active, cx, cy) {
     const idx = ICON_KEYS.indexOf(name);
@@ -152,8 +164,8 @@ function drawIcon(cv, name, active, cx, cy) {
     if (!img) {
         const id = 9260 + idx * 2 + (active ? 1 : 0);
         const m = ICONS[name];
-        const bg = active ? [18, 43, 74] : [9, 16, 29];
-        const buf = compositeOpaque(getIcon(name), m.w, m.h, false, bg[0], bg[1], bg[2], '');
+        // Real alpha RGBA (premultiplied on upload to mgu-render/1) blends seamlessly over tile gradients
+        const buf = scaleAlpha(getIcon(name), active ? 1.0 : 0.78);
         setImage(id, m.w, m.h, buf);
         img = cache[key] = { id, w: m.w, h: m.h, data: buf };
     }
