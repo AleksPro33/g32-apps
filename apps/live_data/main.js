@@ -68,6 +68,7 @@ const SCR = require('./screens');
 const DASH = require('./dashboard');
 const K = require('./cockpit');
 const VIEWS = require('./cockpit-views');
+const cockpitRender = require('./cockpit-render');
 try { require('./cockpit-assets').prewarm(); } catch (e) {}
 const DashDiag = require('./dash-diag');
 const TRIPS = require('./trips');
@@ -1955,7 +1956,7 @@ mgu.run({
             return moved;
         });
         if (ctx.onLayout) ctx.onLayout(() => changed());
-        let glideUntil = 0;
+        let glideUntil = 0, imgAdapterLogged = false;
         async function render(force) {
             // Let moving instruments settle. Idle screens still refresh freshness, peaks and traces.
             const pg0 = current();
@@ -1966,6 +1967,10 @@ mgu.run({
             drawn = version;
             gliding = false;
             const t = Object.assign({}, ctx.theme(), { bg: K.C.bg });
+            if (cockpitRender.prepare(ctx.display) && !imgAdapterLogged) {
+                imgAdapterLogged = true;
+                log.info('cockpit-render: MI_IMAGE adapter active');
+            }
             const cv = ctx.canvas(W, H).clear(t.bg);
             if (!!cv.own !== scrolls) {
                 // the kit runs the screen now, or no longer: lists scroll or are paged; the same list stays shown
