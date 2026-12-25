@@ -14,6 +14,53 @@ assert.strictEqual(S.carPick(gear, samples, 40, 5000).s.f, primary.f);
 assert.strictEqual(S.carPick(gear, samples, 5025, 5000).s.f, other.f);
 assert.strictEqual(S.carPick(gear, {[manual.i + ' ' + manual.f]:samples[manual.i + ' ' + manual.f]}, 40, 5000), null);
 assert(S.value(gear, primary, {statusGearSelectionDrive:'_9'}).bad);
+function checkProgrammes() {
+    const secure = S.sourcesOf(gear)[2], alt = {i:'de.bmw.infotainment.misc.MDrive', f:'dataDisplayGearbox'};
+    const store = {};
+    let loads = 0;
+    const reader = S.programmeReader(i => {
+        assert.strictEqual(i,secure.i);
+        loads++;
+        // Arbitrary fixture codes, not a hardcoded wire mapping.
+        return {fields:{dataDisplayGearboxSecure:{schema:{e:[{n:'dummy2',t:'Enum',e:{S_MINUS_PROGRAMM:201,M_MINUS_PROGRAMM:202}}]}}}};
+    });
+    const send = (s,v,t) => { store[s.i+' '+s.f]={v,t}; reader(store,s.i,s.f); };
+    const display = (text,t) => S.gearLabel({text},store,t,5000).text;
+    send(alt,{displayProgramGearbox:'S_MINUS_PROGRAMM'},1);
+    assert.strictEqual(display('D8',2),'S8');
+    send(secure,{dummy4:4,dummy2:202},3);
+    assert.strictEqual(display('D7',4),'M7');
+    assert.strictEqual(display('D8',5003),'D8');
+    assert.strictEqual(display('D8',2),'S8');
+    send(secure,{dummy4:'D',dummy2:201},5004);
+    for (let n=1;n<=8;n++) assert.strictEqual(display('D'+n,5005),'S'+n);
+    for (const pos of ['P','R','N','N or P','D9']) assert.strictEqual(display(pos,5005),pos);
+    send(secure,{dummy4:'D',dummy2:255},5006);
+    assert.strictEqual(display('D8',5007),'D8');
+    assert.strictEqual(loads,1);
+    send(secure,{dummy4:'D',dummy2:'S_MINUS_PROGRAMM'},5010);
+    send(primary,{statusGearSelectionDrive:'R'},5011);
+    send(primary,{statusGearSelectionDrive:'_1'},5012);
+    assert.strictEqual(display('D1',5013),'D1');
+    send(secure,{dummy4:'P',dummy2:'M_MINUS_PROGRAMM'},5014);
+    assert.strictEqual(display('D1',5015),'D1');
+    send(alt,{displayProgramGearbox:'S_MINUS_PROGRAMM'},5016);
+    assert.strictEqual(display('D1',5017),'D1');
+    send(secure,{dummy4:'D',dummy2:'M_MINUS_PROGRAMM'},5018);
+    assert.strictEqual(display('D1',5019),'M1');
+    send(secure,{dummy4:'D',dummy2:'DUNKELSCHALTUNG'},5020);
+    assert.strictEqual(display('D1',5021),'D1');
+    send(alt,{displayProgramGearbox:'M_MINUS_PROGRAMM'},9000);
+    assert.strictEqual(display('D2',10020),'M2');
+    assert.strictEqual(display('D2',14000),'D2');
+    const unavailable = S.programmeReader(() => { throw Error('missing schema'); });
+    const k = secure.i+' '+secure.f;
+    store[k]={t:15000,v:{dummy2:201,dummy4:4}};
+    unavailable(store,secure.i,secure.f);
+    assert.strictEqual(display('D8',15001),'D8');
+    assert.deepStrictEqual(S.gearLabel({bad:true},store,15001,5000),{bad:true});
+}
+checkProgrammes();
 for (const raw of [null, -1, 255, 256, NaN, 'error']) {
     assert(S.value(S.ITEMS.oil,S.ITEMS.oil,{temperatureEngineOilDrive:raw}).bad);
 }

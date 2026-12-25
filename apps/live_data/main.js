@@ -544,6 +544,7 @@ mgu.run({
         const GEAR_PROBE = { 'de.bmw.infotainment.displaydata.DisplayDataServer2 functionalLibraryData': 'gear',
             'de.bmw.infotainment.displaydataserver.DisplayDataServer functionalLibraryData': 'currentGear' };
         const gearSeen = {};
+        const recordProgram = SIG.programmeReader(i => ctx.signals.loadConfig(i), line => log.info(line));
         let gearLogs = 0;
         function sigFeed(i, f, v, demo) {
             if (!v || typeof v !== 'object') return;
@@ -558,6 +559,8 @@ mgu.run({
                 const gm = GEAR_PROBE[key];
                 if (gm && v[gm] !== gearSeen[key] && gearLogs < 60) { gearSeen[key] = v[gm]; gearLogs++; log.info('display gear: ' + SIG.short(i) + '.' + gm + ' = ' + JSON.stringify(v[gm]) + ' with ' + JSON.stringify({ speed: v.speed, rpm: v.rpm !== undefined ? v.rpm : v.pointerPositionRevolution })); }
                 sigLast[key] = { v, t }; sigAny = true;
+                if (f === 'dataDisplayGearboxSecure' || f === 'dataDisplayGearbox' || f === 'DataPowerTrain2' || f === 'statusGearboxDrive')
+                    recordProgram(sigLast, i, f);
                 if (ui.isVisible('MAIN') && !useDemo()) cadence.feed(f, t);
             }
             if (f === 'statusInjectionVolume') (demo ? demoFlow : flow).feed(v.injectionVolumeFuelEngine, t);
@@ -660,7 +663,9 @@ mgu.run({
             }
             const best = signalPick(it);
             if (best && !G32.fresh(best.x, Date.now(), G32.signalAge(it.id))) return { text: 'Устарело', dim: true, stale: true };
-            return best ? SIG.value(it, best.s, best.x.v, sigDemo()) : null;
+            if (!best) return null;
+            const result = SIG.value(it, best.s, best.x.v, sigDemo());
+            return it.id === 'gear' && !sigDemo() ? SIG.gearLabel(result, sigLast, Date.now(), G32.signalAge(it.id)) : result;
         }
         /** what a signal shows: { text, dim } */
         function sigText(it) {
@@ -688,7 +693,9 @@ mgu.run({
                 VehicleInfo: 'BMW VehicleInfo', Powertrain: 'BMW Powertrain', Environment: 'BMW Environment',
                 TPMS: 'Давление в шинах', Vehicle2: 'Данные авто', AcceleratorPedal: 'Педаль' }[key] || key;
             const note = it.q ? 'Масштаб? · ' : it.raw ? 'Код · ' : '';
-            return note + (details() ? key + '.' + s.f : label);
+            const gear = it.id === 'gear' && sigValue(it);
+            const suffix = gear && gear.programSource && gear.programSource !== key ? ' + ' + gear.programSource : '';
+            return note + (details() ? key + '.' + s.f : label) + suffix;
         };
         /** the Signals page's rows: group headings and the signals listed */
         function sigView() {

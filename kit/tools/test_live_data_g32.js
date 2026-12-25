@@ -9,7 +9,7 @@ const { decode } = require('../runtime/sgbd');
 const std = require('../../apps/live_data/std');
 const app = require('fs').readFileSync(require('path').join(__dirname, '../../apps/live_data/main.js'), 'utf8');
 
-assert.strictEqual(spec.version, '1.3.2');
+assert.strictEqual(spec.version, '1.3.3');
 assert.strictEqual(spec.settings.find((s) => s.key === 'demo').default, 'off');
 ['auto', 'off', null, undefined].forEach((value) => assert.strictEqual(P.demoEnabled(value), false));
 assert.strictEqual(P.demoEnabled('on'), true);
@@ -108,4 +108,4 @@ assert.strictEqual(withFuture.total('month', dec25).n, 2);
 assert.ok(/\['pFL', 'ptFL', 'boost'\]/.test(app), 'boost cleared on pressure unit change');
 assert.ok(/history\.save\(true\);\s*if \(tc\.ver !== tcSaved\) saveTrips\(\);/.test(app), 'trips saved on hide');
 assert.ok(/const gn = Math\.max\(1, Math\.ceil\(units\.length \/ CARDS\)\);/.test(app), 'units grid paginated');
-console.log('Live Data G32 1.3.2 OK');
+console.log('Live Data G32 ' + spec.version + ' OK');

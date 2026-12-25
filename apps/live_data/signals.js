@@ -30,6 +30,7 @@ const tyreK = unit => (unit === 'PSI' ? 0.1 / 14.5038 : unit === 'KPA' ? 0.001 :
 const KOMBI = 'de.bmw.infotainment.KombiIF', FES = 'de.bmw.infotainment.drivingexcitement.FES', TPMS = 'de.bmw.infotainment.vehicle.TPMS';
 const VI = 'de.bmw.infrastructure.VehicleInformation', ENV = 'de.bmw.infrastructure.EnvironmentalInformation';
 const PEDAL = 'de.bmw.powertrain.AcceleratorPedal', PT = 'de.bmw.powertrain.Powertrain';
+const MDRIVE = 'de.bmw.infotainment.misc.MDrive';
 // the cluster's own display data (what it and the head-up display show): its gear (#301)
 const DDS = 'de.bmw.infotainment.displaydataserver.DisplayDataServer', DDS2 = 'de.bmw.infotainment.displaydata.DisplayDataServer2';
 const STEER = 'de.bmw.chassis.SteeringAngle', VM = 'de.bmw.chassis.VehicleModel', DSC = 'de.bmw.chassis.VehicleStabilizationManagement';
@@ -63,6 +64,61 @@ function gearbox(v) {
     const gear = typeof g === 'number' ? (g >= 3 && g <= 12 ? g - 2 : null) : /^G\d+$/.test(String(g)) ? Number(String(g).slice(1)) : null;
     if (!stage) return { bad: true };
     return { text: stage + (stage === 'D' && gear ? gear : '') };
+}
+// Same fields as tools/bimmervision-recorder/files/vehicle-metadata.js.
+// The gearbox programme is independent of the FES driving experience switch.
+const secureKey = PT + ' dataDisplayGearboxSecure', backupKey = MDRIVE + ' dataDisplayGearbox';
+function programmeReader(loadConfig, report) {
+    const enums = {}, seen = {};
+    let remaining = 40;
+    return function record(store, i, f) {
+        const key = i + ' ' + f, sample = store[key], v = sample.v;
+        if (i === VI && (f === 'DataPowerTrain2' || f === 'statusGearboxDrive')) {
+            const stage = (f === 'DataPowerTrain2' ? selection(v) : gearbox(v)).text;
+            if (stage && !stage.startsWith('D')) {
+                // Leaving drive ends both programmes, even during a quick D-R-D.
+                for (const k of [secureKey, backupKey]) if (store[k]) delete store[k].program;
+            }
+            return;
+        }
+        if (key !== secureKey && key !== backupKey) return;
+        const member = key === secureKey ? 'dummy2' : 'displayProgramGearbox';
+        const raw = v[member];
+        if (raw === undefined) return;
+        let name = raw;
+        if (typeof raw === 'number') {
+            // Resolve wire values once per interface using this HU's enum.
+            if (!enums[key]) {
+                enums[key] = {};
+                try {
+                    const schema = loadConfig(i).fields[f].schema;
+                    const m = schema.e.find(x => x.n === member && x.t === 'Enum');
+                    if (m && m.e) enums[key] = m.e;
+                } catch (_) { /* no schema: never guess a numeric programme */ }
+            }
+            name = Object.keys(enums[key]).find(k => enums[key][k] === raw);
+        }
+        const pos = key === secureKey ? v.dummy4 : v.displayPositionGearbox;
+        const drive = pos === undefined || pos === 'D' || pos === 4;
+        sample.program = drive && name === 'S_MINUS_PROGRAMM' ? 'S'
+            : drive && name === 'M_MINUS_PROGRAMM' ? 'M' : null;
+        if (report && remaining && seen[key] !== raw) {
+            seen[key] = raw;
+            remaining--;
+            report('gearbox programme: ' + short(i) + ' ' + String(name || raw).slice(0, 60) + ' -> ' + (sample.program || '-'));
+        }
+    };
+}
+function gearLabel(base, store, now, limit) {
+    if (!/^(?:D?[1-8]|D)$/.test(base.text)) return base;
+    // Secure display wins. An explicit return to normal cancels a cached S/M.
+    for (const key of [secureKey, backupKey]) {
+        const x = store[key];
+        if (!x || x.program === undefined || !(x.t <= now && now - x.t < limit)) continue;
+        if (!x.program) return base;
+        return {text: x.program + base.text.replace(/^D/, ''), programSource: key === secureKey ? 'Powertrain' : 'MDrive'};
+    }
+    return base;
 }
 /** the gear the cluster shows (Powertrain.dataDisplayGearboxSecure, as kit/runtime/car.js displayGearOf): dummy1 the gear
  * (_1_P_GANG .. = 1..9), dummy4 the position (P = 1, R = 2, N = 3, D = 4). A manual's only gear (issue #301). */
@@ -183,7 +239,7 @@ const sourcesOf = (it) => (it.i ? [{ i: it.i, f: it.f, m: it.m, fn: it.fn }].con
 /** every interface and field these values need: { iface: [field] } (what app.json "signals" must list) */
 function fields() {
     // Keep the start and travel counters on the recorder's existing KombiIF proxy.
-    const out = { [KOMBI]: ['statusBordcomputerTravelStart'] };
+    const out = { [KOMBI]: ['statusBordcomputerTravelStart'], [MDRIVE]: ['dataDisplayGearbox'] };
     Object.keys(ITEMS).forEach((id) => sourcesOf(ITEMS[id]).forEach((s) => {
         const l = out[s.i] || (out[s.i] = []);
         if (l.indexOf(s.f) < 0) l.push(s.f);
@@ -385,4 +441,5 @@ function cdsReader(last, feed, log, item, interval) {
 
 const batteryReader = (last, feed, log) => cdsReader(last, feed, log, ITEMS.battery, 30000);
 const temperatureReader = (last, feed, log) => cdsReader(last, feed, log, ITEMS.oil, 10000);
-module.exports = { batteryReader, temperatureReader, GROUPS, ITEMS, POLL, sourcesOf, pick, carPick, fields, short, value, words, Flow, demo, units, pressUnitOf };
+module.exports = { batteryReader, temperatureReader, GROUPS, ITEMS, POLL, sourcesOf, pick, carPick, fields, short, value, words, Flow, demo, units, pressUnitOf,
+    programmeReader, gearLabel };

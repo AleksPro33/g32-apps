@@ -12,7 +12,7 @@
       "description": "Сводка B57, данные DDE и OBD-II, поездки и экраны приборов"
     }
   },
-  "version": "1.3.2",
+  "version": "1.3.3",
   "vendor": "custom",
   "loggingId": "OA9D",
   "iconGlyph": "gauge",
@@ -198,7 +198,7 @@
       "statusAmbientLightInteriorColour": "rs"
     },
     "de.bmw.infotainment.misc.MDrive": {
-      "_optional": "read-only listening for the Signal Hunter tab (Settings > Advanced): a car without it just shows less",
+      "_optional": "read-only gearbox programme fallback and Signal Hunter",
       "dataDisplayGearbox": "s",
       "statusMSystem": "rs"
     },

@@ -159,6 +159,25 @@ async function run(){
     assert.deepStrictEqual(last.tyres.map(v=>[v.p,v.t]),[[2.5,14],[2.5,16],[2.7,12],[2.7,13]]);
     assert(last.tyres.every(v=>v.pt===null));
     save('dashboard');
+    // Same gear number throughout, only the transmission programme changes.
+    handlers.statusFESVehicleDynamicSwitchHMI({actualValueModeDrivingExperience:'SPORT_DYNAMIC'});
+    await tick(200);
+    assert.strictEqual(last.gear,'D8');
+    handlers.dataDisplayGearbox({displayPositionGearbox:'D',displayProgramGearbox:'S_MINUS_PROGRAMM'});
+    await tick(200);
+    assert.strictEqual(last.gear,'S8');
+    handlers.dataDisplayGearbox({displayPositionGearbox:'D',displayProgramGearbox:'DUNKELSCHALTUNG'});
+    await tick(200);
+    assert.strictEqual(last.gear,'D8');
+    for (const [program, expected] of [['S_MINUS_PROGRAMM','S8'],['M_MINUS_PROGRAMM','M8'],['DUNKELSCHALTUNG','D8']]) {
+        handlers.dataDisplayGearboxSecure({dummy1:'_8_P_GANG',dummy4:'D',dummy2:program});
+        await tick(200);
+        assert.strictEqual(last.gear,expected);
+        save('dashboard-'+expected);
+        handlers.DataPowerTrain2({statusGearSelectionDrive:'_8'});
+        await tick(200);
+        assert.strictEqual(last.gear,expected,'gear-only notifications must not reset the programme');
+    }
     const sameDashboard = frame;
     handlers.statusTyrePressure({actualValuePressureTyreFLH:24,actualValuePressureTyreFRH:24,actualValuePressureTyreRLH:20,actualValuePressureTyreRRH:26});
     handlers.statusTargetTyrePressure({targetPressureTyreFLH:25,targetPressureTyreFRH:25,targetPressureTyreRLH:27,targetPressureTyreRRH:27});
