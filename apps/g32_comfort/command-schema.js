@@ -73,7 +73,7 @@ function inspect(db){
             if(!strength||!program||!['MASSAGE_ACTIVE','MASSAGE_INACTIVE'].every(v=>accepts(members[on],v)))continue;
             if(![1,2,3].every(n=>accepts(members[strength],'STUFE_'+n)))continue;
             const programs=[1,2,3,4,5,6,7,8].filter(n=>accepts(members[program],'PROGRAMM_'+n));
-            if(programs.length)out[i]={on,strength,program,programs,idle};
+            if(programs.length)out[i]={on,strength,program,programs,idle,offStrength:accepts(members[strength],'RESERVIERT')?'RESERVIERT':null};
         }catch(_){out[i]=false;}
     }
     return out;

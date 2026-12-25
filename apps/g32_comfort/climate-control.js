@@ -75,7 +75,7 @@ function create(signals, source, safe, clock=time, onLog=null) {
             if(d.level===p.level)finish('Получен нужный уровень');
         }else if(p.level===0){
             if(d.active===false)finish('BMW подтвердил отключение');
-            else if(d.noStage)finish('Нет ступени · статус неизвестен');
+            else if(d.noStage)finish('Массаж выключен');
         }else if(d.program===p.program&&(d.intensity||d.reportedStrength)===p.level){
             finish(d.active===true?'BMW подтвердил массаж':'Сила и программа получены');
         }
@@ -89,12 +89,12 @@ function create(signals, source, safe, clock=time, onLog=null) {
         if(FIELDS[index].pos){
             const shape=profile[index];
             if(!shape.programs.includes(program))return false;
-            if(level===0&&data.active===false){result='Уже выключено';resultChannel=index;return false;}
+            if(level===0&&(data.active===false||data.noStage)){result='Уже выключено';resultChannel=index;return false;}
             if(level&&data.active===true&&data.program===program&&data.intensity===level){result='Уже установлено';resultChannel=index;return false;}
-            // Structure requires a valid intensity and program even for INACTIVE.
-            const intensity=level||data.intensity||data.reportedStrength||1;
+            // On G32, statusMassage stays SIGNAL_UNBEFUELLT and intensity RESERVIERT (0) means off.
+            const intensityValue=level?'STUFE_'+level:(shape.offStrength||('STUFE_'+(data.intensity||data.reportedStrength||1)));
             payload=Object.assign({},shape.idle,{[shape.on]:level?'MASSAGE_ACTIVE':'MASSAGE_INACTIVE',
-                [shape.strength]:'STUFE_'+intensity,[shape.program]:'PROGRAMM_'+program});
+                [shape.strength]:intensityValue,[shape.program]:'PROGRAMM_'+program});
         }else{
             if(data.level===level){result='Уже установлено';resultChannel=index;return false;}
             payload=encode(index,level);
