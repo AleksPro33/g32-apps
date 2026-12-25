@@ -68,9 +68,9 @@ function draw(cv,t,s,v,rows,actions) {
     const action=(x,w,msg,fn,disabled)=>G.button(cv,t,x,bottom-67,w,56,msg,fn,{key:'p'+page+x,primary:true,busy:!!disabled});
     const ids=s.ids||{}, errors=s.errors||{};
     const seen=units.filter(u=>ids[u]===profiles[u][1]).length;
-    const status=s.demo?'ДЕМО':s.reason || (v.fast?(v.hold?'Пауза':'Быстрый режим'):seen?'Блоки  '+seen+' / 4':'Нет данных');
+    const status=s.demo?'ДЕМО':v.review?'Архив':s.reason || (v.fast?(v.hold?'Пауза':'Быстрый режим'):seen?'Блоки  '+seen+' / 4':'Нет данных');
     G.frame(cv,t,tabs,page,[{text:status,reserveText:'Ждём зажигание',color:s.demo||s.reason||!seen?gold:aqua},
-        {text:speedText(s.speed),reserveText:'999 км/ч',color:blue}]);
+        {text:v.review?(v.source+1)+' / 3':speedText(s.speed),reserveText:'999 км/ч',color:blue}]);
     if(page===0) {
         panel(16,54,431,bottom-58); panel(1153,54,431,bottom-58);
         const metric=(x,y,title,value,clr)=>{
@@ -129,6 +129,47 @@ function draw(cv,t,s,v,rows,actions) {
             label('Белая метка показывает цель',1076,bottom-77,22,muted);
         }
         label(errors.VDP||errors[air?'DC05':'DC75']||(air&&(errors.DC06||errors.D7A4))||(air?'VDP  ·  DC05   DC06   D7A4':v.damperStatus),1076,bottom-28,22,muted);
+    } else if(page===3 && v.review) {
+        const r=v.review[v.source], isFast=r.source==='fast', isWheel=r.source==='wheels';
+        const title=['Общая история','Быстрый режим','Бездорожье'][v.source];
+        const p=r.peak, lag=r.last, mid=cy-22;
+        const range=r.count?time(r.from,true)+'    —    '+time(r.to,true):'Нет записей';
+        num('Итоги  ·  '+title,36,96,31,white);
+        label(range,1556,94,23,muted,'right');
+        panel(16,123,754,bottom-205);panel(786,123,798,bottom-205);
+        const field=(i,name,value,col)=>{
+            const y=176+i*(64+ex/4);
+            if(i) sep(816,y-40,734);
+            label(name,816,y,24,muted);
+            num(value,1550,y,26,col||white,'right');
+        };
+        if(!r.count || r.error) {
+            label(r.error||'Нет сохранённых замеров',390,mid+28,28,muted,'center');
+            label(v.record?'Откройте нужный режим для записи':'История отключена',1185,mid+28,26,gold,'center');
+        } else if(isWheel) {
+            label('Максимальный разброс скоростей',48,176,26,muted);
+            num(fmt(p && p.spread,2,' км/ч'),48,mid+2,46,blue);
+            label(p?'Колёса в '+time(p.at):'Нет полных ответов DSC',48,mid+46,25,white);
+            label('Полных ответов  '+r.frames+'     Медиана  '+fmt(r.typical,2,' км/ч'),48,bottom-117,23,muted);
+            wheels.forEach((name,i)=>field(i,name,fmt(p && p.wheels[i],2,' км/ч'),i<2?blue:aqua));
+        } else {
+            label('Задняя ось  ·  пик по модулю',48,176,26,muted);
+            num(fmt(p && p.actual,3,'°'),48,mid+2,48,aqua);
+            label(p?'Цель  '+fmt(p.target,3,'°')+'     Скорость  '+speedText(p.speed):'Нет пары углов HSR',48,mid+46,25,white);
+            label(p?'Время пика  '+time(p.at)+'     Пар углов  '+r.pairs:'Проверьте доступность HSR',48,bottom-117,23,muted);
+            field(0,'Пар в движении',String(r.moving),blue);
+            field(1,isFast?'Интервал HSR  ·  медиана':'Шаг истории  ·  медиана',fmt(r.intervals,0,' мс'));
+            field(2,'Наибольшая цель',fmt(r.maxTarget,3,'°'));
+            const info=!isFast?'Нужен быстрый режим':!r.pairs?'Нет данных':r.stationary===r.pairs?'Только стоянка':
+                r.maxTarget<0.2?'Цель ниже 0,2°':'Нет полного перехода';
+            field(3,lag?'Отклик в '+time(lag.at):'Отклик HSR',
+                lag?(lag.lagLow?lag.lagLow+'–'+lag.lagHigh:'до '+lag.lagHigh)+' мс':info,lag?aqua:gold);
+        }
+        action(16,295,'Источник',actions.select);
+        action(328,265,'Назад',actions.review);
+        const modes=isWheel && r.modes && r.modes.map(i=>['DSC ON','DSC OFF','Старт','','TRACTION'][i]).join(' / ');
+        const note=isFast && r.count?'Завершённых замеров задержки  '+r.events:modes||'Данные на момент открытия';
+        label(!cv.own?'Выбор — источник, просмотр — назад':note,1552,bottom-30,22,muted,'right');
     } else if(page===3 && v.fast) {
         const run=v.run, now=v.elapsed, left=now-WINDOW;
         const area=bottom-134, half=(area-10)/2;
@@ -210,7 +251,11 @@ function draw(cv,t,s,v,rows,actions) {
             label(i?errors.HSR||errors.DB33||'HSR  ·  DB33':errors.EPS||errors.DB57||'EPS  ·  DB57',x+30,bottom-26,20,muted);
         });
         action(647,306,'Быстрый режим',actions.fast);
-        if(!cv.own) label('Выбор · быстрый режим',800,bottom-36,20,muted,'center');
+        action(350,254,'Итоги',actions.review);
+        if(!cv.own) {
+            label('Выбор · быстрый режим',800,bottom-36,20,muted,'center');
+            label('Просмотр · итоги',585,bottom-26,20,blue,'right');
+        }
     } else if(page===4 && v.metric===4) {
         const pair=compare(rows);
         panel(16,54,1568,bottom-142);
