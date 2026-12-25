@@ -64,12 +64,13 @@ function checkTyres() {
     const cv = {roundRect:noop,strokeRoundRect:noop,quad:noop,polyline:noop,fillRect:noop,
         textWidth:()=>10,text:(s,x,y,size,c,opts)=>rows.push({s,x,c,opts})};
     const G = load('kit/gauges');
-    draw(cv,{text:'#ffffff'},Object.assign({},G,{panel:noop}),snapshot('PSI'));
+    const views = load('cockpit-views');
+    views.drawSignalsHero(cv,{text:'#ffffff'},Object.assign({},G,{panel:noop}),snapshot('PSI'),noop);
     assert(!rows.some(r=>r.s==='Сверить с БК 1'));
-    const actual = rows.filter(r=>r.x>1092 && r.opts.font==='num');
+    const actual = rows.filter(r=>r.x<1000 && r.opts.font==='num');
     assert.deepStrictEqual(actual.map(r=>r.s),['2,4','2,4','2,6','2,0']);
-    assert.deepStrictEqual(rows.filter(r=>r.s.startsWith('Цель ')).map(r=>r.s),
-        ['Цель 2,4 бар','Цель 2,5 бар','Цель 2,5 бар','Цель 2,7 бар']);
+    assert.deepStrictEqual(rows.filter(r=>r.s.includes('ЦЕЛЬ ')).map(r=>r.s.slice(r.s.indexOf('ЦЕЛЬ '))),
+        ['ЦЕЛЬ 2,4','ЦЕЛЬ 2,5','ЦЕЛЬ 2,5','ЦЕЛЬ 2,7']);
     assert.strictEqual(actual[0].c,'#ffffff');
     assert.notStrictEqual(actual[1].c,actual[0].c);
     assert.deepStrictEqual(actual[1].c,actual[2].c);

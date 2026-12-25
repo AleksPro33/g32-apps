@@ -1,39 +1,49 @@
 'use strict';
 /**
- * pages.js - Live Data's lists (Signals, Engine, a unit's values) in the style of the other apps' pages:
- * a panel with its title, the page's buttons after it and a note on the right, then rows of name and
- * value in groups. Where the kit runs the screen (cv.own) a list is one page that a finger or the knob
- * scrolls (cv.scroll, ctx.onScroll); elsewhere it is paged, ROWS rows a page.
- *
- *   listPanel(cv, t, G, fit, o) -> true while the list still glides to where it was scrolled
- *     o.title, o.note (right of the title; o.noteColor), o.progress (0..1, -1 moving, null none)
- *     o.buttons  [{ label, run, key, busy, color }] after the title (cv.own only: elsewhere the bar has them)
- *     o.rows     [{ header } | { name, source, text, dim, warn, run, key }]: the whole list where it
- *                scrolls, else this page's; source is always shown when supplied
- *     o.scroll   { y, max } where it scrolls (o.key names its glide), null where it is paged
- *     o.cursor   the row the knob is on (paged, browsing), else -1
- *     o.empty    the text when there are no rows
+ * pages.js — Live Data telemetry lists (Signals, Engine, Energy, Unit values)
+ * styled in BMW Munich Cockpit Concept v2.0: pure obsidian stage, diagonal light blade,
+ * champagne group headers, fading row dividers, bottom-lit action buttons.
  */
 const { withAlpha } = require('./kit/canvas');
+const K = require('./cockpit');
+const C = K.C;
 
 const ROWS = 12, ROW_H = 33, TOP = 108;
 
 function listPanel(cv, t, G, fit, o) {
-    const p = G.panel(cv, t, 24, 52, 1552, 460, o.title);
-    let bx = 42 + cv.textWidth(String(o.title), 26, { font: 'bold' }) + 28;
-    (o.buttons || []).forEach((b) => { if (b) bx += G.button(cv, t, bx, 62, 0, 38, b.label, b.run, b) + 12; });
+    const extra = cv.extra || 0;
+    const px = 24, py = 48, pw = 1552, ph = 456 + extra;
+    K.surface(cv, px, py, pw, ph, 6);
+    K.blade(cv, 42, 62, 26, C.ice, 4);
+    const title = String(o.title);
+    cv.text(title, 58, 86, 24, C.white, { font: 'bold', spacing: 0.3 });
+    let bx = 58 + cv.textWidth(title, 24, { font: 'bold' }) + 26;
+    (o.buttons || []).forEach((b) => {
+        if (b) bx += K.btn(cv, t, bx, 58, 0, 36, b.label, b.run, b) + 10;
+    });
     if (o.progress !== null && o.progress !== undefined) {
-        const w = 300, x = 1552 - w;
-        cv.roundRect(x, 71, w, 8, 4, t.track);
-        if (o.progress < 0) { const f = (Date.now() / 1200) % 1; cv.roundRect(x + f * (w - 80), 71, 80, 8, 4, t.accent); } else cv.roundRect(x, 71, Math.max(8, w * o.progress), 8, 4, t.accent);
-        if (o.note) cv.text(fit(cv, o.note, 22, Math.max(200, x - 20 - bx)), x - 20, 88, 22, t.text, { align: 'right' });
-    } else if (o.note) cv.text(fit(cv, o.note, 22, Math.max(200, 1552 - bx - 24)), 1552, 88, 22, o.noteColor || t.dim, { align: 'right' });
+        const w = 280, x = 1554 - w;
+        cv.roundRect(x, 72, w, 7, 3, C.track);
+        if (o.progress < 0) {
+            const f = (Date.now() / 1200) % 1;
+            cv.roundRect(x + f * (w - 80), 72, 80, 7, 3, C.ice);
+        } else {
+            cv.roundRect(x, 72, Math.max(8, w * o.progress), 7, 3, C.ice);
+        }
+        if (o.note) cv.text(fit(cv, o.note, 20, Math.max(200, x - 18 - bx)), x - 18, 86, 20, C.white, { align: 'right' });
+    } else if (o.note) {
+        cv.text(fit(cv, o.note, 20, Math.max(200, 1554 - bx - 24)), 1554, 86, 20, o.noteColor || C.champagne, { align: 'right' });
+    }
+    K.hairline(cv, 42, 99, 1516, false);
+
     const rows = o.rows || [];
     if (!rows.length) {
-        cv.text(o.empty || 'Nothing to show', 800, Math.round((TOP + p.y + p.h) / 2) + 10, 28, t.dim, { align: 'center' });
+        cv.text(o.empty || 'Nothing to show', 800, Math.round((TOP + py + ph) / 2) + 8, 26, C.muted, { align: 'center' });
+        K.fiberStrip(cv, extra);
         return false;
     }
-    const bottom = p.y + p.h - 12, clipTop = TOP - 6;
+
+    const bottom = py + ph - 12, clipTop = TOP - 4;
     let sy = 0, gliding = false;
     if (o.scroll) {
         const s = o.scroll;
@@ -41,35 +51,41 @@ function listPanel(cv, t, G, fit, o) {
         s.y = G.clamp(s.y, 0, s.max);
         sy = G.scrollPosition('liveData:' + o.key, s);
         gliding = sy !== s.y;
-        cv.clip(p.x, clipTop, p.w, p.y + p.h - 4 - clipTop);
+        cv.clip(px, clipTop, pw, py + ph - 6 - clipTop);
     }
+
     rows.forEach((row, i) => {
         const y = TOP + i * ROW_H - sy;
-        if (y + ROW_H < clipTop || y > p.y + p.h) return;
+        if (y + ROW_H < clipTop || y > py + ph) return;
         if (row.header) {
-            cv.text(String(row.header), 74, y + 24, 18, t.sel || t.accent, { font: 'bold', spacing: 0.3 });
-            cv.fillRect(74, y + ROW_H - 4, 1478, 1, withAlpha(t.sel || t.accent, 0.4));
+            K.blade(cv, 48, y + 8, 17, C.champagne, 3);
+            cv.text(String(row.header).toUpperCase(), 64, y + 23, 17, C.champagne, { font: 'bold', spacing: 0.4 });
+            K.hairline(cv, 64, y + ROW_H - 3, 1484, false);
             return;
         }
-        if (i === o.cursor) cv.roundRect(40, y, 1520, ROW_H - 3, 5, withAlpha(t.sel || t.accent, 0.22));
+        if (i === o.cursor) {
+            cv.roundRect(40, y, 1520, ROW_H - 3, 5, withAlpha(C.ice, 0.16));
+            cv.fillRect(40, y + 4, 3, ROW_H - 11, C.ice);
+        }
         if (cv.own && row.run) cv.target(40, Math.max(y, clipTop), 1520, ROW_H - 3, row.run, row.key);
         const nameW = row.source ? 740 : 1060;
-        cv.text(fit(cv, row.name, 22, nameW), 74, y + 23, 22, row.dimName ? t.dim : t.text);
-        if (row.source) cv.text(fit(cv, row.source, 18, 300), 832, y + 22, 18, row.sourceWarn ? t.warn : t.dim);
-        cv.text(fit(cv, row.text, 24, 400, { font: 'bold' }), 1544, y + 23, 24, row.warn ? t.warn : row.dim ? t.dim : t.text, { align: 'right', font: 'bold' });
-        if (i < rows.length - 1 && !rows[i + 1].header) cv.fillRect(48, y + ROW_H - 2, 1504, 1, withAlpha(t.tick, 0.18));
+        cv.text(fit(cv, row.name, 21, nameW), 62, y + 22, 21, row.dimName ? C.muted : C.white);
+        if (row.source) cv.text(fit(cv, row.source, 17, 300), 824, y + 21, 17, row.sourceWarn ? C.amber : C.muted);
+        cv.text(fit(cv, row.text, 22, 400, { font: 'bold' }), 1542, y + 22, 22, row.warn ? C.amber : row.dim ? C.muted : C.white, { align: 'right', font: 'bold' });
+        if (i < rows.length - 1 && !rows[i + 1].header) cv.fillRect(48, y + ROW_H - 2, 1500, 1, withAlpha('#8bd4ff', 0.08));
     });
+
     if (o.scroll) {
         cv.noclip();
         const s = o.scroll;
         if (s.max) {
-            // where the list is: a bar at the panel's right edge; the controller goes to the list after the title's buttons
             const vis = bottom - clipTop, bh = Math.max(40, vis * vis / (vis + s.max));
-            const bar = { x: p.x + p.w - 11, y: clipTop + (vis - bh) * sy / s.max, w: 6, h: bh };
-            cv.roundRect(bar.x, bar.y, bar.w, bar.h, 3, withAlpha(t.text, 0.3));
+            const bar = { x: px + pw - 10, y: clipTop + (vis - bh) * sy / s.max, w: 5, h: bh };
+            cv.roundRect(bar.x, bar.y, bar.w, bar.h, 2, withAlpha(C.ice, 0.45));
             cv.scroll = { y: clipTop, bar };
         }
     }
+    K.fiberStrip(cv, extra);
     return gliding;
 }
 

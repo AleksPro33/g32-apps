@@ -30,7 +30,7 @@ module.exports={
       "kind": "app",
       "name": "Параметры",
       "source": "G32",
-      "version": "1.2.38",
+      "version": "1.3.0",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"

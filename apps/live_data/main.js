@@ -66,6 +66,9 @@ const UNITS = require('./units');
 const SIG = require('./signals');
 const SCR = require('./screens');
 const DASH = require('./dashboard');
+const K = require('./cockpit');
+const VIEWS = require('./cockpit-views');
+try { require('./cockpit-assets').prewarm(); } catch (e) {}
 const DashDiag = require('./dash-diag');
 const TRIPS = require('./trips');
 const BOARD = require('./board-trip');
@@ -81,7 +84,7 @@ const Sim = require('./kit/sim');
 const TwinDme = require('./kit/twin_dme');
 const HunterTab = require('./hunter_tab');
 
-const W = 1600, H = 520, COLS = 5, CARDS = 30, ROWS = PAGES.ROWS, ROW_H = PAGES.ROW_H;
+const W = 1600, H = 520, COLS = 3, CARDS = 9, ROWS = PAGES.ROWS, ROW_H = PAGES.ROW_H;
 const GO = '#2fd27a';
 const IDLE_MS = 30000;            // browsing: back to the buttons after this long untouched
 // a full catalog made here first (catalog/), else the built-in one (builtin/); file by file
@@ -161,6 +164,55 @@ mgu.run({
                 : addr !== 0x13 && variant && catalog(variant) ? variant : null;
             // Read-all files remain historical. Relearn the supported PIDs on each scan.
             return { addr, index, variant, sgbd, demo, res: {}, ver: 0, rows: null, energyRows: null, view: null, obd: null };
+        }
+        const G32_ECU_RU = {
+            0x12: 'Двигатель B57D30',
+            0x18: 'АКПП ZF 8HP',
+            0x29: 'Стабилизация и xDrive',
+            0x40: 'Кузов и освещение',
+            0x60: 'Приборная панель',
+            0x78: '4-зонный климат',
+            0x30: 'Усилитель руля',
+            0x38: 'Раздаточная коробка',
+            0x19: 'Раздаточная коробка',
+            0x2B: 'Задняя ось 2VH',
+            0x01: 'Подушки безопасности',
+            0x06: 'Камеры кругового обзора',
+            0x0D: 'Электропривод крышки багажника',
+            0x10: 'Шлюз BDC',
+            0x1D: 'Топливный модуль',
+            0x20: 'Боковой радар',
+            0x21: 'Передний радар',
+            0x23: 'Датчики ассистентов',
+            0x28: 'Боковой радар',
+            0x2A: 'Боковой радар',
+            0x2C: 'Парковочные датчики',
+            0x37: 'Аудиосистема',
+            0x39: 'Усилитель тормозов',
+            0x43: 'Фара левая',
+            0x44: 'Фара правая',
+            0x45: 'Камера водителя',
+            0x56: 'Потолочный модуль',
+            0x5D: 'Камера KAFAS',
+            0x5E: 'Селектор АКПП',
+            0x61: 'Телематика ATM',
+            0x63: 'Головное устройство MGU',
+            0x64: 'Парктроник PDC',
+            0x67: 'Контроллер iDrive',
+            0x6D: 'Модуль сиденья',
+            0x76: 'Пневмоподвеска / VDP'
+        };
+        const ECU_ORDER = [0x12, 0x18, 0x29, 0x40, 0x60, 0x78, 0x30, 0x38, 0x19, 0x2B, 0x76, 0x5D, 0x63, 0x5E, 0x67, 0x01, 0x43, 0x44];
+        function orderedUnits() {
+            const rank = (u) => {
+                const i = ECU_ORDER.indexOf(u.addr);
+                return i >= 0 ? i : 100 + u.addr;
+            };
+            return units.slice().sort((a, b) => rank(a) - rank(b) || a.addr - b.addr);
+        }
+        function unitTitleRu(u) {
+            if (u.addr === 0x12 && !u.demo) return B57.matches(u) ? 'Двигатель B57D30' : 'Двигатель · DDE';
+            return G32_ECU_RU[u.addr] || unitName(u);
         }
         const unitName = (u) => u.addr === 0x12 && !u.demo ? 'DDE · 12 · ' + (u.index || '?')
             : u.variant || ECU[u.addr] || 'ECU 0x' + hex(u.addr);
@@ -543,7 +595,7 @@ mgu.run({
                         const p = SIG.pressUnitOf(v && v.unitOfMeasurementAirPressure);
                         if (p === SIG.units.press) return;
                         // A pressure read in the previous unit cannot be rescaled as a new one.
-                        if (SIG.units.press) ['pFL', 'ptFL'].forEach(id => {
+                        if (SIG.units.press) ['pFL', 'ptFL', 'boost'].forEach(id => {
                             const it = SIG.ITEMS[id];
                             delete sigLast[it.i + ' ' + it.f];
                         });
@@ -673,11 +725,47 @@ mgu.run({
         }
         const fuelShown = () => shownBy((x) => !!(x.isSig && x.sig && (x.sig.flow || x.sig.id === 'instant')));
         // the signals shown: subscribed then, redrawn up to 10 times a second, the demo fed, the fuel scaling learned
-        const sigShown = () => (ui.isVisible('MAIN') && current().dashboard) || shownBy((x) => !!x.isSig);
+        const sigShown = () => (ui.isVisible('MAIN') && (current().dashboard || (current().group === 'signals' && current().hero) || (current().group === 'engine' && current().hero))) || shownBy((x) => !!x.isSig);
         function dashboardData() {
             const demo = sigDemo();
             return DASH.snapshot(id => sigValue(SIG.ITEMS[id]), demo ? {} : dashDiag.values(units, Date.now()),
                 demo ? 'BAR' : SIG.units.press, demo ? 'Демо' : fuelReason());
+        }
+        function signalsHeroData() {
+            const d = dashboardData();
+            const num = (id) => { const v = sigValue(SIG.ITEMS[id]); return v && !v.bad && !v.stale && !v.raw && Number.isFinite(v.n) ? v.n : null; };
+            return Object.assign({}, d, { outside: num('outside'), odo: num('odo') });
+        }
+        function engineHeroData() {
+            const u = engineUnit(), now = Date.now();
+            const num = (id) => { const v = sigValue(SIG.ITEMS[id]); return v && !v.bad && !v.stale && !v.raw && Number.isFinite(v.n) ? v.n : null; };
+            const obdNum = (key) => {
+                const row = rowsOf(u).find((r) => r.key === key);
+                if (!row) return null;
+                const vals = valuesOf(u, row);
+                const x = vals && vals[0];
+                return x && !x.why && Number.isFinite(x.value) ? x.value : null;
+            };
+            const b57Num = (key) => {
+                const r = u.b57 && u.b57[key];
+                return r && r.ok && now >= r.t && now - r.t < 20000 && Number.isFinite(r.n) ? r.n : null;
+            };
+            const dv = dashDiag.values(units, now);
+            const sootDirect = b57Num('44BE');
+            return {
+                matched: B57.matches(u),
+                unitNote: u.demo ? 'ДЕМО · B58' : (u.index ? 'ДРУГОЙ БЛОК · ТОЛЬКО OBD-II' : 'ОТСКАНИРУЙТЕ БЛОКИ В «БЛОКИ»'),
+                oil: num('oil'),
+                coolant: obdNum('OBD 05') !== null ? obdNum('OBD 05') : num('coolant'),
+                rpm: obdNum('OBD 0C') !== null ? obdNum('OBD 0C') : num('rpm'),
+                volt: obdNum('OBD 42'),
+                maf: obdNum('OBD 10'),
+                soot: sootDirect !== null ? sootDirect : dv.soot,
+                ash: b57Num('44BD'),
+                sinceRegen: b57Num('44BF'),
+                dpfTemp: b57Num('44EF'),
+                regen: dv.regen
+            };
         }
         // (a throw here would end the app: the unit then wipes its data, and removes it the second time)
         const refreshBattery = SIG.batteryReader(sigLast, sigFeed, log);
@@ -703,6 +791,16 @@ mgu.run({
             const pg = current();
             if (pg.dashboard) {
                 const state = JSON.stringify(dashboardData());
+                if (state !== visibleState) { visibleState = state; changed(); }
+                return;
+            }
+            if (pg.group === 'signals' && pg.hero) {
+                const state = JSON.stringify(signalsHeroData());
+                if (state !== visibleState) { visibleState = state; changed(); }
+                return;
+            }
+            if (pg.group === 'engine' && pg.hero) {
+                const state = JSON.stringify(engineHeroData());
                 if (state !== visibleState) { visibleState = state; changed(); }
                 return;
             }
@@ -1092,12 +1190,15 @@ mgu.run({
             if (screens.length < SCR.MAX_SCREENS) list.push({ group: 'gauges', screen: blank, p: screens.length + 1, n: ns, blank: true });
             if (tripsOn()) for (let p = 0; p < 2; p++) list.push({ group: 'trips', p, n: 2 });
             const sn = n(sigView().length);
-            for (let p = 0; p < sn; p++) list.push({ group: 'signals', unit: SIGU, p, n: sn });
+            list.push({ group: 'signals', hero: true, unit: SIGU, p: 0, n: sn + 1 });
+            for (let p = 0; p < sn; p++) list.push({ group: 'signals', unit: SIGU, p: p + 1, listP: p, n: sn + 1 });
             const en = n(engineView().length);
-            for (let p = 0; p < en; p++) list.push({ group: 'engine', unit: eu, p, n: en });
+            list.push({ group: 'engine', hero: true, unit: eu, p: 0, n: en + 1 });
+            for (let p = 0; p < en; p++) list.push({ group: 'engine', unit: eu, p: p + 1, listP: p, n: en + 1 });
             const xn = n(energyView().length);
             for (let p = 0; p < xn; p++) list.push({ group: 'energy', p, n: xn });
-            list.push({ group: 'units', unit: null, p: 0, n: 1 });
+            const gn = Math.max(1, Math.ceil(units.length / CARDS));
+            for (let p = 0; p < gn; p++) list.push({ group: 'units', unit: null, p, n: gn });
             units.forEach((u) => {
                 const un = n(view(u).length);
                 for (let p = 0; p < un; p++) list.push({ group: 'units', unit: u, p, n: un });
@@ -1109,9 +1210,11 @@ mgu.run({
         const current = () => { const l = pages(); page = Math.max(0, Math.min(page, l.length - 1)); return l[page]; };
         /** a list page's rows: the whole list where it scrolls, else this page's */
         function listRows(pg) {
+            if (pg.hero) return [];
             const all = pg.group === 'signals' ? sigView() : pg.group === 'energy' ? energyView()
                 : pg.group === 'engine' ? engineView() : pg.unit ? view(pg.unit) : [];
-            return scrolls ? all : all.slice(pg.p * ROWS, pg.p * ROWS + ROWS);
+            const lp = pg.listP !== undefined ? pg.listP : pg.p;
+            return scrolls ? all : all.slice(lp * ROWS, lp * ROWS + ROWS);
         }
         /** the rows of a list in sight now (what is read): where it scrolls, those in the window */
         function shownRows(pg) {
@@ -1227,8 +1330,9 @@ mgu.run({
             // what is shown: [unit, rows to ask] (a screen, the widget: each value from its own unit; a list: its rows in sight)
             const rowAsks = (u, r) => (r.header || r.sig ? [] : r.useful ? usefulRows(u, r.useful) : [r]);
             const shown = its.length ? its.filter((x) => x.unit).map((x) => [x.unit, x.useful ? usefulRows(x.unit, x.useful) : x.row ? [x.row] : []])
+                : pg && pg.group === 'engine' && pg.hero ? [[engineUnit(), engineView().filter((r) => (r.kind === 'b57') || (r.kind === 'obd' && ['OBD 05', 'OBD 0C', 'OBD 42', 'OBD 10'].indexOf(r.key) >= 0))]]
                 : pg && pg.group === 'energy' ? shownRows(pg).filter((r) => r.unit).map((r) => [r.unit, rowAsks(r.unit, r)])
-                    : pg && pg.unit && !pg.unit.sig ? shownRows(pg).map((r) => [r.unit || pg.unit, rowAsks(r.unit || pg.unit, r)]) : [];
+                    : pg && pg.unit && !pg.unit.sig && !pg.hero ? shownRows(pg).map((r) => [r.unit || pg.unit, rowAsks(r.unit || pg.unit, r)]) : [];
             // the fuel signal's l/h shown but its scaling not learned yet, or the trip computer needing a fuel figure:
             // the engine unit's figures alongside (for the trip computer each once a second)
             if (!flow.k && !sigDemo()) {
@@ -1311,7 +1415,7 @@ mgu.run({
         }, 30000);
 
         // Only while the overview is visible, in the same serial pump as engine and unit reads.
-        const dashActive = () => ui.isVisible('MAIN') && current().dashboard && !busy && !sweep &&
+        const dashActive = () => ui.isVisible('MAIN') && (current().dashboard || (current().group === 'engine' && current().hero)) && !busy && !sweep &&
             !useDemo() && phase === 'done' && (carState == null ? engineOn() : [7, 8, 10].includes(carState));
         async function readDashboard(task) {
             let reply;
@@ -1418,7 +1522,15 @@ mgu.run({
             const pg = current();
             if (pg.group === 'hunter') { hunterTab.move(pg.p, d > 0 ? 1 : -1); changed(); return; }
             if (pg.screen) { cursor = Math.max(0, Math.min(SCR.layout(pg.screen.layout).slots.length - 1, cursor + d)); changed(); return; }
-            if (pg.group === 'units' && !pg.unit) { cursor = Math.max(0, Math.min(units.length - 1, cursor + d)); changed(); return; }
+            if (pg.group === 'units' && !pg.unit) {
+                const l = pages(), same = (x) => x.group === 'units' && !x.unit;
+                const count = (p) => Math.max(0, Math.min(CARDS, units.length - p.p * CARDS));
+                cursor += d;
+                while (cursor >= count(current()) && page < l.length - 1 && same(l[page + 1])) { cursor -= Math.max(1, count(current())); page++; }
+                while (cursor < 0 && page > 0 && same(l[page - 1])) { page--; cursor += Math.max(1, count(current())); }
+                cursor = Math.max(0, Math.min(Math.max(0, count(current()) - 1), cursor));
+                changed(); return;
+            }
             if (!pg.unit && pg.group !== 'trips' && pg.group !== 'energy') return;
             if (pg.group === 'trips') { turnPage(d > 0 ? 1 : -1); return; }
             // a list: row by row, on into the group's next / previous page
@@ -1435,7 +1547,7 @@ mgu.run({
             if (pg.dashboard) { turnPage(1); return; }
             if (pg.group === 'hunter') { hunterTab.press(pg.p); changed(); return; }
             if (pg.screen) { openGauge(cursor); return; }                                          // a gauge: choose its value
-            if (pg.group === 'units' && !pg.unit) { if (units[cursor]) goUnit(units[cursor]); return; }
+            if (pg.group === 'units' && !pg.unit) { const u = orderedUnits()[pg.p * CARDS + cursor]; if (u) goUnit(u); return; }
             if (pg.group === 'trips' && pg.p === 1) openPrice();
             // on one of this drive's totals: they start again
             if (pg.group === 'engine') { const r = listRows(pg)[cursor]; if (r && r.useful && isTotal(r.useful)) driveReset('by hand', true); }
@@ -1517,37 +1629,79 @@ mgu.run({
         let gliding = false;              // a list still gliding to where it was scrolled: draw the next frame too
         const browseNote = (s) => (browsing ? s : null);
 
-        function drawUnits(cv, t) {
-            const p = G.panel(cv, t, 24, 52, 1552, 460, 'Control units');
-            let bx = 42 + cv.textWidth('Control units', 26, { font: 'bold' }) + 28;
-            bx += G.button(cv, t, bx, 62, 0, 38, busy ? 'Scanning...' : 'Scan units', scanUnits, { key: 'scan', busy, primary: !units.length }) + 12;
-            const note = browseNote('knob: choose  ·  press: open') || msg || (units.length ? units.length + ' ' + plural(units.length, 'answered', 'answered') : '');
-            if (busy) {
-                const w = 300, x = 1552 - w, f = (Date.now() / 1200) % 1;
-                cv.roundRect(x, 71, w, 8, 4, t.track);
-                cv.roundRect(x + f * (w - 80), 71, 80, 8, 4, t.accent);
-                cv.text(fit(cv, note, 22, x - 20 - bx), x - 20, 88, 22, t.text, { align: 'right' });
-            } else if (note) cv.text(fit(cv, note, 22, 1552 - bx - 24), 1552, 88, 22, phase === 'error' ? t.crit : t.dim, { align: 'right' });
-            if (!units.length) {
-                const mid = Math.round((p.y + p.h) / 2) + 20;
-                cv.text(busy ? 'Scanning...' : 'Scan units to see the car\'s control units (ignition on)', 800, mid, 30, t.dim, { align: 'center' });
-                cv.text('Only reads: identification and live values, nothing is written or changed in the car.', 800, mid + 44, 22, t.dim, { align: 'center' });
+        function drawUnits(cv, t, pg) {
+            const extra = cv.extra || 0;
+            const list = orderedUnits();
+            const start = pg ? pg.p * CARDS : 0, slice = list.slice(start, start + CARDS);
+            const activeCount = list.filter((u) => !u.silent).length;
+
+            // Frameless editorial header matching 02-params-05-units.png
+            cv.text('ПРЯМОЕ ЧТЕНИЕ ЖИВЫХ КАНАЛОВ ПО БЛОКАМ BMW G32', 44, 78, 14, K.C.champagne, { font: 'bold', spacing: 0.9, literal: true });
+            const rightTop = busy ? (msg || 'ОПРОС БЛОКОВ...')
+                : browsing ? 'ШАЙБА: ВЫБОР · НАЖАТИЕ: ОТКРЫТЬ'
+                : list.length ? activeCount + ' АКТИВНЫХ ЭБУ · СТР. ' + ((pg ? pg.p : 0) + 1) + '/' + (pg ? pg.n : 1)
+                : 'НАЖМИТЕ «СКАНИРОВАТЬ БЛОКИ»';
+            cv.text(fit(cv, rightTop, 13, 520, { font: 'bold' }), 1554, 78, 13, phase === 'error' ? K.C.ruby : K.C.muted, { align: 'right', font: 'bold', spacing: 0.6, literal: true });
+
+            if (!list.length) {
+                const mid = 264 + Math.round(extra * 0.4);
+                cv.text(busy ? 'Сканирование блоков...' : 'Отсканируйте блоки автомобиля (зажигание включено)', 800, mid, 26, K.C.dim, { align: 'center', literal: true });
+                cv.text('Только чтение: идентификация и живые значения, ничего не изменяется.', 800, mid + 38, 18, K.C.muted, { align: 'center', literal: true });
+                K.btn(cv, t, 680, mid + 66, 240, 40, busy ? 'Scanning...' : 'Scan units', scanUnits, { key: 'scan', busy, primary: true, size: 17 });
+                K.fiberStrip(cv, extra);
                 return;
             }
-            const cw = 296, ch = 76;
-            units.slice(0, CARDS).forEach((u, i) => {
-                const x = 48 + (i % COLS) * (cw + 8), y = 116 + Math.floor(i / COLS) * (ch + 8);
-                const on = browsing && i === cursor, col = u.silent ? t.dim : GO;
-                cv.roundRect(x, y, cw, ch, 10, withAlpha('#b4bccc', on ? 0.16 : 0.07));
-                cv.fillRect(x, y + 12, 4, ch - 24, u.silent ? t.dim : t.sel || t.accent);
-                if (on) cv.strokeRoundRect(x, y, cw, ch, 10, 2, t.sel || t.accent);
-                cv.text(fit(cv, unitName(u), 24, cw - 40, { font: 'bold' }), x + 20, y + 32, 24, t.text, { font: 'bold' });
-                const sub = '0x' + hex(u.addr) + (u.variant ? '  ·  ' + u.variant : details() && u.index ? '  ·  index ' + u.index : '');
-                cv.text(fit(cv, sub, 18, cw - 70), x + 20, y + 60, 18, t.dim);
-                cv.circle(x + cw - 20, y + 54, 6, col);
-                if (cv.own) cv.target(x, y, cw, ch, () => goUnit(u), 'unit:' + u.addr);      // a tap or press opens it
+
+            // Open 3x3 frameless tiles (NO rounded box borders — left accent bar + bottom hairline only)
+            const cols = 3, gx = 44, gapX = 34, gapY = 26;
+            const cw = Math.floor((1512 - gapX * (cols - 1)) / cols);
+            const ch = 104;
+            const topY = 104 + Math.round(extra * 0.1);
+            slice.forEach((u, i) => {
+                const colIdx = i % cols, rowIdx = Math.floor(i / cols);
+                const x = gx + colIdx * (cw + gapX);
+                const y = topY + rowIdx * (ch + gapY);
+                const on = (browsing && i === cursor) || (!browsing && i === 0 && pg && pg.p === 0);
+                const active = !u.silent;
+                const statusCol = active ? K.C.emerald : K.C.muted;
+
+                if (on && cv.gradientRect) {
+                    cv.gradientRect(x, y, cw, ch, [[0, withAlpha(K.C.deepBlue, 0.42)], [1, withAlpha(K.C.royal, 0.08)]]);
+                } else if (on) {
+                    cv.fillRect(x, y, cw, ch, withAlpha(K.C.deepBlue, 0.25));
+                }
+                if (on) cv.fillRect(x, y, 4, ch, K.C.ice);
+                cv.fillRect(x, y + ch - 1, cw, 1, on ? K.C.ice : withAlpha('#8bd4ff', 0.16));
+
+                const idLine = '0x' + hex(u.addr) + ' · ' + (u.variant || (ECU[u.addr] ? ECU[u.addr].split(' ')[0] : 'ECU')) + (u.index && details() ? ' · ' + u.index : '');
+                cv.text(fit(cv, idLine, 14, cw - 150, { font: 'bold' }), x + 18, y + 32, 14, K.C.ice, { font: 'bold', spacing: 0.4, literal: true });
+
+                const cat = u.sgbd ? catalog(u.sgbd) : null;
+                const nChan = cat && cat.meta && cat.meta.order ? cat.meta.order.length : 0;
+                const statusTxt = !active ? 'НЕТ ОТВЕТА' : nChan ? (nChan + ' КАНАЛОВ') : 'НА СВЯЗИ';
+                cv.text(statusTxt, x + cw - 10, y + 32, 13, statusCol, { align: 'right', font: 'bold', spacing: 0.4, literal: true });
+
+                cv.text(fit(cv, unitTitleRu(u), 24, cw - 28), x + 18, y + 72, 24, active ? K.C.white : K.C.muted, { literal: true });
+                if (cv.own) cv.target(x, y, cw, ch, () => goUnit(u), 'unit:' + u.addr);
             });
-            if (units.length > CARDS) cv.text('+ ' + (units.length - CARDS) + ' more', 1552, 506, 20, t.dim, { align: 'right' });
+
+            // Clean minimal footer bar: Scan + Previous/Next pagination (all 33 ECUs reachable!)
+            const fy = 468 + Math.round(extra * 0.65);
+            let bx = 44;
+            bx += K.btn(cv, t, bx, fy, 0, 32, busy ? 'Scanning...' : 'Scan units', scanUnits, { key: 'scan', busy, size: 15 }) + 10;
+            if (pg && pg.n > 1) {
+                bx += K.btn(cv, t, bx, fy, 0, 32, 'Previous', () => turnPage(-1), { key: 'units-prev', busy: pg.p === 0, size: 15 }) + 10;
+                bx += K.btn(cv, t, bx, fy, 0, 32, 'Next', () => turnPage(1), { key: 'units-next', busy: pg.p === pg.n - 1, size: 15 }) + 10;
+            }
+            if (busy) {
+                const w = 260, x = 1554 - w, f = (Date.now() / 1200) % 1;
+                cv.roundRect(x, fy + 12, w, 6, 3, K.C.track);
+                cv.roundRect(x + f * (w - 80), fy + 12, 80, 6, 3, K.C.ice);
+            } else {
+                const range = (start + 1) + '–' + (start + slice.length) + ' из ' + list.length + ' ЭБУ';
+                cv.text(range + ' · нажмите на блок для входа', 1554, fy + 21, 13, K.C.muted, { align: 'right', literal: true });
+            }
+            K.fiberStrip(cv, extra);
         }
 
         /** a unit's page: its identification, (engine) its OBD-II data, every identifier of its catalog */
@@ -1586,7 +1740,7 @@ mgu.run({
             gliding = PAGES.listPanel(cv, t, G, fit, {
                 title: u.demo ? 'Engine' : B57.matches(u) ? 'B57 · DDE + OBD-II' : 'Двигатель · OBD-II',
                 note: u.silent || u.demo || browsing ? note : B57.matches(u) ? '0F1FE8 · D83BX7C0 · только чтение'
-                    : u.index ? 'Другой блок · только OBD-II' : 'Для определения DDE откройте «Блоки» → «Сканировать блоки»',
+                    : u.index ? 'Другой блок · только OBD-II' : 'Для определения DDE откройте «Блоки» · «Сканировать блоки»',
                 noteColor: u.silent ? t.warn : null, details: details(),
                 buttons: counts ? [{ label: 'Reset drive totals', run: () => driveReset('by hand', true), key: 'drivereset' }] : null,
                 rows: rows.map((row) => {
@@ -1662,55 +1816,67 @@ mgu.run({
             const now = Date.now(), cu = currency();
             if (pg.p === 1) { drawTotals(cv, t, now, cu); return; }
             const b = board.read(now, useDemo() ? {} : sigLast, tc.price);
-            const title = 'Поездка BMW' + (b.start ? '   ·   Начало  ' + b.start : '');
-            G.panel(cv, t, 24, 52, 1552, 196, title);
-            titleButtons(cv, t, title, [{ label: 'Totals', run: () => turnPage(1), key: 'totals' }]);
             const money = cu === 'RUB' ? 'руб.' : cu;
-            const units = {km:'км','km/h':'км/ч','l/100 km':'л/100 км',l:'л'};
+            const unitsMap = { km: 'км', 'km/h': 'км/ч', 'l/100 km': 'л/100', l: 'л' };
             const cells = [
-                { label: 'Путь', value: b.km, unit: 'km', decimals: b.precise ? 1 : 0 },
-                { label: 'Длительность', text: b.duration },
-                { label: 'Средняя скорость', value: b.speed, unit: 'km/h', decimals: 1 },
-                { label: 'Средний расход', value: b.avg, unit: 'l/100 km', decimals: 1 },
-                { label: 'Топливо · расчёт', value: b.litres, unit: 'l', decimals: 2 },
-                { label: 'Стоимость · расчёт', value: b.cost, unit: money, decimals: cu === 'RUB' ? 0 : 2 }
+                { label: 'Путь', eye: 'ТЕКУЩИЙ ПУТЬ', value: b.km, unit: 'km', decimals: b.precise ? 1 : 0, col: K.C.ice },
+                { label: 'Длительность', eye: 'ВРЕМЯ В ПУТИ', text: b.duration, col: K.C.white },
+                { label: 'Средняя скорость', eye: 'СРЕДНЯЯ СКОРОСТЬ', value: b.speed, unit: 'km/h', decimals: 1, col: K.C.emerald },
+                { label: 'Средний расход', eye: 'СРЕДНИЙ РАСХОД', value: b.avg, unit: 'l/100 km', decimals: 1, col: K.C.champagne },
+                { label: 'Топливо · расчёт', eye: 'ТОПЛИВО · РАСЧЁТ', value: b.litres, unit: 'l', decimals: 2, col: K.C.ice },
+                { label: 'Стоимость · расчёт', eye: 'СТОИМОСТЬ · РАСЧЁТ', value: b.cost, unit: money, decimals: cu === 'RUB' ? 0 : 2, col: K.C.white }
             ].map(readoutIn);
-            cells.forEach((c,i) => {
-                const x = 48 + i*254;
-                const text = c.text || (Number.isFinite(c.value) ? c.value.toFixed(c.decimals).replace('.',',') : null);
-                const unit = text && c.unit ? units[c.unit] || c.unit : '';
-                const size = text ? Math.min(50, Math.floor((222-cv.textWidth(unit,19))*50 /
-                    Math.max(1,cv.textWidth(text,50,{font:'num'})))) : 50;
-                if (i) cv.fillRect(x-18,116,1,69,t.grid || t.dim);
-                G.readout(cv,t,x,107,{label:c.label, labelSize:20, text, unit, size});
+
+            // Pure open obsidian KPI row with slanted glowing left blades (matches 02-params-04-trips.png)
+            cells.forEach((c, i) => {
+                const x = 44 + i * 252;
+                const text = c.text || (Number.isFinite(c.value) ? c.value.toFixed(c.decimals).replace('.', ',') : null);
+                const unit = text && c.unit ? unitsMap[c.unit] || c.unit : '';
+                K.blade(cv, x, 92, 66, text ? c.col : K.C.muted, 3.5);
+                const tx = x + 22;
+                const size = text ? Math.min(44, Math.floor((202 - cv.textWidth(unit, 16)) * 44 /
+                    Math.max(1, cv.textWidth(text, 44, { font: 'num' })))) : 44;
+                G.readout(cv, Object.assign({}, t, { text: text ? c.col : K.C.muted, dim: K.C.dim }), tx, 90, {
+                    label: c.label, labelSize: 13, text, unit, size
+                });
             });
+
+            // Subtle compact status + Totals button + fuel price line
+            K.btn(cv, t, 1412, 178, 142, 30, 'Totals', () => turnPage(1), { key: 'totals', size: 15 });
             const msg = useDemo() ? 'В деморежиме штатные данные недоступны' :
                 b.conflict ? 'Периоды БК и приборки расходятся. Путь и расчёты скрыты.' :
                 b.clusterOnly ? 'Данные приборки. Нет свежих средних значений БК.' :
                 !b.hasBoard ? 'Ожидание данных бортового компьютера BMW' :
-                b.km===null ? 'Ожидание пути за тот же период' :
-                b.avg===null || b.speed===null ? 'Часть средних значений БК недоступна' : '';
-            if (msg) cv.text(msg,48,230,20,t.dim);
-            const price = tc.price ? 'Цена топлива  '+tc.price.toFixed(2).replace('.',',')+' '+money+'/л' : 'Задайте цену топлива в итогах';
-            cv.text(price,1552,230,20,t.dim,{align:'right'});
-            cv.text(b.hasBoard ? 'БК BMW  ·  С начала поездки' : b.clusterOnly ? 'Приборка BMW' : '',1552,88,21,t.dim,{align:'right'});
-            drawHistory(cv, t, G, titleButtons, history.data, cu, changed);
+                b.km === null ? 'Ожидание пути за тот же период' :
+                b.avg === null || b.speed === null ? 'Часть средних значений БК недоступна' :
+                (b.start ? 'Старт: ' + b.start + ' · ' : '') + (tc.price ? 'Цена топлива ' + tc.price.toFixed(2).replace('.', ',') + ' ' + money + '/л' : 'Задайте цену топлива в итогах');
+            if (msg) cv.text(msg, 44, 198, 14, b.conflict ? K.C.amber : K.C.muted, { literal: true });
+            const odoObj = sigValue(SIG.ITEMS.odo);
+            const odo = odoObj && !odoObj.bad && !odoObj.stale && !odoObj.raw && Number.isFinite(odoObj.n) ? odoObj.n : null;
+            drawHistory(cv, t, G, titleButtons, history.data, cu, changed, odo);
+            K.fiberStrip(cv, cv.extra || 0);
         }
         function drawTotals(cv, t, now, cu) {
-            const title = 'Итоги поездок BMW';
-            G.panel(cv, t, 24, 52, 1552, 300, title);
-            titleButtons(cv, t, title, [{ label: 'Поездка BMW', run: () => turnPage(-1), key: 'trips' }]);
-            cv.text('До 30 завершённых поездок и текущая',1552,89,20,t.dim,{align:'right'});
+            const extra = cv.extra || 0;
+            const title = 'ИТОГИ ПОЕЗДОК BMW';
+            K.surface(cv, 24, 48, 1552, 302, 6);
+            K.blade(cv, 42, 62, 24, K.C.ice, 4);
+            cv.text(title, 58, 83, 22, K.C.white, { font: 'bold', spacing: 0.3, literal: true });
+            const bx = 58 + cv.textWidth(title, 22, { font: 'bold', literal: true }) + 24;
+            K.btn(cv, t, bx, 56, 0, 34, 'Поездка BMW', () => turnPage(-1), { key: 'trips', size: 17 });
+            cv.text('До 30 завершённых поездок и текущая', 1554, 82, 18, K.C.champagne, { align: 'right', literal: true });
+            K.hairline(cv, 42, 98, 1516, false);
+
             const money = cu === 'RUB' ? 'руб.' : cu;
             const totals = HISTORY.totals(history.data, now, cu);
-            const fmt = (n,d) => Number.isFinite(n) ? n.toFixed(d).replace('.',',') : '—';
-            const value = (n,u,d) => {
+            const fmt = (n, d) => Number.isFinite(n) ? n.toFixed(d).replace('.', ',') : '—';
+            const value = (n, u, d) => {
                 if (!Number.isFinite(n)) return '—';
-                const v = U.shown({n,u,d});
-                return fmt(v.n,v.d);
+                const v = U.shown({ n, u, d });
+                return fmt(v.n, v.d);
             };
-            const row = (label,x) => [label,String(x.n),value(x.km,'km',1),value(x.litres,'l',2),
-                value(x.avg,'l/100 km',1),fmt(x.cost,cu==='RUB' ? 0 : 2)];
+            const row = (label, x) => [label, String(x.n), value(x.km, 'km', 1), value(x.litres, 'l', 2),
+                value(x.avg, 'l/100 km', 1), fmt(x.cost, cu === 'RUB' ? 0 : 2)];
             const rows = [
                 row('Текущая поездка', totals.current),
                 row('Последние 5 завершённых', totals.last),
@@ -1719,21 +1885,30 @@ mgu.run({
                 row('За 30 дней', totals.month),
                 row('Все сохранённые', totals.all)
             ];
-            const unit = u => ({km:'км',l:'л','l/100 km':'л/100 км'})[shownUnit(u)] || shownUnit(u);
-            const cols = [{label:'Период',w:380},{label:'Поездки',w:150,align:'right'},
-                {label:'Путь, '+unit('km'),w:220,align:'right'},
-                {label:'Топливо, '+unit('l'),w:226,align:'right'},
-                {label:'Расход, '+unit('l/100 km'),w:242,align:'right'},
-                {label:'Стоимость, '+money,w:286,align:'right'}];
-            G.table(cv,t,48,108,1504,cols,rows,{rowH:35,size:24});
-            G.panel(cv, t, 24, 364, 1552, 148, 'Цена топлива');
-            titleButtons(cv, t, 'Цена топлива', [{ label: 'Изменить', run: openPrice, key: 'price' }], 364);
-            G.readout(cv, t, 48, 414, { text: tc.price ? fmt(tc.price,2) : 'Не задана',
-                unit: tc.price ? money+'/л' : '', size:56 });
-            cv.text('Поездки учитываются по дате начала. Архив приложения исключён.',520,409,20,t.dim);
-            cv.text('Расход за период рассчитан по сумме литров и общему пути.',520,447,20,t.dim);
+            const unit = u => ({ km: 'км', l: 'л', 'l/100 km': 'л/100 км' })[shownUnit(u)] || shownUnit(u);
+            const cols = [{ label: 'Период', w: 380 }, { label: 'Поездки', w: 150, align: 'right' },
+                { label: 'Путь, ' + unit('km'), w: 220, align: 'right' },
+                { label: 'Топливо, ' + unit('l'), w: 226, align: 'right' },
+                { label: 'Расход, ' + unit('l/100 km'), w: 242, align: 'right' },
+                { label: 'Стоимость, ' + money, w: 286, align: 'right' }];
+            G.table(cv, Object.assign({}, t, { dim: K.C.champagne, text: K.C.white }), 48, 108, 1504, cols, rows, { rowH: 34, size: 23, headerSize: 15 });
+
+            K.surface(cv, 24, 364, 1552, 140 + extra, 6);
+            K.blade(cv, 42, 378, 22, K.C.emerald, 4);
+            cv.text('ЦЕНА ТОПЛИВА', 58, 398, 20, K.C.white, { font: 'bold', spacing: 0.3, literal: true });
+            const pbx = 58 + cv.textWidth('ЦЕНА ТОПЛИВА', 20, { font: 'bold', literal: true }) + 24;
+            K.btn(cv, t, pbx, 372, 0, 34, 'Изменить', openPrice, { key: 'price', primary: true, size: 17 });
+            K.hairline(cv, 42, 412, 1516, false);
+            G.readout(cv, Object.assign({}, t, { text: K.C.white, dim: K.C.dim }), 48, 424, {
+                text: tc.price ? fmt(tc.price, 2) : 'Не задана',
+                unit: tc.price ? money + '/л' : '', size: 54
+            });
+            K.vline(cv, 496, 422, 68);
+            cv.text('Поездки учитываются по дате начала. Архив приложения исключён.', 524, 434, 19, K.C.dim, { literal: true });
+            cv.text('Расход за период рассчитан по сумме литров и общему пути.', 524, 464, 19, K.C.dim, { literal: true });
             cv.text(HISTORY.saneTime(now) ? 'Цена сохраняется для каждой поездки. Прочерк означает, что данных недостаточно.' :
-                'Проверьте дату МГУ. Расчёт итогов приостановлен.',520,485,20,t.dim);
+                'Проверьте дату МГУ. Расчёт итогов приостановлен.', 524, 494, 19, HISTORY.saneTime(now) ? K.C.muted : K.C.amber, { literal: true });
+            K.fiberStrip(cv, extra);
         }
 
         /** a screen of your own: its gauges (the one chosen marked while browsing) */
@@ -1790,7 +1965,7 @@ mgu.run({
             drawnAt = Date.now();
             drawn = version;
             gliding = false;
-            const t = ctx.theme();
+            const t = Object.assign({}, ctx.theme(), { bg: K.C.bg });
             const cv = ctx.canvas(W, H).clear(t.bg);
             if (!!cv.own !== scrolls) {
                 // the kit runs the screen now, or no longer: lists scroll or are paged; the same list stays shown
@@ -1805,12 +1980,14 @@ mgu.run({
             else if (pg.dashboard) DASH.draw(cv, t, G, dashboardData());
             else if (pg.screen) drawScreen(cv, t, pg);
             else if (pg.group === 'trips') drawTrips(cv, t, pg);
+            else if (pg.group === 'signals' && pg.hero) VIEWS.drawSignalsHero(cv, t, G, signalsHeroData(), () => turnPage(1));
             else if (pg.group === 'signals') drawSignals(cv, t, pg);
             else if (pg.group === 'energy') drawEnergy(cv, t, pg);
+            else if (pg.group === 'engine' && pg.hero) VIEWS.drawEngineHero(cv, t, G, engineHeroData(), () => turnPage(1), () => { const i = pages().findIndex((x) => x.group === 'energy'); if (i >= 0) { page = i; cursor = 0; buttons(); changed(); } });
             else if (pg.group === 'engine') drawEngine(cv, t, pg);
             else if (pg.group === 'hunter') hunterTab.draw(cv, t, pg.p);
             else if (pg.unit) drawUnit(cv, t, pg);
-            else drawUnits(cv, t);
+            else drawUnits(cv, t, pg);
             const pp = (x) => (x.n > 1 ? ' ' + (x.p + 1) + '/' + x.n : '');
             const ppTab = (x) => { const l = pages().filter((y) => tabOf(y.group) === tabOf(x.group)); return l.length > 1 ? ' ' + (l.indexOf(x) + 1) + '/' + l.length : ''; };
             // [this page's tab?, label, key]
@@ -1818,7 +1995,7 @@ mgu.run({
             if (tripsOn()) tabs.push([pg.group === 'trips', 'Trips', 'trips']);
             tabs.push([pg.group === 'signals', 'Signals' + (pg.group === 'signals' ? pp(pg) : ''), 'signals'],
                 [tabOf(pg.group) === 'engine', 'Engine' + (tabOf(pg.group) === 'engine' ? ppTab(pg) : ''), 'engine'],
-                [pg.group === 'units', pg.group === 'units' && pg.unit ? unitName(pg.unit).split(' ')[0] + pp(pg) : 'Units', 'units']);
+                [pg.group === 'units', pg.group === 'units' && pg.unit ? unitName(pg.unit).split(' ')[0] + pp(pg) : 'Units' + (pg.group === 'units' && !pg.unit ? pp(pg) : ''), 'units']);
             if (hunterTab.on()) tabs.push([pg.group === 'hunter', 'Hunter' + (pg.group === 'hunter' ? pp(pg) : ''), 'hunter']);
             tabKeys = tabs.map((x) => x[2]);
             const isDemo = (x) => (x.isSig ? !(x.sig && x.sig.tc) && sigDemo() : !!(x.unit && x.unit.demo));      // the trip computer's: always the car's
@@ -1841,7 +2018,7 @@ mgu.run({
             const line = (d) => { if (!d) return ''; const v = wvalue(d); return SCR.short(d.name).slice(0, Math.max(4, 21 - v.length)) + ' ' + v; };
             const first = list[0], frac = first && !first.noFraction && G.isNum(first.n) ? G.clamp((first.n - first.sc.min) / (first.sc.max - first.sc.min), 0, 1) : null;
             const cells = {
-                Title: [on ? 'Live Data' : '', 'Text'],
+                Title: [on ? translate('Live Data') : '', 'Text'],
                 TextRecordings: [on ? (sc ? line(list[0]) : 'Make a screen in the app') : '', 'Text'],
                 TextCam: [on ? line(list[1]) : '', 'Text'],
                 TimeElapsed: [on ? line(list[2]) : '', 'Text'],
@@ -1871,7 +2048,7 @@ mgu.run({
             if (sc) SCR.draw(rec, t, G, SCR.layout(sc.layout), slotsOf(sc).map(slotData), box, true, -1, fit);
             else {
                 const cx = box.x + box.w / 2, cy = box.y + box.h / 2;
-                rec.text('Live Data', cx, cy - 6, 30, t.text, { align: 'center', font: 'bold' });
+                rec.text(translate('Live Data'), cx, cy - 6, 30, t.text, { align: 'center', font: 'bold' });
                 rec.text(fit(rec, screens.length ? 'No Gauges ' + settings.get('widget') + ' (Settings)' : 'Make a screen in the app first', 16, box.w), cx, cy + 24, 16, t.text, { align: 'center' });
             }
             const cv = (wcan[key] || (wcan[key] = new ScaledCanvas(w, h, scale))).clear([0, 0, 0, 0]);
@@ -1898,7 +2075,7 @@ mgu.run({
         const redraw = () => { changed(); setTimeout(changed, 600); };
         ui.onVisible((name, on) => {
             if (name !== 'MAIN') return;
-            if (on) { maybeAuto(); redraw(); buttons(); } else { history.save(true); link.cancel(); browse(false); syncReaders(); }
+            if (on) { maybeAuto(); redraw(); buttons(); } else { history.save(true); if (tc.ver !== tcSaved) saveTrips(); link.cancel(); browse(false); syncReaders(); }
         });
         if (ui.onFocus) ui.onFocus((name, on) => { if (name === 'MAIN' && on) redraw(); });
         if (ui.isVisible('MAIN')) maybeAuto();

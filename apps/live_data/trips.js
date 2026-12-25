@@ -135,12 +135,12 @@ class Trips {
      * KEEP trips), 'today', 'week' (7 days), 'month' (30 days), 'all'; all but 'last' with the trip going on.
      */
     total(kind, now) {
-        const out = blank(), days = { today: 1, week: 7, month: 30 }[kind], from = days ? dayKey(now - (days - 1) * DAY) : null;
+        const out = blank(), days = { today: 1, week: 7, month: 30 }[kind], today = dayKey(now), from = days ? dayKey(now - (days - 1) * DAY) : null;
         if (kind === 'last') this.trips.forEach((tr) => add(out, tr));
         else if (kind === 'all') SUMS.forEach((k) => { out[k] = this.all[k] || 0; });
-        else Object.keys(this.days).forEach((d) => { if (d >= from) SUMS.forEach((k) => { out[k] += this.days[d][k] || 0; }); });
+        else Object.keys(this.days).forEach((d) => { if (d >= from && d <= today) SUMS.forEach((k) => { out[k] += this.days[d][k] || 0; }); });
         const c = this.cur;
-        if (c && kind !== 'last' && (kind === 'all' || dayKey(c.start) >= from)) {
+        if (c && kind !== 'last' && (kind === 'all' || (dayKey(c.start) >= from && dayKey(c.start) <= today))) {
             out.n++; out.km += c.km; out.l += c.l; out.lNp += c.l;      // the trip going on: at the price now
             if (!hasFuel(c)) out.missing++;
         }

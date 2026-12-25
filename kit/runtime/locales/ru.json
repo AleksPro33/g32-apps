@@ -2749,5 +2749,8 @@
   "Scene controls unavailable": "Настройка сцены недоступна",
   "Custom 1": "Свой 1",
   "Custom 2": "Свой 2",
-  "Custom 3": "Свой 3"
+  "Custom 3": "Свой 3",
+  "Before": "До",
+  "Times": "Раз",
+  "Trace": "График"
 }

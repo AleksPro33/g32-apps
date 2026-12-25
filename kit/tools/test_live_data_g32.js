@@ -9,7 +9,7 @@ const { decode } = require('../runtime/sgbd');
 const std = require('../../apps/live_data/std');
 const app = require('fs').readFileSync(require('path').join(__dirname, '../../apps/live_data/main.js'), 'utf8');
 
-assert.strictEqual(spec.version, '1.2.38');
+assert.strictEqual(spec.version, '1.3.0');
 assert.strictEqual(spec.settings.find((s) => s.key === 'demo').default, 'off');
 ['auto', 'off', null, undefined].forEach((value) => assert.strictEqual(P.demoEnabled(value), false));
 assert.strictEqual(P.demoEnabled('on'), true);
@@ -78,4 +78,34 @@ assert.strictEqual(partial.total('all', 3000).l, null);
 assert.strictEqual(partial.total('today', 3000).cost, null);
 partial.feed(4000, {speed: 0, running: 'off', lph: 4, src: 'engine unit'});
 assert.strictEqual(partial.cur.lIdle, 0);
-console.log('Live Data G32 1.2.38 OK');
+
+// 1.2.39: SOME/IP invalid sentinels verified on G32 MGU schemas (4095 / 63)
+const SIG = require('../../apps/live_data/signals');
+assert.ok(SIG.value(SIG.ITEMS.avgCons1, SIG.ITEMS.avgCons1, { consumptionAverage1BC1: 4095, statusUnitOfMeasurementConsumptionBC: 'VERBRAUCH_IN_L_S_100KM' }).bad);
+assert.ok(SIG.value(SIG.ITEMS.avgSpeed1, SIG.ITEMS.avgSpeed1, { speedAverage1BC1: 4095, statusUnitOfMeasurementSpeedBC: 'KM_S_H__KM' }).bad);
+assert.ok(SIG.value(SIG.ITEMS.avgCons2, SIG.ITEMS.avgCons2, { consumptionAverage2BC2: 4095, statusUnitOfMeasurementConsumptionBC: 'VERBRAUCH_IN_L_S_100KM' }).bad);
+assert.ok(SIG.value(SIG.ITEMS.avgSpeed2, SIG.ITEMS.avgSpeed2, { speedAverage2BC2: 4095, statusUnitOfMeasurementSpeedBC: 'KM_S_H__KM' }).bad);
+assert.ok(SIG.value(SIG.ITEMS.tripTime, SIG.ITEMS.tripTime, { rideDurationHours: 4095, rideDurationMinutes: 10 }).bad);
+assert.ok(SIG.value(SIG.ITEMS.powerMax, SIG.ITEMS.powerMax, { displayMaximumValuePower: 4095 }).bad);
+assert.ok(SIG.value(SIG.ITEMS.torqueMax, SIG.ITEMS.torqueMax, { displayMaximumValueTorque: 4095 }).bad);
+assert.ok(SIG.value(SIG.ITEMS.pitch, SIG.ITEMS.pitch, { nickgeschwindigkeitSchwerpunkt: 4095 }).bad);
+assert.ok(SIG.value(SIG.ITEMS.slope, SIG.ITEMS.slope, { actualValueLongitudinalGradientRoadway: 4095 }).bad);
+assert.ok(SIG.value(SIG.ITEMS.slopeSide, SIG.ITEMS.slopeSide, { actualValueTransverseGradientRoadway: 4095 }).bad);
+assert.ok(SIG.value(SIG.ITEMS.mass, SIG.ITEMS.mass, { massVehicle: 4095 }).bad);
+assert.ok(SIG.value(SIG.ITEMS.abs, SIG.ITEMS.abs, { qualifierFunctionABS: 4095 }).bad);
+assert.ok(SIG.value(SIG.ITEMS.asc, SIG.ITEMS.asc, { qualifierFunctionASC: 4095 }).bad);
+assert.ok(SIG.value(SIG.ITEMS.dsc, SIG.ITEMS.dsc, { qualifierFunctionFDR: 4095 }).bad);
+assert.ok(SIG.value(SIG.ITEMS.braking, SIG.ITEMS.braking, { statusBrakingDriver: 63 }).bad);
+assert.strictEqual(SIG.value(SIG.ITEMS.avgCons1, SIG.ITEMS.avgCons1, { consumptionAverage1BC1: 105, statusUnitOfMeasurementConsumptionBC: 'VERBRAUCH_IN_L_S_100KM' }).n, 10.5);
+assert.strictEqual(SIG.value(SIG.ITEMS.tripTime, SIG.ITEMS.tripTime, { rideDurationHours: 2, rideDurationMinutes: 12 }).text, '2:12 h');
+
+// 1.2.39: future clock-jump day entries must not pollute today/week/month totals
+const withFuture = new Trips({ v: 2, price: 92, days: { '2026-12-25': { n: 2, km: 51.1, l: 0, cost: 0, lNp: 0, missing: 2, unknownCost: 0 }, '2179-06-05': { n: 1, km: 10.8, l: 0, cost: 0, lNp: 0, missing: 1, unknownCost: 0 } } }, 'RUB');
+const dec25 = new Date(2026, 11, 25, 16, 0, 0).getTime();
+assert.strictEqual(withFuture.total('today', dec25).n, 2);
+assert.strictEqual(withFuture.total('today', dec25).km, 51.1);
+assert.strictEqual(withFuture.total('month', dec25).n, 2);
+assert.ok(/\['pFL', 'ptFL', 'boost'\]/.test(app), 'boost cleared on pressure unit change');
+assert.ok(/history\.save\(true\);\s*if \(tc\.ver !== tcSaved\) saveTrips\(\);/.test(app), 'trips saved on hide');
+assert.ok(/const gn = Math\.max\(1, Math\.ceil\(units\.length \/ CARDS\)\);/.test(app), 'units grid paginated');
+console.log('Live Data G32 1.3.0 OK');

@@ -15,6 +15,18 @@
 const G = require('./kit/gauges');
 const { withAlpha } = require('./kit/canvas');
 const { shortName, stateAtStep } = require('./hunter');
+const K = require('./cockpit');
+const C = K.C;
+
+function panel(cv, t, x, y, w, h, title) {
+    K.surface(cv, x, y, w, h, 6);
+    if (title) {
+        K.blade(cv, x + 18, y + 14, 22, C.ice, 4);
+        cv.text(title, x + 34, y + 34, 21, C.white, { font: 'bold', spacing: 0.3 });
+        K.hairline(cv, x + 18, y + 46, w - 36, false);
+    }
+    return { x, y, w, h };
+}
 
 const GO = '#2fd27a', BLUE = '#5aa9ff', VIOLET = '#c77dff', PINK = '#ff7aa2', TEAL = '#7ee0d0';
 const LABELS = ['door', 'window', 'climate', 'wiper', 'light', 'button', 'mode', 'other'];
@@ -73,7 +85,7 @@ function rate(cv, t, x, y, w, h, per) {
 /* ---------- What changed ---------- */
 function changedPage(cv, t, s) {
     const H = s.hunter, list = s.changed, now = s.now;
-    const top = G.panel(cv, t, 24, 44, 1552, 104, null);
+    const top = panel(cv, t, 24, 48, 1552, 100, null);
     if (!H.markAt) {
         cv.text('Нажмите «Отметить до»', 48, 88, 28, t.text, { font: 'bold' });
         cv.text('Затем выполните одно действие, например откройте дверь.', 48, 124, 20, t.dim);
@@ -89,7 +101,7 @@ function changedPage(cv, t, s) {
     rate(cv, t, 1120, 62, 432, 64, H.perSecond(60));
     cv.text('Изменения в секунду за минуту', 1552, 142, 14, t.dim, { align: 'right' });
 
-    const p = G.panel(cv, t, 24, 162, 1552, 350, H.markAt ? 'Before and now' : 'Changed since the app started');
+    const p = panel(cv, t, 24, 160, 1552, 344, H.markAt ? 'Before and now' : 'Changed since the app started');
     const cols = [['Value', 48], ['Before', 690], ['Now', 900], ['Times', 1110], ['Trace', 1200], ['Last', 1552]];
     cols.forEach((c) => cv.text(c[0], c[1], 226, 14, t.dim, { font: 'bold', spacing: 0.3, align: c[0] === 'Last' ? 'right' : 'left' }));
     if (!list.length) {
@@ -119,7 +131,7 @@ function changedPage(cv, t, s) {
 /* ---------- Live ---------- */
 function livePage(cv, t, s) {
     const H = s.hunter, now = s.now, rows = H.recent(8000, { noisy: !s.noisyHidden }).slice(0, s.own ? 7 : 8);
-    G.panel(cv, t, 24, 44, 904, 468, 'Moving right now');
+    panel(cv, t, 24, 48, 904, 456, 'Moving right now');
     cv.text('the last 8 s, newest on top; a row lights up as it changes', 48, 112, 17, t.dim);
     if (!rows.length) cv.text(H.size() ? 'All quiet. Do something in the car.' : 'Waiting for the car to send something.', 48, 170, 22, t.dim);
     rows.forEach((r, k) => {
@@ -132,7 +144,7 @@ function livePage(cv, t, s) {
         cv.text(fit(cv, val(r.val), 19, 140), 700, y + 28, 19, glow > 0.3 ? GO : t.text, { font: 'bold' });
         cv.text(ago(age), 904, y + 28, 16, t.dim, { align: 'right' });
     });
-    G.panel(cv, t, 944, 44, 632, 232, 'Busiest, last 30 s');
+    panel(cv, t, 944, 48, 632, 224, 'Busiest, last 30 s');
     const busy = H.busiest(30000, 5), bmax = busy.length ? busy[0][1] : 1;
     if (!busy.length) cv.text('No changes in the last 30 s', 968, 140, 20, t.dim);
     busy.forEach((b, k) => {
@@ -141,7 +153,7 @@ function livePage(cv, t, s) {
         cv.roundRect(1196, y + 4, 300 * (b[1] / bmax), 18, 5, c);
         cv.text(String(b[1]), 1556, y + 18, 17, t.text, { align: 'right' });
     });
-    G.panel(cv, t, 944, 292, 632, 220, 'Changes a second');
+    panel(cv, t, 944, 286, 632, 218, 'Changes a second');
     const per = H.perSecond(60), tot = per.reduce((a, b) => a + b, 0);
     rate(cv, t, 1000, 350, 552, 110, per);
     cv.text('60 s ago', 1000, 482, 14, t.dim);
@@ -152,7 +164,7 @@ function livePage(cv, t, s) {
 /* ---------- Found ---------- */
 function foundPage(cv, t, s) {
     const items = Object.keys(s.found).map((k) => Object.assign({ key: k }, s.found[k])).sort((a, b) => b.at - a.at);
-    G.panel(cv, t, 24, 44, 560, 468, 'Found so far (' + items.length + ')');
+    panel(cv, t, 24, 48, 560, 456, 'Found so far (' + items.length + ')');
     const by = {};
     items.forEach((x) => { by[x.label] = (by[x.label] || 0) + 1; });
     const max = Math.max(1, Math.max.apply(null, LABELS.map((l) => by[l] || 0)));
@@ -164,7 +176,7 @@ function foundPage(cv, t, s) {
         cv.text(String(n), 560, y + 22, 20, t.text, { align: 'right' });
     });
     if (!s.own) cv.text('the label Label it uses now: ' + s.label, 48, 500, 16, t.dim);
-    G.panel(cv, t, 600, 44, 976, 468, 'Your labels');
+    panel(cv, t, 600, 48, 976, 456, 'Your labels');
     if (!items.length) {
         ['Nothing labelled yet.', '', 'On What changed, pick the row that moved when you did', 'something, choose its label in Settings (Signal Hunter: label),', 'press Label it. It is kept here and written to the app\'s', 'log, so Settings > QR log carries your list too.']
             .forEach((x, i) => cv.text(x, 624, 120 + i * 32, 21, i ? t.dim : t.text, { font: i ? 'label' : 'bold' }));
@@ -184,7 +196,7 @@ function foundPage(cv, t, s) {
 /* ---------- Playback ---------- */
 function playbackPage(cv, t, s) {
     const wl = s.windows, now = s.now;
-    G.panel(cv, t, 24, 44, 420, 468, 'Saved windows (' + wl.length + ')');
+    panel(cv, t, 24, 48, 420, 456, 'Saved windows (' + wl.length + ')');
     if (!wl.length) {
         ['None yet.', '', 'Press Save window right after', 'something happens: it keeps', s.before + ' s before and ' + s.after + ' s after', '(Settings: window length).']
             .forEach((x, i) => cv.text(x, 48, 120 + i * 32, 21, i ? t.dim : t.text, { font: i ? 'label' : 'bold' }));
@@ -200,7 +212,7 @@ function playbackPage(cv, t, s) {
     else if (wl.length > 1 && !s.own) cv.text('Next window picks another', 48, 500, 16, t.dim);
 
     const w = s.win, e = wl[s.wsel];
-    const p = G.panel(cv, t, 460, 44, 1116, 468, e ? 'Window from ' + clock(e.at) : 'Playback');
+    const p = panel(cv, t, 460, 48, 1116, 456, e ? 'Window from ' + clock(e.at) : 'Playback');
     if (!w) { cv.text(e ? 'This window could not be read.' : 'A saved window plays here, change by change.', 484, 130, 21, t.dim); return; }
     const n = w.changes.length, step = Math.min(s.step, n), span = Math.max(1, w.to - w.from), mark = e.at;
     const X = (tt) => 484 + ((tt - w.from) / span) * 1068;
@@ -238,7 +250,7 @@ function playbackPage(cv, t, s) {
 
 /* ---------- How it works ---------- */
 function helpPage(cv, t, s) {
-    G.panel(cv, t, 24, 44, 1552, 468, 'How the Signal Hunter tab works');
+    panel(cv, t, 24, 48, 1552, 456, 'How the Signal Hunter tab works');
     [
         ['1', 'It listens to what the car already sends the head unit.', 'The ' + s.fields + ' status fields the apps here read, on ' + s.ifaces + ' interfaces, split into single values. Not raw CAN: the head unit never shows apps that.'],
         ['2', 'Mark before, do one thing, read what changed.', 'Open a door, switch the A/C, press a button: What changed lists every value that moved since, before and now.'],
@@ -260,6 +272,7 @@ function draw(cv, t, page, s) {
     else if (page === 3) playbackPage(cv, t, s);
     else if (page === 4) helpPage(cv, t, s);
     else changedPage(cv, t, s);
+    K.fiberStrip(cv, cv.extra || 0);
 }
 
 module.exports = { draw, LABELS, val, fitName };

@@ -138,7 +138,7 @@ async function run(){
     assert(!bcWatch.closed);
     assert(history.every(w=>!w.closed));
     assert.strictEqual(watches.filter(w=>w.iface.endsWith('.ResetLogic2')).length,1);
-    hu.display.onTab(2); await tick(300);
+    hu.display.onTab(2); await tick(100); hu.display.onTab(2); await tick(300);
     assert(panel.rows.some(row=>row.sourceWarn && row.source.includes('Масштаб?')));
     assert(panel.rows.some(row=>row.source==='BMW CDS' && row.text==='62 °C'));
     save('signals');

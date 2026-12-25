@@ -52,6 +52,7 @@ async function check() {
     await wait(50);
     mock.display.onTab(2);
     mock.handlers.BTN_ACTION();
+    mock.display.onTab(2);
     await wait(550);
     await mock.loopFn();
     assert(rendered && rendered.title.includes('B57'), JSON.stringify(rendered));
