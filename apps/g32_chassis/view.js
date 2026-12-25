@@ -353,6 +353,8 @@ function draw(cv,t,s,v,rows,actions) {
         const error=errors.DSC||errors.DBE4||errors.DC6D||errors.DC6E;
         label(s.demo?'Только демонстрация':s.reason||error||v.offroadStatus||'Только чтение',
             1078,bottom-26,21,s.demo||error?gold:muted);
+        if(!s.demo && !s.reason && !error && ok(s.wheelHz))
+            num(fmt(s.wheelHz,1,' Гц'),1554,bottom-26,22,aqua,'right');
     } else {
         const all=[];
         units.forEach(u=>{ if(s.scans[u]) s.scans[u].value.forEach(d=>all.push([u,d])); });

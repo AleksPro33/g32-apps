@@ -103,7 +103,7 @@ class Pump {
         this.active=true;
         const step=async()=>{
             if(token!==this.token) return;
-            if(!r.fast || r.hold || r.reason()) { this.stop(); return; }
+            if(!r.pumping || r.hold || r.reason()) { this.stop(); return; }
             try { await r.tick(Date.now()); }
             catch(e) { this.warn(); this.stop(); return; }
             if(token!==this.token) return;

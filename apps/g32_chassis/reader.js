@@ -14,6 +14,11 @@ const profiles = {
 };
 const life = {DC05:6000,DC06:6000,D7A4:11000,DC75:5500,DB33:3500,DB57:3500,DBE4:2000,DC6D:6500,DC6E:6500};
 const OFFROAD = 6;
+const WHEEL_PERIOD = 200;
+// Leave space for the next wheel read. On a slow link, give an overdue
+// secondary read a turn after a wheel instead of starving it indefinitely.
+const offroadPeriods = {DC6D:3800,DC6E:3800,DC05:3400,DB33:2100,DB57:3000,DC75:3800,D7A4:8000};
+const offroadWithHistory = ['DC6D','DC6E','DC05','DB33','DC75'];
 const modeField = 'statusDSCSwitchHMI';
 const modeNames = ['DSC ON','DSC OFF','Помощь при старте',null,'TRACTION'];
 const modeIds = { DSC_EIN:0, DSC_AUS:1, ANFAHRHILFE_AKTIV:2, TRAKTIONSMODUS_EIN:4 };
@@ -70,7 +75,7 @@ class Reader {
         this.reset();
     }
     reset() {
-        if(this.fast && this.onBreak) this.onBreak();
+        if(this.pumping && this.onBreak) this.onBreak();
         this.epoch++;
         this.clearOffroad();
         const ticket=this.link.pendingTicket;
@@ -84,6 +89,9 @@ class Reader {
     }
     clearOffroad() {
         this.visit++;
+        this.afterWheel=false;
+        this.spareTime=true;
+        this.wheelTimes=[];
         this.mode=null;
         this.modePending=null;
         this.modeNext=0;
@@ -93,9 +101,17 @@ class Reader {
         });
     }
     get page() { return this._page; }
+    get pumping() { return this.fast || this.page===OFFROAD; }
     set page(i) {
         if(i!==3 && this.fast) this.setFast(false);
-        if(this._page===OFFROAD && i!==OFFROAD) this.clearOffroad();
+        if(this._page===OFFROAD && i!==OFFROAD) {
+            if(this.onBreak) this.onBreak();
+            this.clearOffroad();
+            this.pair=null;
+            const ticket=this.link.pendingTicket;
+            if(ticket && ticket.cancel) ticket.cancel();
+            Object.keys(offroadPeriods).forEach(k=>{ if(!this.errors[k]) delete this.due[k]; });
+        }
         this._page=i;
     }
     setFast(on,hold) {
@@ -228,6 +244,27 @@ class Reader {
         units.forEach(u=>{delete this.errors['DTC'+u];});
         this.scans={}; this.todo=units.slice(); return true;
     }
+    planOffroad(now) {
+        const due=this.due;
+        if(!this.ids.DSC && !(now<due.DSC)) return ['DSC','F150'];
+        const supported=this.ids.DSC===profiles.DSC[1];
+        const wheels=supported && !this.errors.DBE4;
+        const left=(due.DBE4||0)-now;
+        if(supported && left<=0 && (!this.afterWheel || !wheels)) return ['DSC','DBE4'];
+        const id=units.find(u=>!this.ids[u] && !(now<due[u]));
+        // Keep the dedicated damper log, but defer pressure and EPS if a
+        // second transaction would consume the wheel slot.
+        const keys=wheels && !this.spareTime ? offroadWithHistory : Object.keys(offroadPeriods);
+        const key=keys
+            .filter(k=>this.ids[owner[k]]===profiles[owner[k]][1] && !(now<due[k]))
+            .sort((a,b)=>(due[a]||0)-(due[b]||0))[0];
+        const aux=this.pair?['VDP','DC06']:id?[id,'F150']:key?[owner[key],key]:null;
+        // A failed DBE4 keeps its normal backoff, including permanent NRCs.
+        if(!wheels) return aux;
+        if(aux && this.afterWheel && (left>=75 || this.pair || id || now-(due[key]||0)>=500)) return aux;
+        if(left<=0) return ['DSC','DBE4'];
+        this.next=due.DBE4;
+    }
     plan(now) {
         if (this.page!==5 || !this.stopped(now)) this.todo=[];
         if(this.fast) {
@@ -247,6 +284,7 @@ class Reader {
             if(eps) { this.hsrBurst=0; return ['EPS','DB57']; }
             return;
         }
+        if(this.page===OFFROAD) return this.planOffroad(now);
         if (this.pair) return ['VDP','DC06'];
         if (this.todo.length) {
             const u=this.todo[0];
@@ -257,7 +295,6 @@ class Reader {
         const u=units.find(k=>!this.ids[k] && !(now<this.due[k]));
         if (u) return [u,'F150'];
         const keys=['DC05','DB33','DB57','D7A4','DC75'];
-        if(this.page===OFFROAD) keys.unshift(...profiles.DSC[2]);
         const eligible=keys.filter(k=>this.ids[owner[k]]===profiles[owner[k]][1] && !(now<this.due[k]));
         const k=eligible.sort((a,b)=>(this.due[a]||0)-(this.due[b]||0))[0];
         return k ? [owner[k],k] : null;
@@ -275,12 +312,13 @@ class Reader {
         if (!task) return;
         const [u,k]=task, key=k==='F150'?u:k==='DTC'?'DTC'+u:k;
         const [addr,sid,bytes]=request(u,k,this.ids[u]);
-        const epoch=this.epoch, stopId=this.stopId, visit=this.visit;
+        const epoch=this.epoch, stopId=this.stopId, visit=this.visit, offroad=this.page===OFFROAD;
         const current=()=>epoch===this.epoch && !this.reason() &&
-            (owner[k]!=='DSC' || (this.page===OFFROAD && this.visit===visit)) &&
+            (!offroad || (this.page===OFFROAD && this.visit===visit)) &&
             (k!=='DTC' || (stopId===this.stopId && this.page===5 && this.stopped(Date.now())));
-        const interval={DC05:2000,DB33:this.page===3?450:950,DB57:1100,D7A4:5000,DC75:this.page===2?750:2700,
-            DBE4:400,DC6D:3200,DC6E:3200};
+        const interval=offroad?offroadPeriods:
+            {DC05:2000,DB33:this.page===3?450:950,DB57:1100,D7A4:5000,DC75:this.page===2?750:2700};
+        if(offroad) this.afterWheel=k==='DBE4';
         this.busy=key;
         const fast=this.fast, start=clock();
         let delay=180;
@@ -289,7 +327,7 @@ class Reader {
                 {current,maxRetries:0,callTimeoutMs:1800,hardTimeoutMs:2600,pendingTimeoutMs:1700});
             if (!current()) return;
             const value=parse(u,k,b), at=Date.now();
-            if(fast && queue.required()) delay=25;
+            if((fast || offroad) && queue.required()) delay=25;
             delete this.errors[key];
             if (k==='F150') {
                 this.ids[u]=value;
@@ -312,7 +350,16 @@ class Reader {
                     const speed=validTime(this.speed,at,1200)?this.speed.value:null;
                     this.onSteer(Object.assign({at,start,end:clock(),speed,unit:u},value));
                 }
-                if (!fast && interval[k]) this.due[k]=at+interval[k];
+                if(k==='DBE4') {
+                    // Measure start to start, never catch up by issuing a burst.
+                    this.due[k]=now+WHEEL_PERIOD;
+                    this.spareTime=2*(at-now+delay)<=WHEEL_PERIOD;
+                    const times=this.wheelTimes;
+                    if(times.length && (at<=times[times.length-1] || at-times[times.length-1]>life.DBE4)) times.length=0;
+                    times.push(at);
+                    if(times.length>11) times.shift();
+                    if(this.onWheel) this.onWheel(this.snapshot(at));
+                } else if (!fast && interval[k]) this.due[k]=at+interval[k];
             }
         } catch(e) {
             if (!current()) return;
@@ -320,7 +367,8 @@ class Reader {
             const err=/^(NRC |Нет ответа|Формат|Чужой ответ)/.test(msg)?msg:
                 /байт/.test(msg)?'Длина ответа':'Канал занят';
             this.errors[key]=err;
-            if(fast && err==='NRC 21') delay=1000;
+            if((fast || offroad) && err==='NRC 21') delay=1000;
+            if(k==='DBE4') this.wheelTimes=[];
             if(fast && this.onBreak) this.onBreak(u);
             delete this.data[k];
             if (k==='F150' && this.todo[0]===u) this.todo.shift();
@@ -347,6 +395,11 @@ class Reader {
                 if(owner[k]==='DSC') out[k+'At']=this.data[k].at;
             }
         });
+        if(out.DBE4At && this.wheelTimes.length>=3) {
+            const times=this.wheelTimes;
+            const span=times[times.length-1]-times[0];
+            out.wheelHz=(times.length-1)*1000/span;
+        }
         if(this.page===OFFROAD && validTime(this.mode,now,2800)) {
             out.modeAt=this.mode.at;
             out.modeCode=this.mode.code;

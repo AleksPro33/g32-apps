@@ -16,7 +16,10 @@ mgu.run({
         const flush=()=>{ archive.flush(); dampers.flush(); offroad.flush(); steering.flush(); };
         const v={page:0,metric:0,offset:0,codes:0};
         const simulation=()=>settings.get('simulation')==='on';
-        const pump=new Pump(reader,()=>ctx.log.warn('Опрос рулевого управления прерван'));
+        const pump=new Pump(reader,()=>ctx.log.warn('Опрос шасси прерван'));
+        reader.onWheel=row=>{
+            if(!simulation() && settings.get('history')===true) offroad.add(row);
+        };
         const newRun=()=>{
             v.run=new Run();
             v.origin=clock();
@@ -122,7 +125,7 @@ mgu.run({
         if(ctx.app && ctx.app.on) ctx.app.on('shutdown',()=>{pump.stop(); reader.set('visible',false);flush();});
         ctx.loop('MAIN',5,()=>{
             const now=Date.now(), sim=simulation(), t=ctx.theme();
-            if(!sim && reader.fast) {
+            if(!sim && reader.pumping) {
                 if(!reader.hold && !reader.reason()) pump.wake();
             } else if(!sim) reader.tick(now).catch(()=>ctx.log.warn('Опрос шасси прерван'));
             const s=sim?demo(now):reader.snapshot(now);
