@@ -1,5 +1,5 @@
 'use strict';
-// BMW Munich Cockpit Concept v2.0 — production 1600x520 renderer for G32 Comfort 1.0.6.
+// BMW Munich Cockpit Concept v2.0 — production 1600x520 renderer for G32 Comfort.
 // Strictly ES2017 (Node 8.7.0 compatible). Uses OP.IMAGE GPU assets from cockpit-assets.js.
 const { withAlpha: alpha } = require('./kit/canvas');
 const assets = require('./cockpit-assets');
@@ -121,7 +121,7 @@ function shell(cv, hits, tabIndex, accent, fiber) {
             x += tw + 8;
         }
         cv.text('G32 COMFORT', 1488, 30, 16, C.champagne, R);
-        cv.text('1.0.6', 1560, 30, 16, '#6c8099', R);
+        cv.text('1.0.7', 1560, 30, 16, '#6c8099', R);
     }
     cv.gradientRect(0, 504, 1600, 13, [[0, alpha(acc, 0)], [1, alpha(acc, 0.18)]]);
     cv.rampRect(0, 517, 1600, 3, 0, fiber || ['#0c40a8', acc, C.emerald]);
@@ -511,7 +511,7 @@ function renderSeats(cv, snap, hits) {
         cv.text(statusTxt, sx + 283, 464, 16, m.detail ? C.champagne : C.muted, M);
     } else {
         const pState = probe && probe.state;
-        const msg = pState === 'reading' ? 'Подключаемся к службе Comfort 0.7.1...' :
+        const msg = pState === 'reading' ? 'Подключаемся к службе Comfort…' :
             (probe && probe.message) || 'Служба Comfort не ответила';
         cv.card(sx, 236, 566, 118, 6, [[0, '#0b1322'], [1, '#060b14']]);
         cv.text(msg, sx + 283, 302, 20, C.dim, M);

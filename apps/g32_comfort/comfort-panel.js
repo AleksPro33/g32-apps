@@ -118,6 +118,6 @@ function panel(cv,text,hit,probe,details) {
         empty:'Служба поддерживает ручной выход и «Джентльмена».'};
     center(probe.inhibit==='fault'?'Проверьте привод и остановку кресла.':
         probe.inhibit==='returning'?'Ожидается возврат. Проверьте раздел «Память и выход».':hints[probe.support]||'Снимок службы Comfort.',790,463,22,blue);
-    center('Сервисный экран службы Comfort 0.7.1.',790,496,21,muted);
+    center('Сервисный экран службы Comfort',790,496,21,muted);
 }
 module.exports=panel;

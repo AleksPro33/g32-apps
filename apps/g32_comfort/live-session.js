@@ -5,21 +5,34 @@ const {catalog}=require('./capabilities');
 const {inspect}=require('./command-schema');
 
 // Session local to the current live control page. Discard all selections on exit.
-function create(signals,monitor,active,changed,onLog){
-    let job=null;
+function create(signals,monitor,active,changed,onLog,load=catalog){
+    let job=null, cached=null;
     const ctl=commands.create(signals,monitor,i=>!!job&&active(job.page)&&
-        (i>=6?(job.page===0||job.page===4):(i%3===2?2:0)===job.page),undefined,onLog);
+        (i>=6?(job.page===0||job.page===4):(i%3===2?2:0)===job.page),undefined,onLog,changed);
     function close(){
         job=null;
         ctl.arm(null);
     }
     function open(page){
-        if(job||!active(page)||monitor.snapshot().checking)return;
+        if(job||!active(page))return;
+        const snap=monitor.snapshot();
+        if(snap.checking)return;
         const j=job={page,at:parking.time(),message:'Сверяем каталог BMW',programs:[null,null]};
-        catalog((state,data)=>{
+        // Only the inspected schema survives tab changes. arm() resets rights
+        // and results, each dispatch still checks the current proxy and data.
+        if(cached&&cached.epoch===snap.epoch){
+            j.message='';j.profile=cached.profile;ctl.arm(j.profile);
+            changed();return;
+        }
+        cached=null;
+        load((state,data)=>{
             if(job!==j||!active(page)||j.expired||parking.time()-j.at>8000)return;
             j.message=state==='ok'?'':'Не прочитан каталог MGU';
-            if(state==='ok'){j.profile=data;ctl.arm(data);}
+            if(state==='ok'){
+                j.profile=data;ctl.arm(data);
+                if(Number.isInteger(snap.epoch)&&snap.epoch===monitor.snapshot().epoch)
+                    cached={epoch:snap.epoch,profile:data};
+            }
             changed();
         },()=>job===j&&!j.expired,undefined,inspect);
     }

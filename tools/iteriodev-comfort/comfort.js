@@ -843,7 +843,7 @@ function main() {
         seats: { g32ReadAxes: 1, g32Exit: 1, exitRevision, exitReady:per(exitReady), exitOwned: !!exitClient && client === exitClient,
             g32Room: 1, roomRevision, roomOwned: !!roomClient && client === roomClient,
             occupancySchema: confidence !== null, passengerEmpty:passengerEmpty(),
-            g32Guard: 1, g32Restore: 1, exitPositions: data.exit, seatMemory: true, stationary: stationary(), pos: mover.pos,
+            g32Guard: 1, g32JogAck: 1, g32Restore: 1, exitPositions: data.exit, seatMemory: true, stationary: stationary(), pos: mover.pos,
             sampleAt: mover.sampleAt, sampleError: mover.sampleError, stopUnconfirmed: !!mover.stopUnconfirmed,
             moving: mover.motion ? { seat: mover.motion.seat, axis: mover.motion.axis,
                 phase: mover.motion.why ? 'stopping' : mover.motion.accepted ? 'accepted' : 'pending' } : null, job: busyJob,
@@ -894,7 +894,55 @@ function main() {
         } catch (_) { answer('unavailable'); }
         finally { snapshotReads--; }
     }
+    // One gesture per connection. Never reinterpret late renewals as a new
+    // movement. Only the socket that owns the exact motion may stop it.
+    const gestures = new WeakMap();
+    function manualJog(c, q) {
+        const g = gestures.get(c);
+        const matches = g && g.id === q.id && g.seat === q.seat && g.axis === q.axis && g.dir === q.dir;
+        const owned = matches && owner === c && !busyJob && mover.motion === g.motion && !mover.next;
+        if (q.op === 'stopJogG32') {
+            if (!matches || g.released) return;
+            g.released = true;
+            g.cleanRelease = !!(owned && !g.motion.why);
+            if (owned) stopJob();
+            g.done.then(why => {
+                if (c.destroyed || !clients.has(c)) return;
+                const idle = !seatWork() && !mover.motion && !mover.stopUnconfirmed && !mover.failed &&
+                    !restoreUncertain && !shuttingDown && owner === c;
+                const clean = idle && g.cleanRelease && why === 'stopped' && g.motion.accepted === true &&
+                    mover.stopFailures === g.failures;
+                if (owner === c && !seatWork() && !mover.motion) owner = null;
+                const result = clean ? 'confirmed' : idle && why !== 'error' ? 'rest' : 'uncertain';
+                c.write(JSON.stringify({jogStopG32:{id:g.id,seat:g.seat,axis:g.axis,dir:g.dir,result}}) + '\n');
+            });
+            return;
+        }
+        if (shuttingDown || restoreUncertain || mover.failed || mover.stopUnconfirmed || c.destroyed) return;
+        if (g) {
+            if (!owned || g.released || g.motion.why) return;
+            mover.jog(g.seat, g.axis, g.dir);
+        } else {
+            if (seatWork() || mover.motion || snapshotReads || data.room || data.pre.driver || data.pre.passenger ||
+                !Number.isSafeInteger(q.id) || q.id < 1 ||
+                !SEATS.includes(q.seat) || !seat.AXES.includes(q.axis) || (q.dir !== 1 && q.dir !== -1)) {
+                c.write(JSON.stringify({error:'jog unavailable'}) + '\n');
+                return;
+            }
+            const failures = mover.stopFailures;
+            const done = mover.jog(q.seat, q.axis, q.dir);
+            if (!done || !mover.motion) {
+                c.write(JSON.stringify({error:'jog refused'}) + '\n');
+                return;
+            }
+            owner = c;
+            gestures.set(c, {id:q.id, seat:q.seat, axis:q.axis, dir:q.dir, motion:mover.motion, failures, done});
+        }
+        c.write(JSON.stringify(status(c)) + '\n');
+    }
     function request(c, q) {
+        if (q.op === 'jogG32' || q.op === 'stopJogG32') return manualJog(c, q);
+        if (gestures.has(c)) return;
         if(q.op==='readAxesG32'){readAxes(c).catch(()=>{});return;}
         if (q.op === 'restoreG32') {
             const error = require('./restore').apply(q, data, DATA, restoreGuard, () => { restoreUncertain = true; });
@@ -1024,7 +1072,11 @@ function main() {
         });
         const lost = () => {
             if (!clients.delete(c)) return;
-            if (owner === c) { stopJob(); owner = null; }
+            if (owner === c) {
+                const g = gestures.get(c);
+                if (!g || g.motion === mover.motion) stopJob();
+                owner = null;
+            }
         };
         c.on('error', lost); c.on('end', lost); c.on('close', lost);
         c.write(JSON.stringify(status(c)) + '\n');

@@ -132,11 +132,19 @@ mgu.run({
         });
 
         const motion=[];
-        let held=null, steps=[], fallback=[], focus=-1;
+        let held=null, steps=[], fallback=[], focus=-1, flash=null;
         const inside=(t,x,y)=>x>=t.x&&y>=t.y&&x<t.x+t.w&&y<t.y+t.h;
         ctx.onTouch((phase,x,y)=>{
-            if(manual.isOpen())return manual.touch(phase,x,y);
+            if(manual.isOpen()&&manual.touch(phase,x,y))return true;
             if(phase===1){
+                // Highlight on DOWN. The kit still validates UP before acting.
+                if(shown&&!panic&&!ctx.display.sheet&&ctx.display.active('MAIN')){
+                    const hit=(ctx.display.pageTargets||[]).find(b=>inside(b,x,y));
+                    if(hit&&!/^(hold|check|locked)-/.test(hit.key)){
+                        flash={key:hit.key,revision,until:parking.time()+90};
+                        dirty=true;if(loop)loop.kick();
+                    }
+                }
                 const t=steps.find(b=>inside(b,x,y));
                 if(!t||model!==demo||page!==1)return false;
                 action(t.key);
@@ -250,12 +258,14 @@ mgu.run({
                 liveSession.close();
                 if(manual.isOpen())manual.close();
                 serviceOpen=false;diagOpen=false;
+                bmw.act('page-1');
                 revision++;focus=-1;manual.select('input-test');
                 dirty=true;if(loop)loop.kick();return;
             }
 
             // Page switches (top tabs or hardware buttons)
             if(/^page-[0-3]$/.test(id)){
+                if(manual.isOpen()&&manual.view().testing)manual.close();
                 leaveOverlays();
                 page=Number(id.slice(5));
                 model.act(id);
@@ -303,7 +313,7 @@ mgu.run({
             // Seats (Tab 1), Memory (Tab 3), and Input-Test actions
             if(id==='manual-back'){
                 manual.close();
-                if(page===3){serviceOpen=true;}
+                if(page===3){bmw.act('page-3');serviceOpen=true;}
                 revision++;dirty=true;if(loop)loop.kick();return;
             }
             if(/^(axis|owner|preset)-/.test(id)){
@@ -370,7 +380,7 @@ mgu.run({
             monitor.show(shown);
             if(!shown){
                 leaveOverlays();liveSession.close();manual.close();probe.clear();
-                held=null;focus=-1;steps=[];fallback=[];model=bmw;page=0;wantManual=false;wantPresets=false;bmw.act('page-0');
+                flash=null;held=null;focus=-1;steps=[];fallback=[];model=bmw;page=0;wantManual=false;wantPresets=false;bmw.act('page-0');
             }else{
                 syncPage();
             }
@@ -393,7 +403,9 @@ mgu.run({
             const useCockpit=live&&!transferOpen&&!capabilitiesOpen&&!diagOpen&&!inputTest;
             const animating=useCockpit&&!serviceOpen&&cockpit.hasActiveAnimation(page,snap);
             const moving=!live&&page===1&&motion.some(m=>m.end>=last);
-            const delay=animating||liveSession.isOpen()||manual.isOpen()||held||moving||(!live&&(page===0||page===2))?120:600;
+            if(flash&&(flash.revision!==revision||parking.time()>=flash.until)){flash=null;dirty=true;}
+            const delay=animating&&ctx.display.active('MAIN')?48:
+                animating||liveSession.isOpen()||manual.isOpen()||held||moving||(!live&&(page===0||page===2))?120:600;
             if(!dirty&&time>=last&&time-last<delay)return;
             last=time;dirty=false;
 
@@ -435,6 +447,10 @@ mgu.run({
             }
 
             manual.bind(r.targets);
+            if(flash){
+                const t=r.targets.find(b=>b.key===flash.key);
+                if(t)r.strokeRoundRect(t.x+1,t.y+1,t.w-2,t.h-2,6,2,'#9bdeff');
+            }
             steps=r.targets.filter(t=>/^step-/.test(t.key));
             fallback=r.own?[]:r.targets.filter(t=>!/^picture-|^toggle$|^read$|^hold-/.test(t.key));
             const chosen=fallback[focus];

@@ -51,7 +51,8 @@ function tap(key){
 async function run(){
     hu.start();await Promise.resolve();
     d.gpu={ready:true,native:true,touch:true,screen:{w:1920,h:720}};
-    d.onTab(1);hu.loopFn();
+    d.onTab(3);hu.loopFn();
+    tap('service-open');
     tap('input-test');
     assert(words.includes('Команды креслу отключены'));
     assert(!target('preset-open')&&!target('hold-plus'));
@@ -74,7 +75,11 @@ async function run(){
     assert(words.some(w=>w.includes('Коснитесь экрана')));
     assert.strictEqual(b.sockets.length,0);
     tap('manual-back');
-    tap('probe');tap('manual');tap('owner-1');tap('axis-1');
+    d.onTab(1);hu.loopFn();tap('owner-1');tap('axis-1');
+    // DOWN inside an ordinary control repaints without launching a command.
+    const before=frame.words().length, axis=target('axis-1');
+    fire(1,axis);hu.loopFn();assert(frame.words().length>before);
+    assert.strictEqual(b.sockets.length,0);fire(3,axis);hu.loopFn();
     const plus=target('hold-plus');
     assert(plus&&plus.x>1200);
     plus.run();hu.loopFn();
@@ -102,6 +107,22 @@ async function run(){
     tap('locked-plus');
     assert(words.includes('Обновите данные кресел'));
     assert.strictEqual(b.sockets.length,1);
+    sample.state='snapshot';sample.inhibit=null;tap('axis-1');
+    Object.assign(msg.state.seats,{g32Guard:1,g32JogAck:1,stopUnconfirmed:false});
+    const up=target('hold-plus');
+    fire(1,up);b.socket.data(msg);b.advance(180);fire(3,up);hu.loopFn();
+    assert(words.includes('Останавливаем кресло…'));
+    const first=b.socket, stop=first.frames[1];
+    assert.strictEqual(stop.op,'stopJogG32');
+    tap('locked-plus');assert.strictEqual(b.sockets.length,2);
+    b.advance(80);first.data({jogStopG32:Object.assign({},stop,{result:'confirmed'})});
+    hu.loopFn();assert(!words.includes('Останавливаем кресло…'));
+    const down=target('hold-minus');
+    fire(1,down);b.socket.data(msg);b.advance(180);
+    assert.strictEqual(b.socket.frames[0].dir,-1);
+    assert.strictEqual(b.socket.frames[0].id,stop.id+1);
+    fire(3,down);
+    b.socket.data({jogStopG32:Object.assign({},b.socket.frames[1],{result:'confirmed'})});
     console.log('Display + main: 20 dry gestures, slide, rotary click, touch, stop, cooldown and expiry OK');
 }
 run().catch(e=>{console.error(e);process.exitCode=1;});

@@ -322,6 +322,9 @@ class Mover {
                     continue;
                 }
                 const r0 = Date.now(), p = await this.read(seat), v = p[axis];
+                // UP during an in-flight read already woke the previous nap.
+                // Go directly to STOP instead of sleeping another tick.
+                if (me.holder && me.why) break;
                 if (v === undefined) { me.why = 'no such axis'; break; }
                 // an end stop: no progress since the newest reading at least STALL_MS old (a slow gateway takes longer
                 // than that between two readings: compared with the one just taken, it stopped half way before 0.3.3)
@@ -387,7 +390,9 @@ class Mover {
         // start a new push, the seat module backing off each time: the back and forth near the limits, issue #24)
         if (b && b.k === k && Date.now() - b.at < JOG_MS) { b.at = Date.now(); return; }
         const holder = { deadline: Date.now() + JOG_MS };
-        this.drive(seat, axis, dir, () => null, { holder }).catch(() => {});
+        // A scoped client can await cleanup of this particular drive. A
+        // renewal above only extends its deadline and never creates a waiter.
+        return this.drive(seat, axis, dir, () => null, { holder }).catch(() => 'error');
     }
 
     /** stops the move (and the one waiting), and a recall between two of its moves (a pause, a reading) */

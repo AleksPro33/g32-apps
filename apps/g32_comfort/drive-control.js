@@ -25,7 +25,7 @@ function create(options){
     const {guard,changed}=options;
     const clock=options.clock||time;
     const open=options.connect||(path=>net.createConnection(path));
-    let current=null, after=0, message='idle', blocked=false, feedback=null;
+    let current=null, stopping=null, sequence=0, after=0, message='idle', blocked=false, feedback=null;
     // Keep only the outcome of the last gesture. Never persist Hall readings.
     function result(j,reason){
         if(!j.sent){
@@ -42,9 +42,39 @@ function create(options){
     }
     function status(){
         return {running:!!current,direction:current?current.direction:0,
-            message:note[message],cooldown:clock()<after,blocked,feedback};
+            message:note[message],uncertain:message==='uncertain',
+            cooldown:!!stopping||clock()<after,stopping:!!stopping,blocked,feedback};
     }
-    function finish(reason,foreign){
+    // Neither a successful write nor an idle snapshot acknowledges STOP.
+    function completeStop(j,ack){
+        if(stopping!==j)return;
+        stopping=null;
+        clearTimeout(j.stopTimer);
+        const elapsed=clock()-j.stopAt;
+        const valid=ack&&ack.id===j.id&&ack.seat===j.seat&&ack.axis===j.axis&&ack.dir===j.dir&&
+            elapsed>=0&&elapsed<COOLDOWN;
+        if(!valid||(ack.result!=='confirmed'&&ack.result!=='rest')){
+            blocked=true;
+            message='uncertain';
+        }else if(j.quick&&ack.result==='confirmed'&&!blocked){
+            after=0;
+            message='idle';
+        }
+        j.sock.destroy();
+        changed();
+        if(options.onStop)try{options.onStop(elapsed,blocked?'blocked':after===0?'ready':'rest');}catch(_){}
+    }
+    function stopReply(j,line){
+        let packet;
+        try{packet=JSON.parse(line);}catch(_){return completeStop(j,null);}
+        if(packet&&packet.jogStopG32)return completeStop(j,packet.jogStopG32);
+        const s=packet&&packet.state&&packet.state.seats;
+        if(!s||s.g32JogAck!==1||s.stopUnconfirmed!==false||s.failed!==null||s.job!==null||
+            s.jobSeat!=null||(s.moving&&(s.moving.seat!==j.seat||s.moving.axis!==j.axis))){
+            completeStop(j,null);
+        }
+    }
+    function finish(reason,foreign,releasedByUser){
         const j=current;
         if(!j)return;
         current=null;
@@ -55,10 +85,18 @@ function create(options){
             after=clock()+COOLDOWN;
             if(foreign||reason==='lost'||reason==='timeout'||reason==='fault'||reason==='invalid')blocked=true;
         }
-        // STOP is service-wide. Never stop a different seat or an automatic job.
-        // No reconnect on failure, no queued follow-up gesture.
+        // Legacy STOP is service-wide. Never retry or queue a new gesture.
         if(j.sock){
-            if(j.sent&&!foreign&&!j.sock.destroyed&&j.sock.writable){
+            if(j.sent&&j.scoped&&!foreign&&!j.sock.destroyed&&j.sock.writable){
+                stopping=j;
+                j.quick=!!releasedByUser;
+                j.stopAt=clock();
+                j.stopTimer=setTimeout(()=>completeStop(j,null),COOLDOWN);
+                message='stop';
+                try{
+                    j.sock.write(JSON.stringify({op:'stopJogG32',id:j.id,seat:j.seat,axis:j.axis,dir:j.dir})+'\n');
+                }catch(_){completeStop(j,null);}
+            }else if(j.sent&&!foreign&&!j.sock.destroyed&&j.sock.writable){
                 try{
                     const timer=setTimeout(()=>j.sock.destroy(),120);
                     j.sock.once('close',()=>clearTimeout(timer));
@@ -101,6 +139,7 @@ function create(options){
             if(!j.sock.writable||j.sock.destroyed)return finish('lost');
             j.sent=true;j.last=t;j.renew=t+PERIOD;message='sent';
             j.payload={op:'jog',seat:j.seat,axis:j.axis,dir:j.dir};
+            if(j.scoped){j.payload.op='jogG32';j.payload.id=j.id;}
             if(!send(j,j.payload))return;
             changed();
         }else if(j.sent){
@@ -139,6 +178,10 @@ function create(options){
         const reading=values.samples[j.axis];
         if(j.valid&&j.guarded!==(s.g32Guard===1))return finish('invalid');
         j.guarded=s.g32Guard===1;
+        const scoped=j.guarded&&s.g32JogAck===1;
+        if(j.valid&&j.scoped!==scoped)return finish('invalid');
+        if(!j.valid)j.scoped=scoped;
+        if(j.scoped&&s.stopUnconfirmed!==false)return finish('invalid');
         if(reading&&reading.error)return finish('fault');
         const good=!j.guarded||(reading&&reading.at);
         if(!j.sent){
@@ -161,35 +204,36 @@ function create(options){
     }
     function press(index,axis,direction){
         if(current){finish('released');return false;}
-        if(blocked||clock()<after||![0,1].includes(index)||!AXES.includes(axis)||![1,-1].includes(direction))return false;
+        if(stopping||blocked||clock()<after||![0,1].includes(index)||!AXES.includes(axis)||![1,-1].includes(direction))return false;
         const seat=SEATS[index],sign=verified[seat][axis];
         if(![1,-1].includes(sign))return false;
         try{if(guard(index,axis)!==true)return false;}catch(_){return false;}
-        const j=current={seat,index,axis,direction,dir:sign*direction,start:clock(),sent:false,valid:false};
+        const j=current={id:++sequence,seat,index,axis,direction,dir:sign*direction,start:clock(),sent:false,valid:false};
         // Independent of the repeat timer. Status packets cannot extend this gesture.
         j.deadline=setTimeout(()=>{if(current===j)finish('limit');},HOLD_MAX_MS);
         feedback=null;message='wait';
         try{
             const socket=j.sock=open(SOCKET);
-            const lost=()=>{if(current===j)finish('lost');};
+            const lost=()=>{if(current===j)finish('lost');else if(stopping===j)completeStop(j,null);};
             socket.on('error',lost);socket.on('end',lost);socket.on('close',lost);
             socket.setEncoding('utf8');
             let line='';
             socket.on('data',chunk=>{
-                if(current!==j)return;
-                if(line.length+chunk.length>65536)return finish('invalid');
+                if(current!==j&&stopping!==j)return;
+                if(line.length+chunk.length>65536)return stopping===j?completeStop(j,null):finish('invalid');
                 line+=chunk;
                 let end;
-                while(current===j&&(end=line.indexOf('\n'))>=0){
+                while((current===j||stopping===j)&&(end=line.indexOf('\n'))>=0){
                     const frame=line.slice(0,end);line=line.slice(end+1);
-                    parse(j,frame);
+                    if(stopping===j)stopReply(j,frame);
+                    else parse(j,frame);
                 }
             });
             tick(j);
         }catch(_){finish('lost');return false;}
         changed();return current===j;
     }
-    return {press,status,release:()=>finish('released'),cancel:()=>finish('unsafe')};
+    return {press,status,release:()=>finish('released',false,true),cancel:()=>finish('unsafe')};
 }
 function allowed(index,axis){
     return [0,1].includes(index)&&AXES.includes(axis)&&[1,-1].includes(verified[SEATS[index]][axis]);

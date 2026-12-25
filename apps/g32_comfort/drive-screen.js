@@ -42,6 +42,7 @@ function create(ctx,probe,changed){
     const control=drive.create({
         guard:(s,a)=>!!contact&&!presets&&contact.index===s&&contact.zone===zone&&
             s===index&&drive.AXES[zone]===a&&!reason(),
+        onStop(ms,state){if(ctx.log&&ctx.log.info)ctx.log.info('manual STOP '+state+' '+ms+' ms');},
         changed
     });
     function close(){
@@ -89,13 +90,14 @@ function create(ctx,probe,changed){
         const why=s.blocked?'Нужна проверка остановки':reason();
         const f=s.feedback;
         const same=f&&f.index===index&&f.axis===drive.AXES[zone];
-        const detail=f&&(same||s.blocked)?f.text:'';
+        const detail=s.stopping?'Останавливаем кресло…':s.uncertain?
+            'Остановка не подтверждена · проверьте кресло':f&&(same||s.blocked)?f.text:'';
         return {zone,index,presets:presets&&presets.view(),gear:v.gear,speed:v.speed,direction:s.direction,
             enabled:!why&&!s.cooldown,reason:why||((!f||same)&&s.message)||'Удерживайте пальцем на экране',
-            detail:notice||(detail!==(why||s.message)?detail:'')};
+            detail:s.stopping||s.uncertain?detail:why&&!s.blocked?'':notice||(detail!==(why||s.message)?detail:'')};
     }
     function hint(key){
-        if(!open||presets||contact||control.status().running)return;
+        if(!open||presets||contact||control.status().running||control.status().stopping)return;
         lastInput=key.indexOf('locked-')===0?2:1;
         notice=key.indexOf('locked-')===0?'Кнопка недоступна · '+(++count):
             'Коснитесь экрана пальцем · '+(++count);
@@ -138,7 +140,8 @@ function create(ctx,probe,changed){
             }
             contact=null;
             if(presets){if(commit)presets.release();else presets.cancel();}
-            else control.release();
+            else if(commit)control.release();
+            else control.cancel();
         }
         return true;
     }

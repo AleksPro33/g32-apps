@@ -1,9 +1,9 @@
 {
   "id": "iteriodev-comfort",
   "kind": "tool",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "title": "Comfort",
-  "description": "Проверка датчиков положения обоих кресел, включая подголовники. Учтён секундный интервал сигнала P на ID7.",
+  "description": "Подтверждение STOP для каждого удержания кнопки регулировки кресла. Быстрый повтор с Комфорт G32 1.0.7.",
   "optional": true,
   "uninstallable": true,
   "mguHmi": [

@@ -35,7 +35,7 @@ async function run() {
             Object.assign(attrs,{statusMemoryModeDR:'rs',statusMemoryModePS:'rs',statusSeatAdditionalFunctionSeatDR:'rs',statusSeatAdditionalFunctionSeatPS:'rs'});
         if(/\.(ComfortFunctionIuK|SeatFunction)$/.test(iface))
             Object.assign(attrs,{statusSeatAdjustmentDRR:'rs',statusSeatAdjustmentPSR:'rs'});
-        if(iface===FIELDS[0].iface)Object.assign(attrs,{statusACFunctionsAvailibility:'rs',operationStratificationSeatHeating:'w',statusSeatHeatingDRR:'rs',statusSeatHeatingPSR:'rs'});
+        if(iface===FIELDS[0].iface)Object.assign(attrs,{statusACFunctionsAvailibility:'rs',seatHeatingLamination:'w',statusSeatHeatingDRR:'rs',statusSeatHeatingPSR:'rs'});
         if(iface===FIELDS[2].iface)Object.assign(attrs,{seatMassageFL:'w',seatMassageFR:'w'});
         if(iface==='de.bmw.infrastructure.VehicleInformation')Object.assign(attrs,{statusGearboxDrive:'rs',DataPowerTrain2:'rs'});
         if(iface==='de.bmw.infotainment.vehicle.Vehicle2')attrs.statusCarSpeed2='rs';

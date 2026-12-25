@@ -7,7 +7,7 @@ const {sample}=require('./comfort');
 const dir=path.join(process.env.TEST_APP||path.resolve(__dirname,'../dist/g32_comfort'),'source/javascript');
 const app=name=>require(path.join(dir,name));
 const real=app('drive-control'),probe=app('comfort-probe');
-const names=['SLV','SHV','LNV','SNV','KHV'];
+const names=['SLV','SHV','LNV','LKV','SNV','KHV','STV','LBV'];
 const seats=['driver','passenger'];
 assert.deepStrictEqual(real.AXES,names);
 const closed=real.create({guard:()=>false,changed(){},connect(){throw Error('Live connection');}});
@@ -15,12 +15,14 @@ for(let i=0;i<2;i++)for(const axis of names)for(const d of [-1,1]){
     assert.strictEqual(real.allowed(i,axis),true);
     assert.strictEqual(closed.press(i,axis,d),false);
 }
-for(const i of [0,1])for(const axis of ['STV','LBV','LKV','wheel','__proto__'])assert(!real.allowed(i,axis));
+for(const i of [0,1])for(const axis of ['HGT','LEN','SLV2','wheel','__proto__'])assert(!real.allowed(i,axis));
 function payload(){
     const msg=sample(),s=msg.state.seats;
+    s.axes.driver=names.slice();
+    Object.assign(s.pos.driver,{LBV:28000,LKV:29000});
     s.axes.passenger=names.slice();
     s.hall.passenger=true;
-    s.pos.passenger={SHV:23000,SLV:24000,LNV:25000,SNV:26000,KHV:27000};
+    s.pos.passenger={SHV:23000,SLV:24000,LNV:25000,SNV:26000,KHV:27000,LBV:28000,LKV:29000,STV:30000};
     return msg;
 }
 class Socket extends EventEmitter{
@@ -73,7 +75,7 @@ function bench(){
 const jog=(s,a,d)=>({op:'jog',seat:seats[s],axis:names[a],dir:d});
 const stop={op:'stop'};
 function negative(){
-    for(const args of [[2,'SLV',1],[0,'STV',1],[0,'SHV',0],[0,'SLV',-2],[1,'wheel',1]]){
+    for(const args of [[2,'SLV',1],[0,'HGT',1],[0,'SHV',0],[0,'SLV',-2],[1,'wheel',1]]){
         const b=bench();assert(!b.control.press(...args));assert(!b.socket);
     }
     for(const cause of ['release','timeout','late','busy','broken','refused','missing','missingParkFlag','noSensor','duplicate','unsafe','oversized']){
@@ -169,7 +171,7 @@ function continuousHoldBench(){
 }
 function renewalBench(){
     const get={op:'get'};
-    for(const guarded of [false,true])for(const i of [0,1])for(let a=0;a<5;a++)for(const d of [-1,1]){
+    for(const guarded of [false,true])for(const i of [0,1])for(let a=0;a<names.length;a++)for(const d of [-1,1]){
         const b=bench(),c=b.control,m=payload(),s=m.state.seats,q=jog(i,a,d);
         const key=seats[i],axis=names[a];
         if(guarded){
@@ -224,7 +226,7 @@ function renewalBench(){
         assert.deepStrictEqual(sock.frames,skip?[q,q]:[q,q,stop],event);
         assert.strictEqual(b.sockets.length,1);
     }
-    console.log('40 held movements on two Comfort protocols and 11 renewal interruptions OK');
+    console.log('64 held movements on two Comfort protocols and 11 renewal interruptions OK');
 }
 function feedbackBench(){
     for(const flags of [{pre:{passenger:true}},{roomOut:true},{failed:{why:'error'}}]){
@@ -288,21 +290,20 @@ async function uiBench(){
     const msg=payload(),s=msg.state.seats;
     const snapshot={state:'snapshot',sides:seats.map(k=>probe.side(s,k))};
     const page=screen.create(ctx,{snapshot:()=>snapshot},()=>{});
-    const ui=app('interface'),review=ui.createReview();
+    const cockpit=app('cockpit-view');
     const {Recorder,play}=app('kit/record');
     const {Canvas}=app('kit/canvas');
     const gallery=path.resolve(__dirname,'../preview/mgu-090');
     if(!fs.existsSync(gallery))fs.mkdirSync(gallery);
-    review.act('page-1');
     const render=file=>{
         const r=new Recorder(1600,520);
         const live={rows:[],comfort:snapshot,manual:page.view()};
-        const view=review.render(ui.surface(r,0),live);
+        const view=cockpit.render(r,1,live,{});
         if(file){
             const cv=new Canvas(1600,520).clear('#070e18');
             play(r.words(),cv);
             cv.fillRect(0,0,1600,36,'#18314f');
-            cv.text('СТЕНД   ·   КОМФОРТ G32   /   0.13.0',62,26,23,'#78caff',{font:'label',literal:true});
+            cv.text('СТЕНД   ·   КОМФОРТ G32',62,26,23,'#78caff',{font:'label',literal:true});
             cv.text('Имитатор Comfort    ·    Без автомобиля',1538,26,23,'#ffca87',{font:'label',literal:true,align:'right'});
             fs.writeFileSync(path.join(gallery,file+'.png'),cv.png());
         }
@@ -328,19 +329,17 @@ async function uiBench(){
     fresh();assert(page.view().enabled);
     b.advance(801);assert(page.view().enabled);
     fresh();own=false;assert(!page.view().enabled);own=true;
-    const expected=[['Назад','Вперёд'],['Ниже','Выше'],['Назад','Вперёд'],['Ниже','Выше'],['Ниже','Выше']];
     let n=0;
-    for(let i=0;i<2;i++)for(let a=0;a<5;a++)for(const d of [-1,1]){
+    for(let i=0;i<2;i++)for(let a=0;a<names.length;a++)for(const d of [-1,1]){
         page.select('owner-'+i);page.select('axis-'+a);
         fresh();
         msg.state.parked=d<0;
         if(d>0)signal('D',3200);
         const buttons=render();
         assert.strictEqual(buttons.length,2);
-        const t=buttons.find(t=>t.label===expected[a][d>0?1:0]);
+        const t=buttons.find(t=>t.key===(d>0?'hold-plus':'hold-minus'));
         assert(t);
-        const flipped=i===1&&(a===0||a===2);
-        assert.strictEqual(t.x>1200,flipped?d<0:d>0);
+        assert.strictEqual(t.x>1200,d>0);
         assert(page.touch(1,t.x+20,t.y+20));
         const sock=b.socket;sock.data(msg);b.advance(200);
         assert.deepStrictEqual(sock.frames,[jog(i,a,d)]);
@@ -382,7 +381,7 @@ async function uiBench(){
     }
     if(!page.isOpen()){page.select('manual');await new Promise(setImmediate);}
     fresh();page.select('owner-1');page.select('axis-1');
-    const higher=render().find(t=>t.label==='Выше');
+    const higher=render().find(t=>t.key==='hold-plus');
     assert(page.touch(1,higher.x+30,higher.y+30));
     b.socket.data(msg);b.advance(580);page.touch(3,0,0);
     assert.strictEqual(page.view().detail,'Нет ответа после команды');

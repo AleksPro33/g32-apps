@@ -26,7 +26,7 @@ function encode(index, level) {
 }
 
 function key(i){return i===2?'seatMassageFL':i===5?'seatMassageFR':FIELD;}
-function create(signals, source, safe, clock=time, onLog=null) {
+function create(signals, source, safe, clock=time, onLog=null, changed=()=>{}) {
     let pending=null, result='', resultChannel=null, inFlight=false, profile=null;
     const proxy=i=>FIELDS[i].pos?source.massageProxy():source.climateProxy();
     const fresh=r=>r&&!r.stale&&r.data&&Number.isInteger(r.seq)&&Number.isInteger(r.age)&&r.age>=0&&r.age<FRESH_SECONDS;
@@ -129,15 +129,17 @@ function create(signals, source, safe, clock=time, onLog=null) {
             inFlight=false;
             if(onLog)try{onLog('climate set fail ch='+p.index+' lvl='+p.level+': '+(err&&(err.message||err.code)||String(err)));}catch(_){}
             if(pending===p)finish('Ошибка запроса BMW');
+            changed();
         };
         try {
             Promise.resolve(signals.set(guarded,key(index),payload,3000)).then(reply=>{
                 inFlight=false;
-                if(pending!==p)return;
-                if(reply===false||(reply&&(reply.error||reply.accepted===false||reply.success===false)))
-                    return finish('Запрос отклонён');
-                p.accepted=true;
-                check(expand(source.snapshot()));
+                if(pending===p){
+                    if(reply===false||(reply&&(reply.error||reply.accepted===false||reply.success===false)))
+                        finish('Запрос отклонён');
+                    else {p.accepted=true;check(expand(source.snapshot()));}
+                }
+                changed();
             },fail);
             return true;
         }catch(_){fail();return false;}
