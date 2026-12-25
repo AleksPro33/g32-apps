@@ -8,7 +8,7 @@ const {inspect}=require('./command-schema');
 function create(signals,monitor,active,changed){
     let job=null;
     const ctl=commands.create(signals,monitor,i=>!!job&&active(job.page)&&
-        (i>=6?4:i%3===2?2:0)===job.page);
+        (i>=6?(job.page===0||job.page===4):(i%3===2?2:0)===job.page));
     function close(){
         job=null;
         ctl.arm(null);

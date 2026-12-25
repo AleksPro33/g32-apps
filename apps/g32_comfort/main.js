@@ -6,6 +6,7 @@ const parking=require('./parking');
 const comfort=require('./comfort-probe');
 const {createReview,surface,menu}=require('./interface');
 const transferScreen=require('./transfer-screen');
+const cockpit=require('./cockpit-view');
 
 mgu.run({
     async start(ctx){
@@ -15,15 +16,26 @@ mgu.run({
             getItem:()=>ctx.settings.get('localDemoM1'),
             setItem:(key,value)=>ctx.settings.set('localDemoM1',value)
         };
-        // Isolated UI state. No synthetic sample can enter the signal monitor.
         const bmw=createReview(), demo=createReview(Date.now,storage);
         let model=bmw, page=0, dirty=true, last=0, loop;
         let shown=ui.isVisible('MAIN');
-        let wantManual=false;
+        let wantManual=false, wantPresets=false;
+        let serviceOpen=false, diagOpen=false;
+        let panic=!ctx.onPanic, revision=0;
+        let capabilitiesOpen=false, capabilitiesTab=0;
+        let transferOpen=false, transferConfirm=null;
+
         const probe=comfort.create(()=>{
-            if(model===bmw&&page===1&&wantManual&&!manual.isOpen()&&!transferOpen&&!capabilitiesOpen&&
-                shown&&!panic&&ui.isVisible('MAIN')&&probe.snapshot().state==='snapshot'){
-                revision++;focus=-1;manual.select('manual');
+            if(model===bmw&&shown&&!panic&&ui.isVisible('MAIN')&&!transferOpen&&!capabilitiesOpen&&!serviceOpen&&!diagOpen&&
+                probe.snapshot().state==='snapshot'){
+                if(page===1&&wantManual&&!manual.isOpen()){
+                    revision++;focus=-1;manual.select('manual');
+                }else if(page===3&&wantPresets){
+                    if(!manual.isOpen()){revision++;focus=-1;manual.select('manual');}
+                    if(manual.isOpen()&&!(manual.view()&&manual.view().presets)){
+                        revision++;focus=-1;manual.select('preset-open');
+                    }
+                }
             }
             dirty=true;
             if(loop&&shown)loop.kick();
@@ -32,10 +44,8 @@ mgu.run({
             dirty=true;
             if(loop&&shown)loop.kick();
         });
-        let climate=false, overview=false, panic=!ctx.onPanic, revision=0;
-        let capabilitiesOpen=false, capabilitiesTab=0;
-        let transferOpen=false, transferConfirm=null;
-        const transferAvailable=()=>model===bmw&&page===1&&shown&&!panic&&
+
+        const transferAvailable=()=>model===bmw&&(page===1||page===3)&&shown&&!panic&&
             ui.isVisible('MAIN')&&ui.hasFocus&&ui.hasFocus('MAIN')&&!ctx.display.sheet;
         const transfer=require('./transfer').create(ctx,()=>{
             dirty=true;
@@ -48,6 +58,7 @@ mgu.run({
             transfer.close();
             focus=-1;revision++;dirty=true;
         }
+
         const capabilities=require('./capabilities').create(ctx.signals,monitor,probe,()=>{
             dirty=true;
             if(loop&&shown)loop.kick();
@@ -58,28 +69,60 @@ mgu.run({
             capabilities.clear();
             focus=-1;revision++;dirty=true;
         }
+
         const liveSession=require('./live-session').create(ctx.signals,monitor,p=>
             model===bmw&&shown&&!panic&&ui.hasFocus&&ui.hasFocus('MAIN')&&ui.isVisible('MAIN')&&
-            (p===4?page===0&&overview:page===p&&((p===0&&climate)||p===2)),()=>{dirty=true;if(loop&&shown)loop.kick();});
+            !serviceOpen&&!diagOpen&&!transferOpen&&!capabilitiesOpen&&
+            (page===p&&(p===0||p===2)),()=>{dirty=true;if(loop&&shown)loop.kick();});
+
         function ensureManual(){
-            if(model!==bmw||page!==1||!shown||panic)return;
-            wantManual=true;
+            if(model!==bmw||page!==1||!shown||panic||serviceOpen||diagOpen)return;
+            wantManual=true;wantPresets=false;
             if(probe.snapshot().state==='snapshot'){
                 if(!manual.isOpen()){revision++;focus=-1;manual.select('manual');}
+                else if(manual.view()&&manual.view().presets){revision++;focus=-1;manual.select('preset-back');}
             }else probe.start(false);
         }
-        function climatePage(on) {
-            revision++;
-            backs.close();
-            overview=false;
-            liveSession.close();
-            monitor.resetCheck(false);
-            climate=on;
-            if(on&&model===bmw&&page===0)liveSession.open(0);
-            dirty=true;
+        function ensurePresets(){
+            if(model!==bmw||page!==3||!shown||panic||serviceOpen||diagOpen)return;
+            wantPresets=true;wantManual=false;
+            if(probe.snapshot().state==='snapshot'){
+                if(!manual.isOpen()){revision++;focus=-1;manual.select('manual');}
+                if(manual.isOpen()&&!(manual.view()&&manual.view().presets)){
+                    revision++;focus=-1;manual.select('preset-open');
+                }
+            }else probe.start(false);
         }
-        if(ctx.onPanic)ctx.onPanic(on=>{panic=!!on;if(on){closeTransfer();closeCapabilities();climatePage(false);}});
-        if(ui.onFocus)ui.onFocus((name,on)=>{if(name==='MAIN'&&!on){closeTransfer();closeCapabilities();climatePage(false);}});
+        function syncPage(){
+            if(model!==bmw||!shown||panic)return;
+            if(serviceOpen||diagOpen||transferOpen||capabilitiesOpen)return;
+            if(page===0||page===2){
+                if(manual.isOpen())manual.close();
+                liveSession.close();
+                liveSession.open(page);
+            }else if(page===1){
+                liveSession.close();
+                ensureManual();
+            }else if(page===3){
+                liveSession.close();
+                ensurePresets();
+            }
+        }
+        function leaveOverlays(){
+            closeTransfer();closeCapabilities();
+            serviceOpen=false;diagOpen=false;
+            backs.close();
+        }
+
+        if(ctx.onPanic)ctx.onPanic(on=>{
+            panic=!!on;
+            if(on){leaveOverlays();liveSession.close();manual.close();dirty=true;}
+        });
+        if(ui.onFocus)ui.onFocus((name,on)=>{
+            if(name==='MAIN'&&!on){leaveOverlays();liveSession.close();dirty=true;}
+            if(name==='MAIN'&&on&&shown){syncPage();dirty=true;if(loop)loop.kick();}
+        });
+
         const motion=[];
         let held=null, steps=[], fallback=[], focus=-1;
         const inside=(t,x,y)=>x>=t.x&&y>=t.y&&x<t.x+t.w&&y<t.y+t.h;
@@ -94,6 +137,7 @@ mgu.run({
             }
             if(phase===3||(held&&!inside(held.t,x,y)))held=null;
         });
+
         function animate(side,target,now){
             let m=motion[side];
             if(!m)return (motion[side]={shown:target.slice(),to:target.slice(),end:0}).shown;
@@ -106,16 +150,22 @@ mgu.run({
             m.shown=u===1?m.to.slice():m.from.map((x,i)=>x+(m.to[i]-x)*u*u*(3-2*u));
             return m.shown;
         }
+
         function transferAction(id){
             if(!transferAvailable())return;
             if(id==='transfer-open'){
-                if(transferOpen||manual.isOpen()||capabilitiesOpen||climate||overview||liveSession.isOpen())return;
+                if(transferOpen||capabilitiesOpen)return;
+                if(manual.isOpen())manual.close();
+                liveSession.close();
                 if(probe.snapshot().state==='reading')probe.clear();
+                serviceOpen=false;
                 transferOpen=true;
                 transfer.open();
             }else if(!transferOpen)return;
-            else if(id==='transfer-back')closeTransfer();
-            else {
+            else if(id==='transfer-back'){
+                closeTransfer();
+                serviceOpen=true;
+            }else{
                 const view=transfer.view();
                 if(view.busy)return;
                 if(transferConfirm){
@@ -136,17 +186,19 @@ mgu.run({
             revision++;dirty=true;
             if(loop)loop.kick();
         }
+
         function action(id){
             if(!/^step-/.test(id))held=null;
             focus=-1;
             if(!shown||!ui.isVisible('MAIN'))return;
+
             if(/^transfer-/.test(id))return transferAction(id);
             if(transferOpen){
                 if(!/^(page-[0-3]|toggle)$/.test(id))return;
                 closeTransfer();
             }
             if(/^cap-/.test(id)){
-                if(model!==bmw||page!==3||panic||(ui.hasFocus&&!ui.hasFocus('MAIN')))return;
+                if(model!==bmw||panic||(ui.hasFocus&&!ui.hasFocus('MAIN')))return;
                 if(id==='cap-open'&&!capabilitiesOpen){
                     capabilitiesOpen=true;
                     capabilitiesTab=0;
@@ -166,109 +218,132 @@ mgu.run({
                 if(id==='read')return;
                 closeCapabilities();
             }
-            if(id==='all-seats' && model===bmw && page===0 && !climate){
-                climatePage(false);
-                overview=true;
-                backs.start();
-                liveSession.open(4);
-                if(loop)loop.kick();
-                return;
-            }
-            if(overview){
-                if(id==='rear-arm'||/^rear-[67]-[0-3]$/.test(id)){
-                    if(id==='rear-arm'){
-                        if(liveSession.isOpen())liveSession.close();else liveSession.open(4);
-                    }else liveSession.request(Number(id[5]),Number(id[7]));
-                    revision++;dirty=true;if(loop)loop.kick();return;
-                }
+
+            // Service sub-screen navigation
+            if(id==='service-open'){
+                if(manual.isOpen())manual.close();
                 liveSession.close();
-                if(id==='all-back')id='page-0';
-                if(id!=='read'){overview=false;backs.close();revision++;}
-                else backs.start();
+                serviceOpen=true;diagOpen=false;
+                revision++;dirty=true;if(loop)loop.kick();return;
             }
-            if(/^live-switch$|^pick-[01]-[1-8]$|^massage-[01]-[0-3]$/.test(id)){
-                if(model!==bmw||!(page===2||climate))return;
-                if(id==='live-switch'){
-                    if(liveSession.isOpen())liveSession.close();
-                    else liveSession.open(page);
-                }else if(page===2){
-                    const [kind,side,n]=id.split('-');
-                    if(kind==='pick')liveSession.select(+side,+n);
-                    else liveSession.request(3*Number(side)+2,+n);
+            if(id==='service-back'){
+                serviceOpen=false;diagOpen=false;
+                page=3;revision++;
+                syncPage();dirty=true;if(loop)loop.kick();return;
+            }
+            if(id==='diag-open'){
+                if(manual.isOpen())manual.close();
+                liveSession.close();
+                serviceOpen=false;diagOpen=true;
+                bmw.act('page-3');
+                revision++;dirty=true;if(loop)loop.kick();return;
+            }
+            if(id==='input-test'){
+                liveSession.close();
+                if(manual.isOpen())manual.close();
+                serviceOpen=false;diagOpen=false;
+                revision++;focus=-1;manual.select('input-test');
+                dirty=true;if(loop)loop.kick();return;
+            }
+
+            // Page switches (top tabs or hardware buttons)
+            if(/^page-[0-3]$/.test(id)){
+                leaveOverlays();
+                page=Number(id.slice(5));
+                model.act(id);
+                revision++;
+                syncPage();
+                dirty=true;if(loop)loop.kick();return;
+            }
+
+            // Tap on seat in Climate -> jump to Кресла for that side
+            if(/^seat-[01]$/.test(id)){
+                leaveOverlays();
+                liveSession.close();
+                page=1;
+                manual.select('owner-'+id.slice(-1));
+                revision++;
+                syncPage();
+                dirty=true;if(loop)loop.kick();return;
+            }
+
+            // Climate tab actions (front + rear)
+            if(page===0&&model===bmw&&(/^(temp-[0134]|rear-[67])-[0-3]$/.test(id))){
+                const ch=Number(id[5]), lvl=Number(id[7]);
+                if(!liveSession.isOpen())liveSession.open(0);
+                liveSession.request(ch,lvl);
+                revision++;dirty=true;if(loop)loop.kick();return;
+            }
+
+            // Massage tab actions (intensity + 8 BMW programs)
+            if(page===2&&model===bmw&&(/^pick-[01]-[1-8]$|^massage-[01]-[0-3]$/.test(id))){
+                if(!liveSession.isOpen())liveSession.open(2);
+                const parts=id.split('-'), kind=parts[0], side=Number(parts[1]), n=Number(parts[2]);
+                const ch=3*side+2;
+                if(kind==='pick'){
+                    liveSession.select(side,n);
+                    const row=monitor.snapshot().rows[ch];
+                    const d=row&&row.data;
+                    const curLvl=d&&d.active===true?(d.intensity||1):(d&&d.reportedStrength?d.reportedStrength:0);
+                    if(curLvl>0)liveSession.request(ch,curLvl);
+                }else{
+                    liveSession.request(ch,n);
                 }
-                revision++;dirty=true;if(loop)loop.kick();
+                revision++;dirty=true;if(loop)loop.kick();return;
+            }
+
+            // Seats (Tab 1), Memory (Tab 3), and Input-Test actions
+            if(id==='manual-back'){
+                manual.close();
+                if(page===3){serviceOpen=true;}
+                revision++;dirty=true;if(loop)loop.kick();return;
+            }
+            if(/^(axis|owner|preset)-/.test(id)){
+                if(model!==bmw)return;
+                if(page===1||page===3||(manual.view()&&manual.view().testing)){
+                    revision++;focus=-1;manual.select(id);
+                    dirty=true;if(loop)loop.kick();
+                }
                 return;
             }
-            if(/^climate(-[0134])?$/.test(id)&&page===0){
-                climatePage(true);
-                if(loop)loop.kick();
-                return;
-            }
-            if(climate && (id==='compare'||/^temp-[0134]-[0-3]$/.test(id))){
-                if(id==='compare'){
-                    if(model===bmw&&!liveSession.isOpen()){
-                        if(monitor.snapshot().checking)monitor.finishCheck();
-                        else monitor.resetCheck(true);
-                    }
-                }else if(model===demo)demo.act(id);
-                else {liveSession.request(Number(id[5]),Number(id[7]));revision++;}
-                dirty=true;
-                if(loop)loop.kick();
-                return;
-            }
-            if(page===2&&liveSession.isOpen()){liveSession.close();revision++;}
-            if(climate && !['toggle','demo','read'].includes(id))climatePage(false);
-            if(id==='climate-back')id='page-0';
-            if(id==='manual'||id==='input-test'||id==='manual-back'||/^(axis|owner|preset)-/.test(id)){
-                if(model!==bmw||page!==1)return;
-                if(id==='manual-back')wantManual=false;
-                else if(id==='manual')wantManual=true;
-                revision++;focus=-1;manual.select(id);
-                dirty=true;
-                if(loop)loop.kick();
-                return;
-            }
-            if(manual.isOpen())manual.close();
+
             if(id==='probe'){
-                if(model!==bmw||page!==1)return;
                 probe.start(true);
-            }else if(id==='drive-codes'){
-                if(model!==bmw||page!==1)return;
-                page=3;bmw.act('page-3');bmw.act('tab-2');
-            }else if(id==='toggle'||id==='demo'){
+                dirty=true;if(loop)loop.kick();return;
+            }
+            if(id==='read'){
+                if(model===bmw){
+                    monitor.restart();
+                    if(page===0||page===2){liveSession.close();liveSession.open(page);}
+                }else{demo.act('read');demo.act('ready');}
+                dirty=true;if(loop)loop.kick();return;
+            }
+            if(id==='toggle'||id==='demo'){
+                leaveOverlays();
+                liveSession.close();
+                if(manual.isOpen())manual.close();
                 model=id==='demo'||model===bmw?demo:bmw;
                 model.act('page-'+page);
-                if(climate)climatePage(true);
-            }else if(id==='read'){
-                if(climate)climatePage(true);
-                if(model===bmw)monitor.restart();
-                else {demo.act('read');demo.act('ready');}
-            }else{
-                if(model===bmw&&!/^(page-[0-3]|tab-[012]|details|seat-[01]|picture-[01])$/.test(id))return;
-                if(id.indexOf('page-')===0)page=Number(id.slice(5));
-                if(/^(picture|seat)-/.test(id)){
-                    page=1;
-                    if(model===bmw){
-                        manual.select('owner-'+id.slice(-1));
-                        demo.act(id);
-                    }
-                }
-                model.act(id);
-                if(model===bmw&&page===1)ensureManual();
-                else if(model===bmw&&page===2)liveSession.open(2);
+                if(model===bmw)syncPage();
+                revision++;dirty=true;if(loop)loop.kick();return;
             }
-            if(model!==bmw||(page!==1&&probe.snapshot().state==='reading'))probe.clear();
-            dirty=true;
-            if(loop)loop.kick();
+            if(diagOpen&&/^(tab-[012]|details)$/.test(id)){
+                bmw.act(id);
+                dirty=true;if(loop)loop.kick();return;
+            }
+            if(model===demo){
+                demo.act(id);
+                dirty=true;if(loop)loop.kick();
+            }
         }
-        ctx.onTab(i=>{if(i>=0&&i<menu.length)action('page-'+i);});
+
+        ctx.onTab(i=>{if(i>=0&&i<cockpit.TABS.length)action('page-'+i);});
         ['BTN_SEATS','BTN_ADJUST','BTN_MASSAGE','BTN_DIAG'].forEach((key,i)=>{
             ui.onClick(key,()=>action('page-'+i));
             ctx.hideButton(key);
         });
         ui.onClick('BTN_MODE',()=>action('toggle'));
         ui.onClick('BTN_RECHECK',()=>action('read'));
-        // The standard RHMI view has no direct touch dispatch for canvas targets.
         ui.onClick('BTN_CYCLE',()=>{
             if(fallback.length)focus=(focus+1)%fallback.length;
             dirty=true;
@@ -280,52 +355,84 @@ mgu.run({
         });
         ctx.hideButton('BTN_CYCLE');
         ctx.hideButton('BTN_APPLY');
+
         ui.onVisible((name,on)=>{
             if(name!=='MAIN')return;
             shown=!!on;
-            if(!shown){closeTransfer();closeCapabilities();climatePage(false);manual.close();probe.clear();}
             monitor.show(shown);
-            if(!on){held=null;focus=-1;steps=[];fallback=[];model=bmw;page=0;wantManual=false;bmw.act('page-0');}
+            if(!shown){
+                leaveOverlays();liveSession.close();manual.close();probe.clear();
+                held=null;focus=-1;steps=[];fallback=[];model=bmw;page=0;wantManual=false;wantPresets=false;bmw.act('page-0');
+            }else{
+                syncPage();
+            }
             dirty=true;
+            if(loop&&shown)loop.kick();
         });
-        ctx.onLayout(()=>{closeTransfer();climatePage(false);manual.brake();dirty=true;});
+        ctx.onLayout(()=>{closeTransfer();manual.brake();dirty=true;});
+
         loop=ctx.loop('MAIN',8,()=>{
             const time=Date.now(), live=model===bmw;
             if(transferOpen&&!transferAvailable())closeTransfer();
             if(held&&time>held.expires)held=null;
             if(held&&time>=held.next){demo.act(held.t.key);held.next=time+250;dirty=true;}
+            const snap=live?monitor.snapshot():null;
+            if(snap){
+                snap.comfort=probe.snapshot();
+                snap.manual=manual.view();
+            }
+            const inputTest=!!(snap&&snap.manual&&snap.manual.testing);
+            const useCockpit=live&&!transferOpen&&!capabilitiesOpen&&!diagOpen&&!inputTest;
+            const animating=useCockpit&&!serviceOpen&&cockpit.hasActiveAnimation(page,snap);
             const moving=!live&&page===1&&motion.some(m=>m.end>=last);
-            const delay=climate||liveSession.isOpen()||manual.isOpen()||held||moving||(!live&&(page===0||page===2))?110:600;
+            const delay=animating||liveSession.isOpen()||manual.isOpen()||held||moving||(!live&&(page===0||page===2))?120:600;
             if(!dirty&&time>=last&&time-last<delay)return;
             last=time;dirty=false;
+
             const r=ctx.canvas(1600,520);
-            r.clear('#080f19');
-            const cv=surface(r,time);
-            const snap=live?monitor.snapshot():null;
-            if(snap){snap.comfort=probe.snapshot();snap.manual=manual.view();snap.overview=overview;
-                if(overview){snap.heating=liveSession.view(snap);snap.backs=backs.view();}}
-            const screen=revision;
-            const state=(climate||page===2)?(live?liveSession.view(snap):{}):null;
-            const result=transferOpen?transferScreen.draw(cv,transfer.view(),transferConfirm):
-                capabilitiesOpen?require('./capability-screen').draw(cv,capabilities.view(),capabilitiesTab):
-                model.render(cv,snap,(s,p)=>animate(s,p,time),state);
-            const owner=model, current=page;
-            const controlPage=manual.isOpen();
-            for(const h of result.hits)cv.target(h,()=>{
-                if(screen!==revision||model!==owner||current!==page||controlPage!==manual.isOpen())return;
-                // A controller click or a synthetic tap can only explain the gesture.
-                if(/^(hold|locked|check)-(plus|minus)$/.test(h.id))return manual.hint(h.id);
-                if(/^hold-/.test(h.id))return;
-                action(h.id);
-            });
+            const screen=revision, owner=model, current=page, controlPage=manual.isOpen();
+            const state=(live&&(page===0||page===2))?liveSession.view(snap):null;
+
+            if(useCockpit){
+                r.clear('#02040a');
+                const phase=(time%2400)/2400;
+                const result=cockpit.render(r,page,snap,state,{phase:phase,serviceOpen:serviceOpen});
+                for(let i=0;i<result.hits.length;i++){
+                    const h=result.hits[i];
+                    r.target(h.x,h.y,h.w,h.h,()=>{
+                        if(screen!==revision||model!==owner||current!==page||controlPage!==manual.isOpen())return;
+                        if(/^(hold|locked|check)-(plus|minus)$/.test(h.id))return manual.hint(h.id);
+                        if(/^hold-/.test(h.id))return;
+                        action(h.id);
+                    },h.id);
+                }
+                if(r.chrome)r.chrome.tabs={tabs:cockpit.TABS,sel:page,badges:[{text:'BMW G32',color:'#76dfde'}]};
+            }else{
+                r.clear('#080f19');
+                const cv=surface(r,time);
+                const result=transferOpen?transferScreen.draw(cv,transfer.view(),transferConfirm):
+                    capabilitiesOpen?require('./capability-screen').draw(cv,capabilities.view(),capabilitiesTab):
+                    model.render(cv,snap,(s,p)=>animate(s,p,time),state);
+                for(let i=0;i<result.hits.length;i++){
+                    const h=result.hits[i];
+                    cv.target(h,()=>{
+                        if(screen!==revision||model!==owner||current!==page||controlPage!==manual.isOpen())return;
+                        if(/^(hold|locked|check)-(plus|minus)$/.test(h.id))return manual.hint(h.id);
+                        if(/^hold-/.test(h.id))return;
+                        action(h.id);
+                    });
+                }
+                frame(r,ctx.theme(),cockpit.TABS,page,[{text:transferOpen?'Копия настроек':inputTest?'Тест касаний':diagOpen?'Сигналы BMW':live?'BMW G32':'Демо',color:live?'#76dfde':'#ffc680'}]);
+            }
+
             manual.bind(r.targets);
             steps=r.targets.filter(t=>/^step-/.test(t.key));
             fallback=r.own?[]:r.targets.filter(t=>!/^picture-|^toggle$|^read$|^hold-/.test(t.key));
             const chosen=fallback[focus];
             if(chosen)r.strokeRoundRect(chosen.x,chosen.y,chosen.w,chosen.h,8,3,'#60d7ff');
-            const inputTest=snap&&snap.manual&&snap.manual.testing;
-            frame(r,ctx.theme(),menu,page,[{text:transferOpen?'Копия настроек':inputTest?'Тест касаний':live?'BMW G32':'Демо',color:live?'#76dfde':'#ffc680'}]);
             return ui.image('MAIN_GFX',r);
         });
+
+        if(shown)syncPage();
     }
 });
