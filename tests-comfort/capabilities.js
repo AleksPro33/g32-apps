@@ -22,7 +22,7 @@ for(const [iface,name,source] of items){
         config.fields[name]=f;
         eq(manifest.proxies[iface].attributes[name],'rs');
     }else if(name==='getCurrentPosition')entry.methods[name]={};
-    else if(name==='seatMassageFL'||name==='operationStratificationSeatHeating')entry.fields[name]={setter:{}};
+    else if(name==='seatMassageFL'||name==='seatHeatingLamination')entry.fields[name]={setter:{}};
 }
 meta.interfaces[optional[0]].fields.statusAdjustmentLumbarRR={};
 for(const iface of Object.keys(cfg))for(const k of Object.keys(cfg[iface].fields))eq(manifest.proxies[iface].attributes[k],'rs');

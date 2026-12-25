@@ -4,7 +4,7 @@
 const monitor = require('./monitor');
 const FIELDS = monitor.FIELDS.concat(monitor.REAR), FRESH_SECONDS=monitor.FRESH_SECONDS;
 const { time } = require('./parking');
-const FIELD = 'operationStratificationSeatHeating';
+const FIELD = 'seatHeatingLamination';
 const CHANNELS = [0,1,3,4];
 const HEAT_AND_VENT=CHANNELS.concat([6,7]), ALL=HEAT_AND_VENT.concat([2,5]);
 const expand=s=>Object.assign({},s,{rows:s.rows.concat(s.rear||[])});
@@ -14,17 +14,13 @@ const valid = n => Number.isInteger(n) && n >= 0 && n <= 3;
 function encode(index, level) {
     if (!HEAT_AND_VENT.includes(index) || !valid(level)) throw Error('Invalid climate request');
     const value = {}, idle = 'KEINE_AKTION';
-    for (const zone of ['Driver','Passenger','DriverRear','PassengerRear']) {
-        value['oPStratificationSeatHeaterAIC'+zone] = 31;
-        for (const kind of ['Heater','Climate']) value['oPFunctionStageSeat'+kind+'AIC'+zone] = idle;
+    for (const zone of ['DR','PS','DRR','PSR']) {
+        value['operationStratificationSeatHeater'+zone] = 31;
+        for (const kind of ['Heater','Climate']) value['operationFunctionStageSeat'+kind+zone] = idle;
     }
-    for (const zone of ['Driver','Passenger']) {
-        value['oPFunctionStageNeckHeaterAIC'+zone] = idle;
-        value['oPFunctionNeckHeaterAIC'+zone] = idle;
-    }
-    value.operationSeatHeaterAIC3Tier = idle;
-    const name = 'oPFunctionStageSeat'+(index===1||index===4?'Climate':'Heater')+'AIC'+
-        (FIELDS[index].side?'Passenger':'Driver')+(index>=6?'Rear':'');
+    value.operationSeatHeater3Tier = idle;
+    const name = 'operationFunctionStageSeat'+(index===1||index===4?'Climate':'Heater')+
+        (FIELDS[index].side?'PS':'DR')+(index>=6?'R':'');
     value[name] = 'STUFE_'+level;
     return value;
 }

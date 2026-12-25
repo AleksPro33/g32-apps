@@ -11,7 +11,7 @@ assert.deepStrictEqual(Object.keys(attrs).filter(k=>attrs[k].includes('w')),[FIE
 assert.strictEqual(attrs[FIELD],'w');
 assert.strictEqual(attrs[MODE],'rs');
 assert.deepStrictEqual(CHANNELS,[0,1,3,4]);
-const names=['HeaterAICDriver','ClimateAICDriver',null,'HeaterAICPassenger','ClimateAICPassenger'];
+const names=['HeaterDR','ClimateDR',null,'HeaterPS','ClimatePS'];
 const modes=(a,b)=>({statusModeAirConditioningDR:a,statusModeAirConditioningPS:b});
 assert.deepStrictEqual(monitor.modes(modes(1,0)),['AUTO','manual']);
 assert.deepStrictEqual(monitor.modes(modes(3,'AUTO')),[null,null]);
@@ -59,12 +59,12 @@ async function run(){
         const {field,value,proxy}=f.calls[0];
         assert.strictEqual(field,FIELD);
         assert.strictEqual(proxy,f.sub.proxy);
-        assert.strictEqual(Object.keys(value).length,17);
+        assert.strictEqual(Object.keys(value).length,13);
         for(const k of Object.keys(value)){
-            const wanted='oPFunctionStageSeat'+names[i];
-            assert.strictEqual(value[k],k===wanted?'STUFE_'+n:k.startsWith('oPStratification')?31:'KEINE_AKTION');
+            const wanted='operationFunctionStageSeat'+names[i];
+            assert.strictEqual(value[k],k===wanted?'STUFE_'+n:k.startsWith('operationStratification')?31:'KEINE_AKTION');
         }
-        assert.strictEqual(value['oPFunctionStageSeat'+names[i]],'STUFE_'+n);
+        assert.strictEqual(value['operationFunctionStageSeat'+names[i]],'STUFE_'+n);
         if(n%2)f.send(i,n);
         assert(f.view().pending);
         f.resolve();await Promise.resolve();

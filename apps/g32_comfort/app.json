@@ -2,7 +2,7 @@
   "id": "g32_comfort",
   "title": "Комфорт G32",
   "description": "Управление сиденьями, климатом, массажем, памятью M1–M3 и лёгким выходом на BMW G32 (ID7).",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "vendor": "custom",
   "loggingId": "G32C",
   "mguHmi": [
@@ -23,7 +23,7 @@
       "statusSeatClimateDR": "rs",
       "statusSeatClimatePS": "rs",
       "statusACFunctionsAvailibility": "rs",
-      "operationStratificationSeatHeating": "w"
+      "seatHeatingLamination": "w"
     },
     "de.bmw.infotainment.misc.ComfortFunction2": {
       "_optional": "Массаж передних кресел",

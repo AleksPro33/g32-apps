@@ -55,7 +55,7 @@ function inspect(db){
     for(const i of HEAT_AND_VENT){
         try {
             const members=shape(db,FIELDS[0].iface,FIELD);
-            if(Object.keys(members).length!==17)continue;
+            if(Object.keys(members).length!==13)continue;
             out[i]=[0,1,2,3].every(n=>{
                 const v=encode(i,n);
                 return Object.keys(v).every(k=>accepts(members[k],v[k]));

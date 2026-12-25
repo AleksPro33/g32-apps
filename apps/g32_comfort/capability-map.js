@@ -11,7 +11,7 @@ const items=FIELDS.map(f=>[f.iface,f.name,'monitor']).concat([
     [S,'statusSeatAdjustment','observe'],[S,'statusConfigSMFAMode','observe'],
     [I,'statusMemoryModeDR','observe'],[I,'statusMemoryModePS','observe'],
     [I,'statusSeatAdditionalFunctionSeatDR','observe'],[I,'statusSeatAdditionalFunctionSeatPS','observe'],
-    [C,'operationStratificationSeatHeating'],[M,'seatMassageFL'],[M,'seatMassageFR'],
+    [C,'seatHeatingLamination'],[M,'seatMassageFL'],[M,'seatMassageFR'],
     [S,'controlSeatAdjustment'],[T,'getCurrentPosition','method'],
     [CM,'requestSeatClimateSeatHeating','method'],[CM,'requestSeatClimateSeatCooling','method'],
     [P,'seatProxySeatOperationStatus'],[C+'2','operationSeatHeatingSeatClimateDR'],
