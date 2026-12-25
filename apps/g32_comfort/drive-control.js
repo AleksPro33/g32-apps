@@ -5,7 +5,7 @@ const verified=require('./drive-policy');
 const {time}=require('./parking');
 const SEATS=['driver','passenger'];
 // Layout order only. A physical direction is never inferred from a counter.
-const AXES=['SLV','SHV','LNV','SNV','KHV'];
+const AXES=['SLV','SHV','LNV','LKV','SNV','KHV','STV','LBV'];
 // IterioDev Seats 1.6.10 uses 300 ms jog/refresh intervals. A renewal
 // here also requires new matching evidence since the previous jog.
 const PREHOLD=180, FIRST=350, QUIET=400, COOLDOWN=1500;

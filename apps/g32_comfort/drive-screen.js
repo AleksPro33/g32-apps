@@ -54,7 +54,7 @@ function create(ctx,probe,changed){
         if(id==='input-test'&&!open){
             open=true;testing=true;count=0;return;
         }
-        if(testing&&id!=='manual-back'&&!/^(axis-[0-4]|owner-[01])$/.test(id))return;
+        if(testing&&id!=='manual-back'&&!/^(axis-[0-7]|owner-[01])$/.test(id))return;
         if(open&&id==='preset-open'&&!presets){
             presets=require('./seat-presets').create(index,presetGuard,changed,lock,parked);
             return;
@@ -78,7 +78,7 @@ function create(ctx,probe,changed){
             index=Number(id.slice(-1));zone=0;
         }else if(id==='manual-back')close();
         else if(open&&/^owner-[01]$/.test(id))index=Number(id.slice(-1));
-        else if(open&&/^axis-[0-4]$/.test(id))zone=Number(id.slice(-1));
+        else if(open&&/^axis-[0-7]$/.test(id))zone=Number(id.slice(-1));
     }
     function view(){
         if(!open)return null;

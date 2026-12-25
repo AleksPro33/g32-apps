@@ -51,16 +51,12 @@ function create(signals, source, safe, clock=time) {
             if(!fresh(r)||!(r.data.known||r.data.reportedStrength||r.data.noStage))return 'Нет статуса массажа';
         }else{
             if(!s.online)return 'Климат не на связи';
-            // A shared command requires feedback from all four front channels.
-            const bad=checked(i).find(k=>!fresh(s.rows[k])||!s.rows[k].data.known||!valid(s.rows[k].data.level));
-            if(bad!==undefined){
-                const r=s.rows[bad];
-                return (r&&r.stale?'Устарел':'Нет данных')+' · '+['нагрев Л','обдув Л','','нагрев П','обдув П','','сзади Л','сзади П'][bad];
+            // Other channels in encode() use KEINE_AKTION, so only require the target channel to be fresh.
+            const r=s.rows[i];
+            if(!fresh(r)||!r.data.known||!valid(r.data.level)){
+                return (r&&r.stale?'Устарел':'Нет данных')+' · '+['нагрев Л','обдув Л','','нагрев П','обдув П','','сзади Л','сзади П'][i];
             }
-            // Front climate modes must not be presented as rear mode signals.
-            if(i>=6)return '';
-            const mode=s.modes[FIELDS[i].side];
-            if(mode!=='manual')return mode==='AUTO'?'Режим AUTO':s.modeAge>=FRESH_SECONDS?'Режим устарел':'Режим не определён';
+            return '';
         }
         return '';
     }
@@ -72,7 +68,7 @@ function create(signals, source, safe, clock=time) {
         if(dt<0||dt>=5500)return finish('Нет подтверждения');
         if(s.epoch!==p.epoch||reason(p.index,s)||proxy(p.index)!==p.proxy)return finish('Проверка прервана');
         const i=p.index,r=s.rows[i],d=r.data;
-        if(!FIELDS[i].pos&&checked(i).some(k=>k!==i&&s.rows[k].data.level!==p.before[k]))
+        if(!FIELDS[i].pos&&checked(i).some(k=>k!==i&&s.rows[k].data&&s.rows[k].data.level!==p.before[k]))
             return finish('Изменились другие настройки');
         if(FIELDS[i].pos){
             const other=s.rows[i===2?5:2];
@@ -118,7 +114,7 @@ function create(signals, source, safe, clock=time) {
             const now=expand(source.snapshot()),dt=clock()-p.at;
             if(pending!==p||dt<0||dt>900||now.epoch!==p.epoch||reason(index,now,true)||proxy(index)!==p.proxy||
                 now.rows[index].data.raw!==p.raw||field!==key(index)||value!==payload||
-                (!FIELDS[index].pos&&checked(index).some(k=>now.rows[k].data.level!==p.before[k])))
+                (!FIELDS[index].pos&&checked(index).some(k=>now.rows[k].data&&now.rows[k].data.level!==p.before[k])))
                 throw Error('cancelled');
             p.seq=now.rows[index].seq;
             return p.proxy.setValue(field,value,timeout);

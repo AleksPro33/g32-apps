@@ -2,7 +2,7 @@
   "id": "g32_comfort",
   "title": "Комфорт G32",
   "description": "Управление сиденьями, климатом, массажем, памятью M1–M3 и лёгким выходом на BMW G32 (ID7).",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "vendor": "custom",
   "loggingId": "G32C",
   "mguHmi": [

@@ -128,8 +128,11 @@ function controlView(cv,text,hit,v){
         ['Продольное положение','position','Назад','Вперёд'],
         ['Высота сиденья','height','Ниже','Выше'],
         ['Спинка целиком','backrest','Назад','Вперёд'],
+        ['Верх спинки','shoulder','Назад','Вперёд'],
         ['Наклон подушки','tilt','Ниже','Выше'],
-        ['Высота подголовника','headrest','Ниже','Выше']
+        ['Подголовник','headrest','Ниже','Выше'],
+        ['Длина подушки','length','Короче','Длиннее'],
+        ['Ширина спинки','bolsters','Уже','Шире']
     ];
     cv.gradientRect(0,61,1600,458,[[0,'#060c14'],[.7,'#10233a'],[1,'#070e18']]);
     ['Водитель','Пассажир'].forEach((label,i)=>{
@@ -151,12 +154,12 @@ function controlView(cv,text,hit,v){
     }
     const p=v.presets;
     if(!p)items.forEach((item,i)=>{
-        const y=87+82*i,on=v.zone===i;
-        cv.roundRect(30,y,453,73,9,on?'#164571':'#102035');
-        if(on)cv.fillRect(30,y,5,73,blue);
-        text(item[0],56,y+46,27,on?white:muted);
-        cv.polyline([[443,y+28],[451,y+36],[443,y+44]],3,on?blue:muted);
-        hit('axis-'+i,item[0],30,y,453,73,on);
+        const y=74+54*i,on=v.zone===i;
+        cv.roundRect(30,y,453,48,8,on?'#164571':'#102035');
+        if(on)cv.fillRect(30,y,5,48,blue);
+        text(item[0],52,y+32,24,on?white:muted);
+        cv.polyline([[445,y+17],[453,y+24],[445,y+31]],2.5,on?blue:muted);
+        hit('axis-'+i,item[0],30,y,453,48,on);
     });
     const sx=589,sy=74;
     cv.sprite('B',481,62,'#21578f9a',2.2);
@@ -244,7 +247,7 @@ function controlView(cv,text,hit,v){
         indicator(1266,v.speed===true?'0 км/ч':v.speed===false?'В движении':'Скорость · —',v.speed);
     }
     center(items[v.zone][0],1260,207,31,white);
-    const horizontal=[0,2].includes(v.zone);
+    const horizontal=[0,2,3,6].includes(v.zone);
     for(let i=0;i<2;i++){
         const positive=horizontal&&v.index?i===0:i===1;
         const dir=positive?1:-1,x=984+282*i,y=242,down=v.direction===dir;
