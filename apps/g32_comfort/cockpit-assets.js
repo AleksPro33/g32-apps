@@ -25,65 +25,44 @@ function getIcon(key) {
     return iconRgba[key];
 }
 
-function seamBotY(ux) {
-    const pts = [
-        [0.00, 0.320], [0.06, 0.345], [0.14, 0.382], [0.24, 0.406], [0.34, 0.385],
-        [0.44, 0.378], [0.54, 0.384], [0.64, 0.365], [0.76, 0.350], [1.00, 0.350]
-    ];
-    for (let i = 0; i < pts.length - 1; i++) {
-        const x0 = pts[i][0], y0 = pts[i][1], x1 = pts[i + 1][0], y1 = pts[i + 1][1];
-        if (ux >= x0 && ux <= x1) {
-            const t = (ux - x0) / (x1 - x0);
-            const s = t * t * (3 - 2 * t);
-            return y0 + (y1 - y0) * s;
-        }
+const zones = require('./seat-zones');
+
+// The map is in original seat coordinates. Keep it aligned with the leather
+// even when the passenger seat is mirrored. No geometry work on frame redraw.
+function shadeSeat(src, zone) {
+    if (!zone) return src;
+    const mask = zlib.inflateSync(Buffer.from(zones[zone], 'base64'));
+    if (mask.length * 4 !== src.length) throw Error('SEAT34 mask size mismatch');
+    const out = Buffer.from(src);
+    const wash = zone === 'height' ? 0.53 : 1;
+    const palette = [];
+    for (let i = 0; i <= 192; i++) {
+        const d = (i - 96) / 8;
+        const edge = Math.exp(-d * d / 0.82);
+        const halo = Math.exp(-d * d / 26);
+        const fill = wash * Math.max(0, Math.min(1, 0.5 + d * 0.72));
+        palette.push([1 - fill * 0.84, 1 - fill * 0.29, 1 - fill * 0.10,
+            11 * fill + 14 * halo + 78 * edge,
+            32 * fill + 45 * halo + 70 * edge,
+            92 * fill + 85 * halo + 60 * edge]);
     }
-    return 0.38;
+    for (let i = 0; i < mask.length; i++) {
+        if (!mask[i]) continue;
+        const k = i * 4;
+        const p = palette[mask[i]];
+        // The rail is almost black with a transparent underside.
+        if (zone === 'position') out[k+3] = Math.max(out[k+3], Math.min(196, mask[i]*2));
+        // Cool tint retains luminance variations across stitched panels.
+        out[k] = Math.min(255, src[k] * p[0] + p[3]);
+        out[k + 1] = Math.min(255, src[k + 1] * p[1] + p[4]);
+        out[k + 2] = Math.min(255, src[k + 2] * p[2] + p[5]);
+    }
+    return out;
 }
 
-// Crisp zone highlight masks for all 8 comfort seat axes on the 3/4 LZFF render
-function zoneHit(zone, ux, ny) {
-    if (!zone) return 0;
-    if (zone === 'headrest') {
-        if (ny > 0.195) return 0;
-        return ny > 0.185 ? 2 : 1;
-    }
-    if (zone === 'shoulder') {
-        const topY = 0.214, botY = seamBotY(ux);
-        if (ny < topY || ny > botY) return 0;
-        return (botY - ny) < 0.010 ? 2 : 1;
-    }
-    if (zone === 'backrest') {
-        if (ny < 0.214 || ny > 0.675) return 0;
-        return (ny > 0.665) ? 2 : 1;
-    }
-    if (zone === 'bolsters') {
-        if (ny < 0.33 || ny > 0.65) return 0;
-        if (ux < 0.27 || (ux > 0.56 && ux < 0.78)) {
-            const edge = (ux > 0.25 && ux < 0.27) || (ux > 0.56 && ux < 0.58);
-            return edge ? 2 : 1;
-        }
-        return 0;
-    }
-    if (zone === 'position' || zone === 'height') {
-        if (ny < 0.64 || ny > 0.90) return 0;
-        return 1;
-    }
-    if (zone === 'tilt') {
-        if (ny < 0.63 || ny > 0.87) return 0;
-        return (ny < 0.642) ? 2 : 1;
-    }
-    if (zone === 'length') {
-        if (ny < 0.67 || ny > 0.88 || ux < 0.54) return 0;
-        return (ux < 0.565) ? 2 : 1;
-    }
-    return 0;
-}
-
-function compositeOpaque(src, w, h, flipX, bgR, bgG, bgB, zone) {
+function compositeOpaque(src, w, h, flipX, bgR, bgG, bgB) {
     const out = Buffer.alloc(w * h * 4);
     for (let y = 0; y < h; y++) {
-        const ny = y / h;
         for (let x = 0; x < w; x++) {
             const sx = flipX ? (w - 1 - x) : x;
             const si = (y * w + sx) * 4;
@@ -93,15 +72,7 @@ function compositeOpaque(src, w, h, flipX, bgR, bgG, bgB, zone) {
                 out[di] = bgR; out[di + 1] = bgG; out[di + 2] = bgB; out[di + 3] = 255;
                 continue;
             }
-            let r = src[si], g = src[si + 1], b = src[si + 2];
-            if (zone && r > 75 && g > 70 && b > 65) {
-                const hit = zoneHit(zone, sx / w, ny);
-                if (hit === 2) {
-                    r = r * 0.15 + 115 * 0.85; g = g * 0.15 + 218 * 0.85; b = b * 0.15 + 255 * 0.85;
-                } else if (hit === 1) {
-                    r = r * 0.44 + 56 * 0.56; g = g * 0.44 + 168 * 0.56; b = b * 0.44 + 255 * 0.56;
-                }
-            }
+            const r = src[si], g = src[si + 1], b = src[si + 2];
             const ia = 1 - a;
             out[di] = Math.min(255, Math.round(r * a + bgR * ia));
             out[di + 1] = Math.min(255, Math.round(g * a + bgG * ia));
@@ -120,7 +91,7 @@ function drawSeat34(cv, side, zone, x, y, w, h) {
     let img = cache[key];
     if (!img) {
         const id = 9200 + side * 16 + zi;
-        const buf = compositeOpaque(get34(), SEAT34.w, SEAT34.h, side === 1, 2, 4, 10, ZONES[zi]);
+        const buf = compositeOpaque(shadeSeat(get34(), ZONES[zi]), SEAT34.w, SEAT34.h, side === 1, 2, 4, 10);
         setImage(id, SEAT34.w, SEAT34.h, buf);
         img = cache[key] = { id, w: SEAT34.w, h: SEAT34.h, data: buf };
     }
@@ -134,7 +105,7 @@ function drawSeatFront(cv, side, x, y, w, h) {
     let img = cache[key];
     if (!img) {
         const id = 9250 + side;
-        const buf = compositeOpaque(getFront(), SEATFRONT.w, SEATFRONT.h, side === 1, 2, 4, 10, '');
+        const buf = compositeOpaque(getFront(), SEATFRONT.w, SEATFRONT.h, side === 1, 2, 4, 10);
         setImage(id, SEATFRONT.w, SEATFRONT.h, buf);
         img = cache[key] = { id, w: SEATFRONT.w, h: SEATFRONT.h, data: buf };
     }
@@ -156,16 +127,35 @@ function scaleAlpha(src, factor) {
 }
 
 const ICON_KEYS = ['headrest', 'shoulder', 'backrest', 'bolsters', 'position', 'height', 'tilt', 'length'];
+// Software Canvas.drawImage ignores alpha. Composite only its icons on
+// the matching tile gradient. Native GPU uploads keep their original alpha.
+function tileIcon(src, w, h, active) {
+    const out = Buffer.from(src);
+    const y0 = Math.round(34 - h / 2);
+    for (let y = 0; y < h; y++) {
+        const t = (y + y0) / 93;
+        const bg = active ? [2,4,10].map((v,k) => v + ([78,168,255][k] - v)*(0.28-0.20*t))
+                          : [11-5*t,19-8*t,34-14*t];
+        for (let x = 0; x < w; x++) {
+            const j = (y*w+x)*4, a = src[j+3] / 255;
+            for (let k=0; k<3; k++) out[j+k] = Math.round(src[j+k]*a + bg[k]*(1-a));
+            out[j+3] = 255;
+        }
+    }
+    return out;
+}
+
 function drawIcon(cv, name, active, cx, cy) {
     const idx = ICON_KEYS.indexOf(name);
     if (idx < 0 || !ICONS[name]) return;
-    const key = 'ic_' + idx + '_' + (active ? 1 : 0);
+    const key = (cv.chrome ? 'ic_' : 'soft_') + idx + '_' + (active ? 1 : 0);
     let img = cache[key];
     if (!img) {
-        const id = 9260 + idx * 2 + (active ? 1 : 0);
+        const id = (cv.chrome ? 9260 : 9280) + idx * 2 + (active ? 1 : 0);
         const m = ICONS[name];
         // Real alpha RGBA (premultiplied on upload to mgu-render/1) blends seamlessly over tile gradients
-        const buf = scaleAlpha(getIcon(name), active ? 1.0 : 0.78);
+        const rgba = scaleAlpha(getIcon(name), active ? 1.0 : 0.78);
+        const buf = cv.chrome ? rgba : tileIcon(rgba, m.w, m.h, active);
         setImage(id, m.w, m.h, buf);
         img = cache[key] = { id, w: m.w, h: m.h, data: buf };
     }
@@ -178,7 +168,7 @@ function prewarm() {
     getFront();
     get34();
     // Pre-composite frontal seats (Tab 0 & Tab 2), default 3/4 seat (LKV + plain), and all 8 icons
-    const dummy = { image: function() {} };
+    const dummy = { chrome: true, image: function() {} };
     drawSeatFront(dummy, 0, 0, 0, 1, 1);
     drawSeatFront(dummy, 1, 0, 0, 1, 1);
     drawSeat34(dummy, 0, 'shoulder', 0, 0, 1, 1);

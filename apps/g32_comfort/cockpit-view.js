@@ -1,5 +1,5 @@
 'use strict';
-// BMW Munich Cockpit Concept v2.0 — production 1600x520 renderer for G32 Comfort 1.0.0.
+// BMW Munich Cockpit Concept v2.0 — production 1600x520 renderer for G32 Comfort 1.0.6.
 // Strictly ES2017 (Node 8.7.0 compatible). Uses OP.IMAGE GPU assets from cockpit-assets.js.
 const { withAlpha: alpha } = require('./kit/canvas');
 const assets = require('./cockpit-assets');
@@ -121,7 +121,7 @@ function shell(cv, hits, tabIndex, accent, fiber) {
             x += tw + 8;
         }
         cv.text('G32 COMFORT', 1488, 30, 16, C.champagne, R);
-        cv.text('1.0.5', 1560, 30, 16, '#6c8099', R);
+        cv.text('1.0.6', 1560, 30, 16, '#6c8099', R);
     }
     cv.gradientRect(0, 504, 1600, 13, [[0, alpha(acc, 0)], [1, alpha(acc, 0.18)]]);
     cv.rampRect(0, 517, 1600, 3, 0, fiber || ['#0c40a8', acc, C.emerald]);
@@ -393,6 +393,45 @@ function renderClimate(cv, snap, state, phase, hits) {
 // =====================================================================
 // TAB 1: КРЕСЛА (8 axes of 456 Comfort Seats)
 // =====================================================================
+// Coordinates relative to the 315 x 434 seat. Paths run from minus to
+// plus, so a held control lights its own end even on the mirrored seat.
+const GUIDES = {
+    headrest: [[182, 88, 182, 54, 182, 20]],
+    shoulder: [[188, 94, 227, 96, 252, 127]],
+    backrest: [[174, 66, 268, 106, 283, 208]],
+    bolsters: [[6, 230, -16, 230, -38, 230], [234, 230, 256, 230, 278, 230]],
+    position: [[52, 420, 158, 420, 264, 420]],
+    height: [[268, 268, 268, 191, 268, 114]],
+    tilt: [[328, 358, 349, 318, 337, 274]],
+    length: [[218, 407, 270, 390, 322, 373]]
+};
+function drawGuide(cv, zone, side, direction, x, y, enabled) {
+    const point = (a,b) => [x + (side ? 315-a : a), y+b];
+    const colour = enabled ? '#99dbff' : '#56738e';
+    for (const path of GUIDES[zone]) {
+        const points = [];
+        const steps = path[0]+path[4] === 2*path[2] && path[1]+path[5] === 2*path[3] ? 1 : 12;
+        for (let i=0; i<=steps; i++) {
+            const t=i/steps, u=1-t;
+            points.push(point(u*u*path[0]+2*u*t*path[2]+t*t*path[4],
+                              u*u*path[1]+2*u*t*path[3]+t*t*path[5]));
+        }
+        cv.polyline(points, 6, alpha(C.ice, enabled ? 0.13 : 0.04));
+        cv.polyline(points, 1.8, colour);
+        for (const sign of [-1,1]) {
+            const end = points[sign < 0 ? 0 : steps], prev = points[sign < 0 ? 1 : steps-1];
+            const angle = Math.atan2(end[1]-prev[1], end[0]-prev[0]);
+            const active = enabled && direction === sign;
+            const size = active ? 13 : 10;
+            const dx = size*Math.cos(angle), dy = size*Math.sin(angle);
+            const arrow = [[end[0]-dx-dy, end[1]-dy+dx], end,
+                           [end[0]-dx+dy, end[1]-dy-dx]];
+            cv.polyline(arrow, active ? 10 : 6, alpha(C.ice, active ? 0.4 : 0.15));
+            cv.polyline(arrow, active ? 4 : 2.6, active ? C.white : colour);
+        }
+    }
+}
+
 function renderSeats(cv, snap, hits) {
     shell(cv, hits, 1, C.ice);
     const m = snap && snap.manual;
@@ -426,7 +465,9 @@ function renderSeats(cv, snap, hits) {
     vline(cv, 512, 68, 416);
 
     // Center: 3/4 LZFF Comfort Seat with crisp highlighted zone (larger hero scale: 315x434)
-    assets.drawSeat34(cv, side, activeTile.icon, 572, 58, 315, 434);
+    const seatX = 572, seatY = 58;
+    assets.drawSeat34(cv, side, activeTile.icon, seatX, seatY, 315, 434);
+    if (m) drawGuide(cv, activeTile.icon, side, m.direction, seatX, seatY, m.enabled);
 
     // Right: Driver/Passenger switch + large hold buttons
     vline(cv, 948, 68, 412);
