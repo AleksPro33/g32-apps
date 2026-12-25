@@ -8,9 +8,13 @@ function draw(cv,s,text,hit){
     const count=readings.filter(ok).length;
     const ctl=s.heating||{}, armed=ctl.enabled;
     text('Данные  '+count+' / 4',834,39,23,count===4?'#75e4c4':ALERT,'center');
-    cv.roundRect(965,6,340,48,9,armed?'#483524':'#125572');
-    text(armed?'Завершить':'Управлять сзади',1135,39,25,armed?ALERT:WHITE,'center');
-    hit('rear-arm','Задний подогрев',965,4,340,52);
+    if(!armed){
+        cv.roundRect(965,6,340,48,9,'#125572');
+        text('Подключить сзади',1135,39,25,WHITE,'center');
+        hit('rear-arm','Задний подогрев',965,4,340,52);
+    }else if(ctl.result){
+        text(ctl.result,1135,39,22,'#88e2ed','center');
+    }
     cv.roundRect(1330,6,242,48,9,'#16364c');
     text('Назад',1451,39,26,BLUE,'center');
     hit('all-back','Передние сиденья',1330,4,242,52);

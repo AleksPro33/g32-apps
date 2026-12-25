@@ -35,11 +35,10 @@ function panel(cv,text,hit,probe,details) {
         center('Перенос',1131,39,25,blue);
         cv.gradientRect(0,61,1600,458,[[0,'#070d16'],[.7,'#102038'],[1,'#070e18']]);
         art(0);art(1);
-        button('demo','Открыть демо',25,450,296,true,false);
         const wait=probe.wait;
-        const caption=probe.state==='reading'?'Проверяем…':wait?'Повтор через '+wait+' с':'Проверить оба кресла';
+        const caption=probe.state==='reading'?'Проверяем…':wait?'Повтор через '+wait+' с':'Обновить позиции';
         button('probe',caption,1250,450,328,!wait&&probe.state!=='reading',true);
-        if(ready)button('manual','Управление',826,69,240,true,true);
+        if(ready)button('manual','К управлению',826,69,240,true,true);
         if(ready)button('drive-codes','Данные приводов',1082,69,240,true,false);
         hit('input-test','Тест касаний',705,4,275,51);
         hit('transfer-open','Перенос',994,4,275,51);
@@ -58,7 +57,7 @@ function panel(cv,text,hit,probe,details) {
             center('Дождитесь остановки обоих кресел.',800,316,28,muted);
             center(details?'Откройте «Регулировки» для проверки.':'Нажмите «Проверить оба кресла».',800,365,26,blue);
         }
-        if(!details)center('Проверка только читает данные.',800,489,24,blue);
+        if(!details)center('Ожидание ответа службы Comfort.',800,489,24,blue);
         return;
     }
     const sides=probe.sides;
@@ -119,6 +118,6 @@ function panel(cv,text,hit,probe,details) {
         empty:'Служба поддерживает ручной выход и «Джентльмена».'};
     center(probe.inhibit==='fault'?'Проверьте привод и остановку кресла.':
         probe.inhibit==='returning'?'Ожидается возврат. Проверьте раздел «Память и выход».':hints[probe.support]||'Снимок службы Comfort.',790,463,22,blue);
-    center('Данные могут быть сохранены ранее. Движение не проверялось.',790,496,21,muted);
+    center('Сервисный экран службы Comfort 0.7.1.',790,496,21,muted);
 }
 module.exports=panel;

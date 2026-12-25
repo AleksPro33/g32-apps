@@ -1,8 +1,8 @@
 {
   "id": "g32_comfort",
   "title": "Комфорт G32",
-  "description": "История подогрева обоих рядов и проверка положения P на ID7. Для правильного чтения подголовника нужна служба Comfort 0.7.1.",
-  "version": "0.13.0",
+  "description": "Управление сиденьями, климатом, массажем, памятью M1–M3 и лёгким выходом на BMW G32 (ID7).",
+  "version": "0.14.0",
   "vendor": "custom",
   "loggingId": "G32C",
   "mguHmi": [
@@ -10,6 +10,7 @@
   ],
   "requires": {
     "idrive7-renderd": "2.1.18",
+    "iteriodev-comfort": "0.7.1",
     "mgu-inputgate": "1.1.0"
   },
   "signals": {

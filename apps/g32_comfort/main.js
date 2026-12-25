@@ -19,7 +19,12 @@ mgu.run({
         const bmw=createReview(), demo=createReview(Date.now,storage);
         let model=bmw, page=0, dirty=true, last=0, loop;
         let shown=ui.isVisible('MAIN');
+        let wantManual=false;
         const probe=comfort.create(()=>{
+            if(model===bmw&&page===1&&wantManual&&!manual.isOpen()&&!transferOpen&&!capabilitiesOpen&&
+                shown&&!panic&&ui.isVisible('MAIN')&&probe.snapshot().state==='snapshot'){
+                revision++;focus=-1;manual.select('manual');
+            }
             dirty=true;
             if(loop&&shown)loop.kick();
         });
@@ -56,6 +61,13 @@ mgu.run({
         const liveSession=require('./live-session').create(ctx.signals,monitor,p=>
             model===bmw&&shown&&!panic&&ui.hasFocus&&ui.hasFocus('MAIN')&&ui.isVisible('MAIN')&&
             (p===4?page===0&&overview:page===p&&((p===0&&climate)||p===2)),()=>{dirty=true;if(loop&&shown)loop.kick();});
+        function ensureManual(){
+            if(model!==bmw||page!==1||!shown||panic)return;
+            wantManual=true;
+            if(probe.snapshot().state==='snapshot'){
+                if(!manual.isOpen()){revision++;focus=-1;manual.select('manual');}
+            }else probe.start(false);
+        }
         function climatePage(on) {
             revision++;
             backs.close();
@@ -63,6 +75,7 @@ mgu.run({
             liveSession.close();
             monitor.resetCheck(false);
             climate=on;
+            if(on&&model===bmw&&page===0)liveSession.open(0);
             dirty=true;
         }
         if(ctx.onPanic)ctx.onPanic(on=>{panic=!!on;if(on){closeTransfer();closeCapabilities();climatePage(false);}});
@@ -157,6 +170,7 @@ mgu.run({
                 climatePage(false);
                 overview=true;
                 backs.start();
+                liveSession.open(4);
                 if(loop)loop.kick();
                 return;
             }
@@ -207,6 +221,8 @@ mgu.run({
             if(id==='climate-back')id='page-0';
             if(id==='manual'||id==='input-test'||id==='manual-back'||/^(axis|owner|preset)-/.test(id)){
                 if(model!==bmw||page!==1)return;
+                if(id==='manual-back')wantManual=false;
+                else if(id==='manual')wantManual=true;
                 revision++;focus=-1;manual.select(id);
                 dirty=true;
                 if(loop)loop.kick();
@@ -238,6 +254,8 @@ mgu.run({
                     }
                 }
                 model.act(id);
+                if(model===bmw&&page===1)ensureManual();
+                else if(model===bmw&&page===2)liveSession.open(2);
             }
             if(model!==bmw||(page!==1&&probe.snapshot().state==='reading'))probe.clear();
             dirty=true;
@@ -267,7 +285,7 @@ mgu.run({
             shown=!!on;
             if(!shown){closeTransfer();closeCapabilities();climatePage(false);manual.close();probe.clear();}
             monitor.show(shown);
-            if(!on){held=null;focus=-1;steps=[];fallback=[];model=bmw;page=0;bmw.act('page-0');}
+            if(!on){held=null;focus=-1;steps=[];fallback=[];model=bmw;page=0;wantManual=false;bmw.act('page-0');}
             dirty=true;
         });
         ctx.onLayout(()=>{closeTransfer();climatePage(false);manual.brake();dirty=true;});
@@ -306,7 +324,7 @@ mgu.run({
             const chosen=fallback[focus];
             if(chosen)r.strokeRoundRect(chosen.x,chosen.y,chosen.w,chosen.h,8,3,'#60d7ff');
             const inputTest=snap&&snap.manual&&snap.manual.testing;
-            frame(r,ctx.theme(),menu,page,[{text:transferOpen?'Копия настроек':inputTest?'Без команд':live?(controlPage||liveSession.isOpen()?'Тест BMW':'Только чтение'):'Демо',color:live?'#76dfde':'#ffc680'}]);
+            frame(r,ctx.theme(),menu,page,[{text:transferOpen?'Копия настроек':inputTest?'Тест касаний':live?'BMW G32':'Демо',color:live?'#76dfde':'#ffc680'}]);
             return ui.image('MAIN_GFX',r);
         });
     }

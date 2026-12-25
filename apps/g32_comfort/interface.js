@@ -139,7 +139,7 @@ function controlView(cv,text,hit,v){
         hit('owner-'+i,label,x,0,213,60);
     });
     cv.roundRect(1100,6,220,48,8,'#14304b');
-    const back=v.presets?'К стрелкам':'К проверке';
+    const back=v.presets?'К стрелкам':'Сервис';
     center(back,1210,39,24,blue);
     hit(v.presets?'preset-back':'manual-back',back,1100,3,220,53);
     function button(id,label,x,y,w,h,enabled,highlight){
@@ -1094,7 +1094,9 @@ function createReview(clock=Date.now,storage=null){
                     hit('picture-'+s,seatNames[s]+' · кресло',s?833:424,66,343,440);
                     for(let k=0;k<3;k++){
                         const i=3*s+k, r=snap.rows[i];
-                        if(live&&k<2)hit('climate-'+i,r.field.kind,x-9,157+107*k,383,101);if(!live&&!pending)hit('level-'+i,seatNames[s]+' · '+r.field.kind+' · '+r.label,x-9,157+107*k,383,101);
+                        if(live&&k<2)hit('climate-'+i,r.field.kind,x-9,157+107*k,383,101);
+                        else if(live&&k===2)hit('page-2',r.field.kind,x-9,157+107*k,383,101);
+                        if(!live&&!pending)hit('level-'+i,seatNames[s]+' · '+r.field.kind+' · '+r.label,x-9,157+107*k,383,101);
                     }
                 }
             }
@@ -1193,17 +1195,15 @@ function createReview(clock=Date.now,storage=null){
         }
 
         if(live&&climate&&(page===0||page===2)&&!live.checking){
-            const x=page===0?552:762, w=page===0?188:290;
-            cv.roundRect(x,6,w,48,9,climate.enabled?'#483524':'#125572');
-            const action=climate.enabled?'Завершить':'Управлять';
-            center(action,x+w/2,39,24,climate.enabled?'#ffd19d':paper);
-            hit('live-switch',action,x,4,w,51);
-            if(climate.enabled&&climate.result)
-                center(climate.result,page===0?912:610,39,20,'#88e2ed');
+            if(!climate.enabled){
+                const x=page===0?552:762, w=page===0?220:290;
+                cv.roundRect(x,6,w,48,9,'#125572');
+                center('Подключить',x+w/2,39,24,paper);
+                hit('live-switch','Подключить',x,4,w,51);
+            }else if(climate.result){
+                center(climate.result,page===0?830:760,39,22,'#88e2ed');
+            }
         }
-        cv.roundRect(1342,6,230,48,9,live?'#123947':'#493018');
-        center(live?(live.manual?'Открыть демо':'Данные BMW'):'Демо-режим',1457,39,24,live?'#73e7e0':'#ffc680');
-        hit('toggle','Сменить режим',1342,3,230,53);
         return {page,side,hits,seen};
     }
     return {act(key){act(key.replace('picture-','seat-'));},render};

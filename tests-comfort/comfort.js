@@ -44,7 +44,7 @@ function verify(){
     assert.strictEqual(a.sides[1].drives.SLV,null);
     assert.strictEqual(a.sides[1].drives.LNV,undefined);
     assert(!JSON.stringify(a).includes('ignore'));
-    now+=59999;assert.strictEqual(client.snapshot().age,59);
+    now+=299999;assert.strictEqual(client.snapshot().age,299);
     now++;assert.strictEqual(client.snapshot().state,'expired');
     assert(!client.snapshot().sides);
     assert.strictEqual(a.support,'basic');

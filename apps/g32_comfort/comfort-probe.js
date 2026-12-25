@@ -4,7 +4,7 @@
 const net = require('net');
 const SOCKET = '/run/iteriodev-comfort/ctl.sock';
 const AXES = ['SLV','SHV','LNV','SNV','KHV','STV','LBV','LKV'];
-const LIMIT = 65536, TIMEOUT = 1000, RETRY = 20000, TTL = 60000;
+const LIMIT = 65536, TIMEOUT = 1500, RETRY = 5000, CACHE_RETRY = 1000, TTL = 300000;
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const own = (obj,key) => Object.prototype.hasOwnProperty.call(obj,key);
 
@@ -73,7 +73,7 @@ function failure(e) {
 function create(changed, connect, clock) {
     const open = connect || (path => net.createConnection(path));
     const now = clock || Date.now;
-    let active = null, result = {state:'idle'}, stamp = null, last = null;
+    let active = null, result = {state:'idle'}, stamp = null, last = null, lastRefresh = null;
     function close() {
         const job = active;
         active = null;
@@ -89,12 +89,16 @@ function create(changed, connect, clock) {
             stamp = null;
             result = {state:'expired'};
         }
-        const wait = last === null ? 0 : Math.max(0, Math.ceil((RETRY-(t-last))/1000));
+        const wait = lastRefresh === null ? 0 : Math.max(0, Math.ceil((RETRY-(t-lastRefresh))/1000));
         return Object.assign({age:stamp === null ? null : Math.floor((t-stamp)/1000),wait},result);
     }
     function start(refresh) {
-        if (active || snapshot().wait) return false;
-        last = now();
+        const t = now();
+        if (active) return false;
+        if (refresh === true && snapshot().wait) return false;
+        if (refresh !== true && last !== null && t - last < CACHE_RETRY) return false;
+        last = t;
+        if (refresh === true) lastRefresh = t;
         stamp = null;
         result = {state:'reading'};
         const job = active = {sock:null,timer:null};
