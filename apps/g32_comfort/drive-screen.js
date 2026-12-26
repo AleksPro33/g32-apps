@@ -30,11 +30,15 @@ function create(ctx,probe,changed){
     }
     function reason(){
         const sample=probe.snapshot(),axis=drive.AXES[zone];
+        if(sample.state==='reading')return 'Обновляем состояние кресел…';
+        if(['lost','timeout','offline','denied'].includes(sample.state))return 'Нет связи с Comfort · откройте вкладку заново';
+        if(sample.state==='busy')return 'Кресло занято · откройте вкладку позже';
         if(sample.state!=='snapshot')return 'Обновите данные кресел';
         if(sample.inhibit==='fault')return 'Проверьте привод и обновите данные';
         if(sample.inhibit==='returning')return 'Ожидается возврат кресла';
         const s=sample.sides[index];
         if(s.state!=='ok'||s.drives[axis]===undefined)return 'Нет данных привода';
+        if(s.samples&&s.samples[axis]&&s.samples[axis].error)return 'Ошибка датчика положения · проверьте кресло';
         if(!Number.isInteger(s.drives[axis]))return 'Нет показаний положения';
         if(!drive.allowed(index,axis))return 'Направление не проверено';
         return base();
@@ -45,6 +49,17 @@ function create(ctx,probe,changed){
         onStop(ms,state){if(ctx.log&&ctx.log.info)ctx.log.info('manual STOP '+state+' '+ms+' ms');},
         changed
     });
+    function renewExpired(sample){
+        if(!sample.renewable||sample.state!=='expired'||!open||testing||presets||contact||base())return false;
+        const c=control.status();
+        if(c.blocked||c.running||c.cooldown)return false;
+        // Same status-only connection as tab entry. Never request an axes
+        // scan, replay a gesture, or retry a failed connection in a loop.
+        if(!probe.start(false))return false;
+        notice='';
+        if(ctx.log&&ctx.log.info)ctx.log.info('manual snapshot expired, requesting service status');
+        return true;
+    }
     function close(){
         brake();buttons=[];open=false;testing=false;notice='';park.stop();
         if(presets)presets.close();
@@ -161,6 +176,6 @@ function create(ctx,probe,changed){
         const c=control.status(),f=c.feedback;
         return {input:lastInput,blocked:c.blocked,feedback:f};
     }
-    return {view,select,touch,hint,close,bind,brake,evidence,isOpen:()=>open};
+    return {view,select,touch,hint,close,bind,brake,evidence,renewExpired,isOpen:()=>open};
 }
 module.exports={create};

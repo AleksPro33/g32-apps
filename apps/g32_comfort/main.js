@@ -397,6 +397,11 @@ mgu.run({
             const snap=live?monitor.snapshot():null;
             if(snap){
                 snap.comfort=probe.snapshot();
+                if(page===1&&shown&&wantManual&&!panic&&!serviceOpen&&!diagOpen&&!transferOpen&&!capabilitiesOpen&&
+                    manual.renewExpired(snap.comfort)){
+                    snap.comfort=probe.snapshot();
+                    dirty=true;
+                }
                 snap.manual=manual.view();
             }
             const inputTest=!!(snap&&snap.manual&&snap.manual.testing);

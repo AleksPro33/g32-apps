@@ -121,7 +121,7 @@ function shell(cv, hits, tabIndex, accent, fiber) {
             x += tw + 8;
         }
         cv.text('G32 COMFORT', 1488, 30, 16, C.champagne, R);
-        cv.text('1.0.7', 1560, 30, 16, '#6c8099', R);
+        cv.text('1.0.8', 1560, 30, 16, '#6c8099', R);
     }
     cv.gradientRect(0, 504, 1600, 13, [[0, alpha(acc, 0)], [1, alpha(acc, 0.18)]]);
     cv.rampRect(0, 517, 1600, 3, 0, fiber || ['#0c40a8', acc, C.emerald]);
@@ -703,7 +703,7 @@ function renderService(cv, snap, hits) {
 
     const probe = snap && snap.comfort;
     const probeSub = probe && probe.state === 'reading' ? 'Читаем датчики Холла 0x6D / 0x6E...' :
-        probe && probe.state === 'snapshot' ? 'Служба Comfort на связи · показания Холла актуальны' :
+        probe && probe.state === 'snapshot' ? 'Служба Comfort на связи · для опроса датчиков нужны P и 0 км/ч' :
         'Свежие показания Холла 0x6D / 0x6E по всем 8 осям комфортных кресел';
 
     const cards = [

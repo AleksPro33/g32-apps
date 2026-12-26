@@ -87,7 +87,11 @@ function create(changed, connect, clock) {
         const t = now();
         if (stamp !== null && (t < stamp || t-stamp >= TTL)) {
             stamp = null;
-            result = {state:'expired'};
+            // Drop old positions. Only a normal expiry may trigger a passive
+            // reconnect. Clock rollback, faults and pending returns may not.
+            const renewable=t>=stamp&&result.state==='snapshot'&&!result.inhibit&&
+                result.sides.every(s=>s.state==='ok'&&!Object.keys(s.samples).some(k=>s.samples[k].error));
+            result = {state:'expired',renewable};
         }
         const wait = lastRefresh === null ? 0 : Math.max(0, Math.ceil((RETRY-(t-lastRefresh))/1000));
         return Object.assign({age:stamp === null ? null : Math.floor((t-stamp)/1000),wait},result);

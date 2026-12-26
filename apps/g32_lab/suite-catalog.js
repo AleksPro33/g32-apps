@@ -155,7 +155,7 @@ module.exports={
       "kind": "app",
       "name": "Комфорт G32",
       "source": "G32",
-      "version": "1.0.7",
+      "version": "1.0.8",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "iteriodev-comfort": "0.7.1",
