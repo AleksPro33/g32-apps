@@ -105,7 +105,55 @@ const log = { info() {}, warn() {}, error() {} };
     await until(() => l.running === 'stealth', 2000);
     l.stop();
     await run2;
-    ok(l.running === null && sent.filter((r) => r[1] === 0x31).length === 4, 'Stop: Stealth ends, the channels written back');
+    ok(l.running === null && sent.filter((r) => r[1] === 0x31).length === 0, 'Stop during session entry: no headlight channels are touched');
+
+    for (const reason of ['stop','motion']) {
+        const test = new Lamps({diag:diag('flm'), log, allowed});
+        test.headKind = 'flm'; test.headSides = [0x43,0x44];
+        test._channels = async side => {
+            if (side === 0x44) {
+                if (reason === 'stop') test.stop();
+                else gateNo = 'moving';
+            }
+            return [{cur:1,pwm:1}];
+        };
+        let writes = 0;
+        test._setChannels = async () => { writes++; return false; };
+        sent = [];
+        await test.stealth({});
+        ok(!writes && !test.running && sent.filter(r=>r[1]===0x10 && r[2]===1).length===2,
+            'no channel write after ' + reason + ' during last channel read');
+        gateNo = null;
+    }
+
+    for (const interruption of ['stop', 'movement', 'refusal', 'exception', 'restore failure']) {
+        const test = new Lamps({diag:diag('flm'), log, allowed});
+        test.headKind = 'flm'; test.headSides = [0x43, 0x44]; test.kind = 'fn';
+        const calls = [];
+        test._setChannels = async (side, values) => {
+            const restore = values.some(v => v.cur > 0);
+            calls.push([side, restore]);
+            if (!restore && side === 0x43) {
+                if (interruption === 'stop') test.stop();
+                if (interruption === 'movement') gateNo = 'moving';
+            }
+            if (!restore && side === 0x44) {
+                if (interruption === 'exception') throw Error('lost reply');
+                return 'no answer';
+            }
+            if (restore && interruption === 'restore failure' && side === 0x43) throw Error('no reply to restore');
+            return true;
+        };
+        sent = [];
+        await test.stealth({});
+        const one = interruption === 'movement' || interruption === 'stop';
+        const expected = one ? [[67,false],[67,true]] : [[67,false],[68,false],[67,true],[68,true]];
+        ok(JSON.stringify(calls) === JSON.stringify(expected) && test.kind === 'fn' && !test.running &&
+            sent.filter(r => r[1] === 0x10 && r[2] === 1).length === 2, 'independent headlight restoration after ' + interruption);
+        if (interruption === 'restore failure') ok(test.restoreWarning && test.noteType === 'warn' && /Возврат управления.*43/.test(test.note),
+            'failed restoration identifies the unit and stays visible');
+        gateNo = null;
+    }
 
     // FLM02 headlights (a G20's): no Stealth
     sent = [];

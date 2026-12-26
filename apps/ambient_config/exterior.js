@@ -5,17 +5,16 @@ const G=require('./kit/gauges');
 const {withAlpha:alpha}=require('./kit/canvas');
 const {t:tr}=require('./kit/i18n');
 const fonts=require('./kit/fonts');
-const ice='#61daff',gold='#ffc468',red='#ff645e',white='#f6f9ff',dim='#b7c3d1',seam='#39414c';
+const ice='#4ea8ff',gold='#ffad5c',red='#ff5c6c',white='#f5f9ff',dim='#8ea3bd',seam=Studio.seam;
 const label={literal:true},mid={align:'center',literal:true},right={align:'right',literal:true};
 const art={font:'g32cabin',literal:true};
 function header(cv,title,w,c){
-    cv.roundRect(0,36,1600,484,0,'#000000');
+    const accent = c || ice;
+    Studio.backdrop(cv, { split: w - 1, accent, heroGlow: '#1c69d4', fiber: ['#0c40a8', accent, '#61daff'], panelH: 387, rightY: 42 });
     if(title){
-        cv.text('G32',28,82,32,white,label);
-        cv.text('LIGHT',99,82,32,dim,label);
-        cv.text(title,w-20,80,26,c,right);
+        Studio.blade(cv, 26, 62, 22, accent, 3.5);
+        cv.text(String(title).toUpperCase(), 44, 80, 16, accent, label);
     }
-    cv.card(w+6,42,1584-w,387,0,[[0,'#141a21'],[1,'#070a0e']]);
 }
 function fit(cv,s,x,y,w,size,c){
     let text=tr(String(s||''));

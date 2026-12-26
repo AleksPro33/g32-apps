@@ -1,128 +1,110 @@
 'use strict';
-// Presets are preview data. Only an explicit confirmation installs one in mode_*.
-const {withAlpha:alpha}=require('./kit/canvas');
-const Studio=require('./studio');
-const Colour=require('./colour');
-const Effects=require('./effects');
-const S=require('./scenes');
-const styles={
-    sport:    ['#ff4a42',[255,27,42],95,[255,87,9],75,'solid',2],
-    comfort:  ['#ffb762',[255,158,56],74,[255,214,155],48,'solid',2],
-    eco:      ['#36e8ac',[0,245,153],70,[0,201,213],52,'breathing',1],
-    adaptive: ['#b490ff',[171,72,255],88,[31,119,255],73,'fade',2],
-    hybrid:   ['#43ddcb',[0,221,167],75,[50,139,255],55,'solid',2],
-    electric: ['#69bcff',[31,151,255],80,[0,221,247],60,'solid',2]
-};
-const accent=id=>styles[id][0];
-function preset(id){
-    const [,a,upper,b,lower,kind,speed]=styles[id];
-    return {kind,speed,upper:{rgb:a.slice(),bright:upper},lower:{rgb:b.slice(),bright:lower}};
-}
-const text='#f7f9ff',dim='#b5bfcb',seam='#39414c';
-const label={literal:true},mid={align:'center',literal:true},right={align:'right',literal:true};
-const effects={solid:'Постоянный свет',breathing:'Дыхание',rainbow:'Радуга',fade:'Переливание',wave:'Цветная волна'};
+// Tab 5: РЕЖИМЫ — BMW Munich Cockpit v2.0 3D Luxury Cabin Preview + 4 Driving Modes & Dynamic Triggers.
+const { withAlpha: alpha } = require('./kit/canvas');
+const Studio = require('./studio');
 
-function symbol(cv,id,x,y){
-    const c=accent(id);
-    const line=(pts,w=3,ink=c)=>cv.polyline(pts.map(([a,b])=>[x+a,y+b]),w,ink);
-    if(id==='sport'){
-        for(let i=0;i<3;i++){
-            const l=-21+13*i;
-            line([[l,-14],[l+11,0],[l,14]],5,alpha(c,.45+i*.27));
+const styles = {
+    sport:    ['#ff4558', [255, 27, 42],   95, [255, 87, 9],   75, 'solid',     2],
+    comfort:  ['#8bd4ff', [32, 120, 255],  74, [222, 192, 138], 55, 'solid',    2],
+    eco:      ['#00d494', [0, 245, 153],   70, [0, 201, 213],  52, 'breathing', 1],
+    adaptive: ['#dec08a', [222, 192, 138], 84, [139, 212, 255], 68, 'fade',     2],
+    hybrid:   ['#43ddcb', [0, 221, 167],   75, [50, 139, 255], 55, 'solid',     2],
+    electric: ['#69bcff', [31, 151, 255],  80, [0, 221, 247],  60, 'solid',     2]
+};
+const accent = id => (styles[id] || styles.comfort)[0];
+function preset(id) {
+    const [, a, upper, b, lower, kind, speed] = styles[id] || styles.comfort;
+    return { kind, speed, upper: { rgb: a.slice(), bright: upper }, lower: { rgb: b.slice(), bright: lower } };
+}
+
+const text = Studio.white, dim = Studio.dim, champagne = Studio.champagne, seam = Studio.seam;
+const label = { literal: true }, right = { align: 'right', literal: true }, mid = { align: 'center', literal: true };
+const effects = { solid: 'Постоянный свет', breathing: 'Дыхание', rainbow: 'Радуга', fade: 'Переливание', wave: 'Цветная волна' };
+
+function draw(cv, t, v) {
+    const id = v.selected, row = v.rows.find(r => r.id === id) || v.rows[0];
+    const c = accent(id), name = row.name;
+    const draft = !!v.draft, scene = draft ? v.draft.look : row.look;
+    const unlit = { rgb: [0, 0, 0], bright: 0 };
+
+    Studio.backdrop(cv, {
+        accent: c,
+        heroGlow: c,
+        glowX: 372,
+        glowY: 255,
+        glowSize: 760,
+        glowAlpha: 0.14,
+        fiber: ['#0c40a8', c, Studio.emerald]
+    });
+
+    // LEFT HERO: Real 3D Luxury Cabin showing the selected driving mode's lighting
+    Studio.cabinHero(cv, 22, 60, 700, 390, {
+        night: t.cabinNight,
+        upper: scene ? scene.upper : unlit,
+        lower: scene ? scene.lower : unlit,
+        scene, ms: v.ms, lights: v.lights,
+        decorLower: v.decorLower
+    });
+
+    // Left bottom quick controls for selected mode
+    if (draft) {
+        Studio.rotary(cv, 'mode-cancel', 46, 444, 210, 48, 'Отмена', v.cancel, false, c);
+        cv.text(v.draft.title, 460, 474, 18, c, mid);
+    } else {
+        Studio.rotary(cv, 'mode-preset', 46, 444, 214, 48, 'Стиль ' + name, v.preview, true, c);
+        Studio.rotary(cv, id + '-orig', 274, 444, 214, 48, row.stock ? 'Цвет салона' : 'Штатный цвет', v.original, false, c);
+    }
+
+    // RIGHT WING: Driving Modes & Dynamic Scenarios
+    const rx = 766, rw = 786;
+    const on = v.flags.follow;
+    Studio.fitLabel(cv, (v.current ? v.current + ' · ' : '') + 'Автосмена', rx + rw - 90, 84, 214, 16, on ? '#8bd4ff' : dim, right);
+    Studio.togglePill(cv, rx + rw - 72, 78, on, Studio.emerald);
+    if (cv.own) cv.target(rx + rw - 240, 56, 244, 44, () => v.toggle('follow'), 'tog-follow', 4);
+    Studio.hairline(cv, rx, 100, rw, true);
+
+    // Compact Architectural Mode Rows (y=112..368)
+    const rowH = Math.min(62, Math.floor(264 / Math.max(1, v.rows.length)) - 4);
+    v.rows.forEach((r, i) => {
+        const y = 112 + i * (rowH + 4), active = id === r.id, ink = accent(r.id);
+        const look = active && draft ? scene : r.look;
+        if (active) {
+            cv.gradientRect(rx, y, rw, rowH, [[0, alpha(ink, 0.20)], [0.75, alpha(ink, 0.05)], [1, alpha(ink, 0)]]);
         }
-    }else if(id==='comfort'){
-        cv.arc(x,y+3,11,14,-90,90,c);
-        for(let i=0;i<3;i++) cv.line(x-20+i*4,y+4+i*6,x+20-i*4,y+4+i*6,2.5,c);
-        for(let i=-1;i<=1;i++) cv.line(x+i*14,y-14+3*Math.abs(i),x+i*18,y-20+4*Math.abs(i),2.5,c);
-    }else if(id==='eco' || id==='hybrid'){
-        line([[-12,12],[-15,5],[-14,-3],[-9,-10],[0,-14],[16,-17],[15,-4],[12,5],[6,11],[-3,14],[-12,12]]);
-        line([[-19,19],[7,-7]],2.5);
-    }else if(id==='electric'){
-        line([[5,-19],[-11,3],[0,3],[-5,19],[12,-3],[1,-3],[5,-19]]);
-    }else{
-        cv.circle(x,y,5,c);
-        cv.arc(x,y,12,15,-52,128,c);
-        cv.arc(x,y,12,15,145,288,alpha(c,.6));
-        cv.arc(x,y,19,21,24,90,c);
-        cv.arc(x,y,19,21,204,270,c);
+        cv.fillRect(rx, y, active ? 4 : 2.5, rowH, ink);
+        cv.line(rx, y + rowH, rx + rw, y + rowH, 1, seam);
+
+        cv.text(r.name.toUpperCase(), rx + 22, y + rowH * 0.58, 21, active ? text : '#d6e3f2', label);
+        const source = active && draft ? 'Предпросмотр стиля' : r.stock ? 'Штатный BMW' :
+            !r.custom ? 'По цвету салона' : (effects[r.look.kind] || 'Свой свет');
+        cv.text(source, rx + 216, y + rowH * 0.58, 17, active ? ink : dim, label);
+
+        if (look) {
+            Studio.orb(cv, rx + 510, y + rowH / 2, 11, look.upper.rgb, active);
+            cv.text(look.upper.bright + '%', rx + 532, y + rowH * 0.58, 16, text, label);
+            Studio.orb(cv, rx + 596, y + rowH / 2, 11, look.lower.rgb, false);
+            cv.text(look.lower.bright + '%', rx + 618, y + rowH * 0.58, 16, dim, label);
+        }
+
+        const badgeText = active ? 'ВЫБРАН' : r.custom ? 'НАСТРОЕН' : r.stock ? 'BMW' : 'САЛОН';
+        cv.text(badgeText, rx + rw - 14, y + rowH * 0.58, 14, active ? Studio.emerald : '#7d96b6', right);
+        if (cv.own) cv.target(rx, y, rw, rowH, () => v.select(r.id), 'mode-' + r.id, 4);
+    });
+
+    // Dynamic scenario toggles row (y=386..428)
+    cv.text('СОБЫТИЯ', rx, 412, 14, '#7d96b6', label);
+    [['welcome', 'Приветствие'], ['sportPulse', 'Импульс'], ['flashAlerts', 'Redline']].forEach(([key, title], i) => {
+        const x = rx + 112 + i * 228, enabled = v.flags[key];
+        Studio.rotary(cv, 'tog-' + key, x, 386, 216, 40, title, () => v.toggle(key), enabled, c);
+    });
+
+    // Bottom right actions
+    if (draft) {
+        Studio.rotary(cv, 'mode-apply', rx + rw - 260, 444, 260, 48, 'Применить', v.apply, true, c);
+    } else {
+        Studio.rotary(cv, id + '-any', rx + rw - 420, 444, 204, 48, 'Цвета зон', () => v.edit(0, 'all'), false, c);
+        Studio.rotary(cv, id + '-anim', rx + rw - 204, 444, 204, 48, 'Эффект', () => v.edit(1, 'all'), false, c);
     }
 }
-function draw(cv,t,v){
-    const id=v.selected, row=v.rows.find(r=>r.id===id);
-    const c=accent(id), name=row.name;
-    const {target,keycap}=Studio.keys(cv,c);
-    const draft=!!v.draft, scene=draft?v.draft.look:row.look;
-    const button=(key,x,w,title,fn,active)=>{
-        keycap(key,x,446,w,60,fn,active);
-        cv.text(title,x+w/2,485,24,text,mid);
-    };
-    cv.roundRect(0,36,1600,484,0,'#000000');
-    if(Colour.canShowCar(v.rhd)){
-        Studio.touring(cv,{look:scene,decorLower:v.decorLower,
-            lamp:scene&&Effects.lamps(scene,v.lights,v.ms,v.decorLower),
-            pick:!draft?part=>v.edit(0,part):null});
-    }else if(scene)v.drawModel(scene);
-    cv.text('G32',30,83,32,text,label);
-    cv.text('LIGHT',101,83,32,dim,label);
-    cv.text((draft?'Просмотр   /   ':'')+name.toUpperCase(),782,81,28,c,right);
-    const note=v.conflict?(v.reason||'Светом управляет Comfort')+' · просмотр':
-        v.unknownSpeed && !draft && !v.offline?'Скорость неизвестна · цвет салона сохранён':
-        v.cabin && !draft && !v.offline?(v.manual?'Цвет салона':'Штатный свет BMW')+' до начала движения':
-        !scene?'Штатный свет BMW. Цвет не получен.':
-        !v.flags.follow?'Автосмена выключена. Показан выбранный профиль.':
-        v.offline?'Нет данных от подсветки. Показаны настройки.':null;
-    if(note){
-        cv.roundRect(22,391,762,43,4,'#10151c');
-        cv.text(note,403,420,21,v.conflict?t.warn:dim,mid);
-    }
-    if(draft){
-        button('mode-cancel',24,190,'Отмена',v.cancel);
-        cv.text(v.draft.title,377,484,22,dim,mid);
-        button('mode-apply',546,234,'Применить',v.apply,true);
-    }else{
-        button('mode-preset',24,204,'Стиль '+name,v.preview,true);
-        button(id+'-any',238,164,'Цвета зон',()=>v.edit(0,'all'));
-        button(id+'-anim',412,154,'Эффект',()=>v.edit(1,'all'));
-        button(id+'-orig',576,204,row.stock?'Цвет салона':'Штатный цвет',v.original);
-    }
-    cv.card(813,41,777,388,0,[[0,'#141a21'],[1,'#070a0e']]);
-    v.rows.forEach((r,i)=>{
-        const y=45+i*76, active=id===r.id, ink=accent(r.id);
-        const look=active && draft?scene:r.look;
-        if(active){
-            cv.card(820,y,762,74,3,[[0,alpha(ink,.23)],[1,alpha(ink,.08)]]);
-            cv.roundRect(820,y+2,4,70,2,ink);
-        }
-        if(i) cv.line(829,y-1,1575,y-1,1,seam);
-        symbol(cv,r.id,867,y+37);
-        cv.text(r.name.toUpperCase(),912,y+46,27,active?ink:text,label);
-        const source=active && draft?'Предпросмотр':r.stock?'Штатный цвет BMW':
-            !r.custom?'Как в салоне':effects[r.look.kind]||'Свой свет';
-        cv.text(source,1095,y+45,22,active?text:dim,label);
-        if(look){
-            [look.upper,look.lower].forEach((spec,j)=>{
-                const x=1320+108*j;
-                cv.circle(x,y+37,17,alpha(spec.rgb,.24));
-                cv.circle(x,y+37,12,spec.rgb);
-                cv.text(spec.bright+'%',x+24,y+45,22,text,label);
-            });
-        }
-        if(active)cv.polyline([[1538,y+28],[1547,y+37],[1538,y+46]],3,ink);
-        target('mode-'+r.id,820,y,762,74,()=>v.select(r.id));
-    });
-    cv.line(827,349,1576,349,1,seam);
-    cv.text('Свет по режиму езды',842,398,26,text,label);
-    if(v.current)cv.text('В автомобиле   '+v.current,1349,396,20,dim,right);
-    const on=v.flags.follow;
-    cv.text(on?'Вкл.':'Выкл.',1457,397,23,dim,right);
-    cv.roundRect(1482,371,76,38,19,on?c:'#444c56');
-    cv.circle(on?1539:1501,390,15,text);
-    target('tog-follow',825,354,754,73,()=>v.toggle('follow'));
-    [['welcome','Приветствие'],['sportPulse','Импульс Sport'],['flashAlerts','Вспышка Redline']].forEach(([key,title],i)=>{
-        const x=819+256*i, enabled=v.flags[key];
-        keycap('tog-'+key,x,446,246,60,()=>v.toggle(key));
-        cv.circle(x+24,476,7,enabled?c:'#667180');
-        cv.text(title,x+45,484,22,enabled?text:dim,label);
-    });
-}
-module.exports={draw,accent,preset};
+
+module.exports = { draw, accent, preset };

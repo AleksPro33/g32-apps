@@ -424,9 +424,10 @@ ok(Math.round(S.hueOf([0, 0, 255])) === 240 && S.hsv(120, 1, 1).join() === '0,25
     }
 
     for (let i = 0; i < 7; i++) { c.setLook({ upper: { rgb: [i, 0, 0], bright: 50 } }); c.saveFav(); }
-    ok(c.favs().length === 6 && c.favs()[0].upper.rgb[0] === 1, 'favourites: six, the oldest goes');
-    c.useFav(2); ok(c.look().upper.rgb[0] === 3 && values.on, 'a favourite put on');
-    c.dropFav(0); ok(c.favs().length === 5, 'a favourite deleted');
+    ok(c.favs().length === 6 && c.favs()[0].upper.rgb[0] === 0 && c.saveFav() === -1, 'favourites: never overwrite without confirmation');
+    c.useFav(2); ok(c.look().upper.rgb[0] === 2 && values.on, 'a favourite put on');
+    c.dropFav(0); ok(c.favs().filter(Boolean).length === 5 && !c.favs()[0] && c.favs()[2].upper.rgb[0] === 2, 'delete keeps other slots stable');
+    ok(c.saveFav() === 0 && c.saveFav(4) === -1 && c.saveFav(4,true) === 4, 'reuse free slot or explicitly replace one');
 
     fs.writeFileSync(process.env.MGU_AMBIENT_FLASH, JSON.stringify({ rgb: [0, 255, 0], ms: 900 }));
     await sleep(700);
@@ -453,8 +454,8 @@ ok(Math.round(S.hueOf([0, 0, 255])) === 240 && S.hsv(120, 1, 1).join() === '0,25
     c.turn(null); c.doors([]);
     values.turnGlow = true; values.doorRed = true;
     c.turn('left');
-    ok(fake.overs.turn && fake.overs.turn.test(pl(0x05)) && fake.overs.turn.test(pl(0x19)) && !fake.overs.turn.test(pl(0x0c)) && !fake.overs.turn.test(pl(0x01)),
-        'left turn signal: the driver\'s side lights (left-hand drive), not the footwells nor the other side');
+    ok(fake.overs.turn && fake.overs.turn.test(pl(0x05)) && !fake.overs.turn.test(pl(0x19)) && !fake.overs.turn.test(pl(0x0c)) && !fake.overs.turn.test(pl(0x01)),
+        'left turn selects upper door lines only, no pillar');
     const g = [true, false].map((on) => fake.overs.turn.at(0, on));
     ok(g[0].rgb.join() === '0,230,60' && g[0].bright === 100 && g[1].bright === 0 && g[1].rgb.join() === '0,0,0', 'its blink: green fully on, then dark');
     const activeTurn = fake.overs.turn, beforeTurn = JSON.stringify(values.look);
@@ -467,7 +468,7 @@ ok(Math.round(S.hueOf([0, 0, 255])) === 240 && S.hsv(120, 1, 1).join() === '0,25
     c.turn('both');
     ok(fake.overs.turn.at(0, true).rgb.join() === '255,100,0', 'ordinary hazards follow the selected colour');
     settings.set('hazardRed', true); c.signals();
-    ok(!fake.overs.turn && fake.overs.hazard.at(0, true).rgb.join() === '255,0,0', 'red hazards override a custom colour');
+    ok(fake.overs.turn && fake.overs.turn.at(0, true).rgb.join() === '255,0,0', 'red hazards override a custom colour');
     settings.set('hazardRed', false); c.turn('left'); c.doors(['driver front']);
     ok(fake.overs.doors.at(0, true).rgb.join() === '255,0,0', 'the door warning stays red');
     c.doors([]); c.turn(null);
@@ -481,20 +482,20 @@ ok(Math.round(S.hueOf([0, 0, 255])) === 240 && S.hsv(120, 1, 1).join() === '0,25
     ok(fake.overs.turn.test(pl(0x0c)) && !fake.overs.turn.test(pl(0x05)), 'right-hand drive: left is the passenger\'s side');
     values.drive = 'lhd'; c.turn('both');
     ok(fake.overs.turn.test(pl(0x05)) && fake.overs.turn.test(pl(0x0c)), 'hazards: both sides');
-    ok(!fake.overs.hazard, 'Hazard red: off by default');
+    ok(fake.overs.turn.at(0,true).rgb.join()==='0,230,60', 'Hazard red: off by default');
     settings.set('hazardRed', true); c.signals();
-    const hz = fake.overs.hazard;
-    ok(hz && hz.test(pl(0x05)) && hz.test(pl(0x01)) && hz.test(pl(0x13)) && !fake.overs.turn, 'Hazard red on: every light, in place of the green glow');
+    const hz = fake.overs.turn;
+    ok(hz && [5,9,12,16].every(id=>hz.test(pl(id))) && [1,6,7,10,19,98,99].every(id=>!hz.test(pl(id))), 'red hazard uses all four upper strips only');
     const hp = [true, false].map((on) => hz.at(0, on));
-    ok(hp[0].rgb.join() === '255,0,0' && hp[0].bright === 100 && hp[1].rgb.join() === '255,0,0' && hp[1].bright > 0 && hp[1].bright < 50, 'its pulse: red bright, then dim');
+    ok(hp[0].rgb.join() === '255,0,0' && hp[0].bright === 100 && hp[1].bright === 0, 'red hazard: bright then off');
     c.turn('left');
-    ok(!fake.overs.hazard && fake.overs.turn && fake.overs.turn.test(pl(0x05)), 'a plain turn signal: no red, the green glow');
+    ok(fake.overs.turn && fake.overs.turn.test(pl(0x05)) && fake.overs.turn.at(0,true).rgb.join()==='0,230,60', 'a plain turn signal: no red, the green glow');
     c.turn('both'); c.away(true);
-    ok(!fake.overs.hazard, 'the car locked and left: no red pulse');
+    ok(!fake.overs.turn, 'the car locked and left: no red pulse');
     c.away(false);
-    ok(fake.overs.hazard, 'someone back in, hazards still on: the pulse again');
+    ok(fake.overs.turn && fake.overs.turn.at(0,true).rgb.join()==='255,0,0', 'someone back in, hazards still on: the pulse again');
     settings.set('hazardRed', false); c.signals();
-    ok(!fake.overs.hazard && fake.overs.turn, 'Hazard red off: the green glow on both sides again');
+    ok(fake.overs.turn && fake.overs.turn.at(0,true).rgb.join()==='0,230,60', 'Hazard red off: the green glow on both sides again');
     c.away(true);
     ok(!fake.overs.turn, 'the car locked and left: no glow');
     c.away(false); c.turn(null);
@@ -525,8 +526,8 @@ ok(Math.round(S.hueOf([0, 0, 255])) === 240 && S.hsv(120, 1, 1).join() === '0,25
     ok(fake.overs.turn.test(pl(0x05)) && fake.overs.turn.test(pl(0x09)) && !fake.overs.turn.test(pl(0x62)) && !fake.overs.turn.test(pl(0x63))
         && fake.overs.doors.test(pl(0x0c)) && !fake.overs.doors.test(pl(0x64)), 'two-strip door lines: the turn glow and an open door blink the first strip only');
     settings.set('blinkBoth', true); c.signals();
-    ok(fake.overs.turn.test(pl(0x05)) && fake.overs.turn.test(pl(0x62)) && fake.overs.turn.test(pl(0x63)) && !fake.overs.turn.test(pl(0x64))
-        && fake.overs.doors.test(pl(0x0c)) && fake.overs.doors.test(pl(0x64)) && !fake.overs.doors.test(pl(0x65)), 'setting blinkBoth: both strips of a door line blink (#169)');
+    ok(fake.overs.turn.test(pl(0x05)) && !fake.overs.turn.test(pl(0x62)) && !fake.overs.turn.test(pl(0x63)) && !fake.overs.turn.test(pl(0x64))
+        && fake.overs.doors.test(pl(0x0c)) && fake.overs.doors.test(pl(0x64)) && !fake.overs.doors.test(pl(0x65)), 'saved blinkBoth applies to door warning, never the ordinary turn');
     settings.set('blinkBoth', false); c.signals();
     ok(!fake.overs.turn.test(pl(0x62)), 'blinkBoth off again: the first strip only');
     fake.lights = fake.lights.filter((l) => l.loc < 0x62);

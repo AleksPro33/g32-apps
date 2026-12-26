@@ -11,11 +11,11 @@ function tempo(cv,timed,o,set){
     items.forEach(([value,title],i)=>{
         const x=867+i*cell, w=cell-8;
         const selected=value===(timed?String(o.every):o.rate);
-        V.choice(cv,(timed?'every-':'rate-')+value,x,114,w,48,title,
+        V.choice(cv,(timed?'every-':'rate-')+value,x,150,w,44,title,
             ()=>set(timed?'strobeEvery':'strobeRate',value),selected);
         // A graduated bar makes the slow-to-fast order clear even without numbers.
         const span=items.length*12-3;
-        for(let j=0;j<items.length;j++)cv.roundRect(x+(w-span)/2+j*12,154,9,3,1,
+        for(let j=0;j<items.length;j++)cv.roundRect(x+(w-span)/2+j*12,186,9,3,1,
             j>i?'#43505e':selected?ice:'#a7bacd');
     });
 }
@@ -34,9 +34,8 @@ function showHint(strobe){
     return 'На стоянке наружные огни мигают 15 секунд по программе автомобиля.';
 }
 function select(cv,seconds,set){
-    cv.text('Время работы',26,343,21,white,label);
-    cv.text('стробоскопа',26,367,21,white,label);
-    DURATIONS.forEach((s,i)=>V.choice(cv,'strobe-time-'+s,188+i*91,323,84,49,
+    cv.text('ТАЙМЕР',28,370,15,'#7d96b6',label);
+    DURATIONS.forEach((s,i)=>V.choice(cv,'strobe-time-'+s,188+i*91,342,84,46,
         s+' с',()=>set(s),s===seconds,false,ice));
 }
 function message(note){

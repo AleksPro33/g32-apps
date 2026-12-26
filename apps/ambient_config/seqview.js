@@ -175,33 +175,37 @@ function drawSequencer(cv,t,s){
 }
 
 function drawStealth(cv,t,s){
-    const blocked=s.why||s.blocked;
-    V.header(cv,s.on?'Команды блока фар':'Стоянка',805,ice);
-    V.car(cv,5,55,1,new Set());
+    const blocked=!s.on && (s.why||s.blocked);
+    const front=require('./front-view');
+    V.header(cv,s.on?'Команды блока фар':'Стоянка',655,ice);
+    front.car(cv,{lamp:''},118);
     const status=s.on?'Управление фарами':blocked?'Запуск недоступен':'Фары на стоянке';
     const colour=s.on?gold:blocked?red:ice;
-    cv.circle(850,83,8,colour);
-    cv.text(status,874,93,29,white,label);
-    const message=s.why&&/no headlight/.test(s.why)?'Нет ответа от блоков фар':blocked?V.reason(blocked):'Блоки фар   /   '+s.headName;
-    fit(cv,message,844,129,713,22,colour);
+    cv.circle(694,116,7,colour);
+    cv.text(status,714,125,26,white,label);
+    const message=!s.permitted ? 'Гашение фар выключено. Допуск действует отдельно от шоу.' : s.why&&/no headlight/.test(s.why)?'Нет ответа от блоков фар':blocked?V.reason(blocked):'Блоки фар   /   '+s.headName;
+    fit(cv,message,686,154,870,19,colour);
     const info=[
         ['Передние фары',s.on?'Ближний свет, дневные огни и габариты в фарах · запрос на отключение.':'Ближний свет, дневные огни и габариты в фарах погаснут.'],
         ['Задние фонари','Сохранят штатное управление.'],
         ['Завершение режима','По таймеру, кнопке «Стоп», при движении или запирании.']
     ];
     info.forEach(([a,b],i)=>{
-        const y=151+i*91;
-        cv.line(835,y,1565,y,1,seam);
-        cv.text(a,846,y+36,25,white,label);
-        cv.text(b,846,y+68,21,dim,label);
+        const y=174+i*84;
+        cv.line(684,y,1565,y,1,seam);
+        cv.text(a,692,y+32,22,white,label);
+        cv.text(b,692,y+60,18,dim,label);
     });
-    cv.text('Только на стоянке на закрытой территории.',27,464,22,gold,label);
-    cv.text('Не начинайте движение с выключенными фарами.',27,496,21,dim,label);
+    cv.text('Только на стоянке на закрытой территории.',28,456,19,gold,label);
+    cv.text('Не начинайте движение с выключенными фарами.',28,486,18,dim,label);
+    if (!s.on) choice(cv,'stealth-permit',44,367,560,50,
+        s.permitted?'Запретить гашение фар':'Разрешить гашение фар на стоянке',
+        s.toggle, s.permitted, !s.permitted && !s.canEnable);
     const left=Math.max(0,Math.round(s.leftMs/1000));
     const line=s.on?'Осталось   '+Math.floor(left/60)+':'+('0'+left%60).slice(-2):s.note&&/Stealth/.test(s.note)?s.note:'Таймер отключения';
-    fit(cv,line,838,484,306,22,s.on||s.noteType==='warn'?gold:dim);
-    choice(cv,'stealth-min',1160,448,175,56,s.minutes+' мин',s.cycleMinutes,false,s.on);
-    action(cv,t,'stealth-go',1348,448,235,'Запустить',s.on?s.stop:s.start,s.on,blocked);
+    fit(cv,line,688,480,440,20,s.on||s.noteType==='warn'?gold:dim);
+    choice(cv,'stealth-min',1148,446,175,54,s.minutes+' мин',s.cycleMinutes,false,s.on);
+    action(cv,t,'stealth-go',1338,446,232,'Запустить',s.on?s.stop:s.start,s.on,blocked);
 }
 
 module.exports = { drawSequencer, drawStealth, carView };

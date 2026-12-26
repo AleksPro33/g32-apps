@@ -25,6 +25,7 @@ async function rig(fields,on){
     };
     const result={available:true,proxy:{getValue(name,timeout){
         if(on!==false && (name===f||name===g))assert(timeout===400 || timeout===3000);
+        else if(on!==false && (name===lamp || name==='statusIndicate'))assert(timeout===100 || timeout===3000);
         else assert.strictEqual(timeout,3000);
         calls.push(name);
         const v=values[name];
@@ -159,6 +160,61 @@ async function run(){
     await retry.advance(900);
     eq(delays,[400,3000]);eq(retry.s.side,null);
     eq(retry.snap().rows[0].left.code,'7');eq(retry.c._turn,undefined);
+    const p=await rig({statusIndicate:get});
+    await p.advance(1000);eq(p.calls,[]);
+    p.values.statusIndicate=2;p.h.IndicatorSteeringColumn(2);
+    await p.advance(280);eq(p.s.source,null);
+    p.values.statusIndicate=0;await p.advance(50);
+    eq(p.s.source,'CDS2');eq(p.c._turnPhase,false);eq(p.s.fromRead,true);
+    await p.advance(370);eq(p.c._turnPhase,false);
+    p.values.statusIndicate=2;await p.advance(50);
+    eq(p.c._turnPhase,true);
+    await p.advance(100);eq(p.s.count,2);eq(p.s.period,700);eq(p.s.periodKnown,true);
+    p.h.IndicatorSteeringColumn(0);eq(p.c._turn,null);eq(p.pending.size,0);
+    const stopped=p.calls.length;await p.advance(1000);eq(p.calls.length,stopped);
+    p.prefs.turnSync=false;p.h.IndicatorSteeringColumn(2);await p.advance(300);
+    eq(p.calls.length,stopped);p.s.stop();
+    const steady=await rig({statusIndicate:get});
+    steady.values.statusIndicate=1;steady.h[f](7);await steady.advance(1500);
+    eq(steady.s.source,null);eq(steady.s.count,0);
+    eq(steady.calls.length<=30,true);steady.s.stop();
+    // Red hazards can run with both ordinary turn glow and its timing off.
+    const hz=await rig({statusIndicate:get});
+    hz.prefs.turnGlow=false;
+    hz.prefs.hazardRed=true; hz.prefs.turnSync=false;
+    hz.s.reader.update();
+    hz.h[f]('WARNBLINKEN_MANUELL');
+    for(let i=0;i<5;i++){
+        hz.values.statusIndicate=3;await hz.advance(300);
+        eq(hz.c._turnPhase,true);
+        hz.values.statusIndicate=0;await hz.advance(400);
+        eq(hz.c._turnPhase,false);
+    }
+    eq(hz.s.source,'CDS2');eq(hz.s.fromRead,true);eq(hz.s.hazardPeriod,700);
+    hz.h[f](0);eq(hz.pending.size,0);
+    const dual=await rig({Indicators:get,statusIndicate:get});
+    dual.values.Indicators=1;
+    dual.h[f](7);
+    for(let i=0;i<4;i++){
+        dual.values.statusIndicate=1;await dual.advance(300);
+        dual.values.statusIndicate=0;await dual.advance(400);
+    }
+    eq(dual.s.source,'CDS2');eq(dual.s.fromRead,true);
+    eq(dual.s.rhythm.stable,true);eq(dual.s.rhythm.ms,700);
+    eq(dual.calls.length<=56,true);
+    dual.h[f](0);eq(dual.pending.size,0);
+    const stale=await rig({statusIndicate:get});
+    stale.values.statusIndicate=()=>new Promise(resolve=>{finish=resolve;});
+    stale.h[f](7); const flight=stale.advance(1);
+    stale.h[f](8);finish(1);await flight;
+    eq(stale.s.sampleRise,null);eq(stale.s.side,'right');
+    stale.values.statusIndicate=Error('timeout');await stale.advance(900);
+    eq(stale.calls.length,2);eq(stale.s.source,null);
+    stale.s.stop();eq(stale.pending.size,0);
+    const events=await rig({statusIndicate:both});
+    events.h[f](7); events.cd.statusIndicate(1);await events.advance(300);
+    events.cd.statusIndicate(0);eq(events.c._turnPhase,false);
+    eq(events.calls,[]);events.s.stop();
     console.log('PASS direct turn reader: '+checks+' checks');
 }
 run().catch(e=>{console.error(e);process.exitCode=1;});

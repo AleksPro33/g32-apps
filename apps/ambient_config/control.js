@@ -14,11 +14,11 @@
  * The car locked and left (parked or standby, nobody in it: away(true)): every light back to the car's own and nothing
  * renewed; someone back in (living, ignition, driving): the look again, with the welcome sweep when it is on.
  * Over the look (or the car's own colour), with their settings switched on (both off by default): turn(side) - while a turn signal is on, that side's
- * door lines blink in turnRgb (green by default), fully on and off (setting turnGlow; hazards: both sides; not with
+ * upper door lines blink in turnRgb (green by default), fully on and off (setting turnGlow; hazards: both sides; not with
  * the car locked and left); doors(open) - an open door's line blinks red until it closes (setting doorRed; not with
  * the car locked and left, so a door left open does not keep the body module awake); with the hazards on (setting
- * hazardRed) every light pulses red, bright then dim, in place of the turn glow. turnFrontOnly confines both turn
- * indications and the hazard pulse to the front doors, independently of open-door warnings. Left is
+ * hazardRed) the same four upper door strips blink red. turnFrontOnly
+ * applies only to left/right turns. Left is
  * the driver's side on a left-hand drive car.
  */
 const fs = require('fs');
@@ -31,9 +31,6 @@ const NIGHT = 0.5;
 const GLOW = [0, 230, 60], RED = [255, 0, 0];
 /* On one frame, dark the next (the light on at no brightness: black, not the car's own colour). */
 const blink = (rgb) => (t, on) => (on ? { rgb, bright: 100 } : { rgb: [0, 0, 0], bright: 0 });
-/* Bright one frame, dim the next (every light one colour: one write a bus, so it keeps about the hazards' pace). */
-const PULSE_DIM = 15;
-const pulse = (rgb) => (t, on) => ({ rgb, bright: on ? 100 : PULSE_DIM });
 const DOORS = ['driver front', 'driver rear', 'passenger front', 'passenger rear'];
 const isFootwell = (l) => !!l && /^Footwell /.test(l.name || '');
 /* The lights by a side of the car (x across the cabin picture: the driver's side 0) and by a door. */
@@ -44,10 +41,13 @@ const doorOf = (l) => {
     if (/ front door/.test(n) || / rear door/.test(n)) return side + (/ front door/.test(n) ? ' front' : ' rear');
     return side + (l.y < 0.5 ? ' front' : ' rear');        // the door's backlit decor: by where it sits
 };
-/* A door's line light. The turn glow and an open door's red blink only these (one write each a frame, ~2.4 blinks a
- * second on the car against ~0.8 with every light of a side); a car whose side or door has none blinks all of them.
- * Not a line's second strip (a G26's "door line 2"): with both strips a side had twice the writes, so the blink went
- * half as fast and the strips lit visibly one after another (#169). The second strip keeps the look's colour. */
+// Never substitute a handle, lower strip or the bus address for a missing door.
+const upperTurn = (side, front) => l => {
+    if (l.blind || l.nad === 0 || !/ door (top|line)$/i.test(l.name || '')) return false;
+    const door = doorOf(l);
+    if (side === 'both') return DOORS.indexOf(door) >= 0;
+    return door === side + ' front' || (!front && door === side + ' rear');
+};
 const isLine = (l, both) => (both ? / door line( 2)?$/i : / door line$/i).test(String(l.name || ''));
 // the body module's own open-door warnings (TAB_INNENLICHT_FUNKTIONSMODI), each door's mode; seconds a write lasts
 const CAR_DOOR_MODE = { 'driver front': 0x23, 'driver rear': 0x24, 'passenger front': 0x25, 'passenger rear': 0x26 };
@@ -78,13 +78,19 @@ class Control {
     on() { return !!this.settings.get('on'); }
     modeLook(m) { const l = this.settings.get('mode_' + m); return valid(l) ? copy(l) : null; }
     modeOriginal(m) { return this.settings.get('mode_' + m) === 'original'; }
-    favs() { const f = this.settings.get('favs'); return Array.isArray(f) ? f.filter(valid).slice(0, FAVS) : []; }
+    // Slots keep their indices across a delete and across restarts. Accept old dense lists.
+    favs() {
+        const f = this.settings.get('favs');
+        return Array.isArray(f) ? f.slice(0, FAVS).map(l => valid(l) ? copy(l) : null) : [];
+    }
+    factoryOnly() { return this.settings.get('factoryOnly') === true; }
 
     cabinUntilMoving() { return this.parking.cabin && this.settings.get('follow') !== false; }
 
     /** The look on now. Never persist the temporary solid look over a saved effect. */
     target() {
         if (this._away) return { look: null, why: 'away' };
+        if (this.factoryOnly()) return { look: null, why: 'factory' };
         if (this.cabinUntilMoving()) {
             return this.on() ? { look: Object.assign(this.look(), { kind: 'solid' }), why: 'cabin' }
                 : { look: null, why: 'car' };
@@ -120,7 +126,7 @@ class Control {
         if (m === this._mode) return;
         const was = this._mode;
         this._mode = m;
-        if (this._away || this.cabinUntilMoving()) return;
+        if (this._away || this.factoryOnly() || this.cabinUntilMoving()) return;
         const t = this.target();
         if (m === 'sport' && was && was !== 'sport' && this.settings.get('sportPulse')) {
             this._show(Object.assign(copy(t.look || this.look()), { kind: 'pulse', then: t.look }));
@@ -161,7 +167,6 @@ class Control {
         }
         this._turn = side || null;
         this.signals();
-        if (!changed && edge && this._hazard) this.lights.turnEdge();
     }
     _lit(frame) { return this._turnPhase === undefined ? frame : this._turnPhase; }
     /** The doors open: some of DOORS. */
@@ -172,40 +177,24 @@ class Control {
         const all = () => this.lights.lights || [];
         const both = this.settings.get('blinkBoth') === true;
         const front = this.settings.get('turnFrontOnly') === true;
-        // Restrict the candidate set before the fallback for a car without line lights.
-        // A dashboard strip, pillar or an unidentified bus is never a front door.
-        const turnLines = (sides) => linesOf(all, (l) => {
-            // A missing upper strip must not redirect an upper-only turn
-            // to a lower strip on a partially discovered door.
-            if (!both && / door (bottom|line 2)$/i.test(l.name)) return false;
-            if (!front) return sides.indexOf(sideOf(l)) >= 0;
-            const door = doorOf(l);
-            return sides.some((s) => door === s + ' front');
-        }, both, true);
-        const hazard = this.settings.get('hazardRed') === true && !this._away && this._turn === 'both';
-        const hazardKey = hazard && (front ? (both ? 'front2' : 'front') : 'cabin');
-        if (hazardKey !== this._hazardKey) {
-            this._hazardKey = hazardKey;
-            this._hazard = hazard;
-            const red = pulse(RED);
-            const pick = front ? turnLines(['driver', 'passenger']) : () => true;
-            this.lights.overlay('hazard', hazard ? pick : null, (t, on) => red(t, this._lit(on)));
-        }
-        const turn = this.settings.get('turnGlow') === true && !this._away && !hazard ? this._turn : null;
-        const sides = turn === 'both' ? ['driver', 'passenger'] : turn ? [side(turn)] : [];
+        const hazard = this._turn === 'both';
+        const red = hazard && this.settings.get('hazardRed') === true;
+        const enabled = !this.factoryOnly();
+        const signal = enabled && !this._away && (red || this.settings.get('turnGlow') === true);
+        const turn = signal && this._turn ? (hazard ? 'both' : side(this._turn)) : null;
         const synced = this._turnPhase !== undefined;
-        const key = sides.join() + (front ? '+front' : '') + (both ? '+2' : '') + (synced ? '+sync' : '');
-        // Change an active blink in place, keeping the priority of a later door warning.
-        this._turnBlink = blink(this.turnColour());
+        const key = turn && [turn, !hazard && front, red, synced].join('/');
+        this._turnBlink = blink(red ? RED : this.turnColour());
         if (key !== this._glow) {
             this._glow = key;
-            this.lights.overlay('turn', sides.length ? turnLines(sides) : null,
-                (t, on) => this._turnBlink(t, this._lit(on)), synced);
+            // Both colours share the same address-only writer and cancel path.
+            this.lights.overlay('turn', turn ? upperTurn(turn, front) : null,
+                (t, on) => this._turnBlink(t, this._lit(on)), synced, true, hazard);
         }
         this._carDoor();
         this._footwell();
         // our red blink: the open doors the car's own warning doesn't show
-        const doors = this.settings.get('doorRed') === true && !this._away ? this._doors.filter((d) => !this._carDoors[d]) : [];
+        const doors = enabled && this.settings.get('doorRed') === true && !this._away ? this._doors.filter((d) => !this._carDoors[d]) : [];
         if (doors.join() + (both ? '+2' : '') !== this._red) {
             this._red = doors.join() + (both ? '+2' : '');
             this.lights.overlay('doors', doors.length ? linesOf(all, (l) => doors.indexOf(doorOf(l)) >= 0, both) : null, blink(RED));
@@ -219,7 +208,7 @@ class Control {
      * ends by itself soon after the door closes. A body module that refuses it: logged, our red blink instead.
      */
     _carDoor() {
-        const want = this.settings.get('doorCar') === true && !this._away && !this._carDoorNo ? this._doors : [];
+        const want = !this.factoryOnly() && this.settings.get('doorCar') === true && !this._away && !this._carDoorNo ? this._doors : [];
         Object.keys(this._carDoors).forEach((d) => { if (want.indexOf(d) < 0) delete this._carDoors[d]; });
         want.forEach((d) => { if (!(d in this._carDoors)) { this._carDoors[d] = true; this._sendCarDoor(d, true); } });
         // the doors' lights (both strips, the handle) are the car's while its warning runs: ours would cover it (#169)
@@ -262,6 +251,9 @@ class Control {
     /** doorCar switched: the car's warning asked for again. */
     carDoorSetting() { this._carDoorNo = false; this.signals(); }
 
+    // The preview follows the vehicle even when physical night dimming is disabled.
+    isNight() { return this._night; }
+
     /** The car's day / night (statusDayNightChangeOver); null: not said yet. Settings nightDim (half at night) and
      *  dayOff (dark by day, #231: only once the car has said it's day, so a car that never says keeps its lights). */
     night(on) {
@@ -287,25 +279,50 @@ class Control {
         const l = Object.assign(this.look(), copy(patch));
         this.settings.set('look', l);
         this.settings.set('on', true);
+        if (this.factoryOnly()) {
+            this.settings.set('factoryOnly', false, 'user');
+            this.signals();
+        }
         this.apply();
         return l;
     }
 
     carColour() { this.settings.set('on', false); this.apply(); }
 
+    // Service stop persists until the owner explicitly selects their own scene again.
+    stopAll() {
+        this.settings.set('factoryOnly', true, 'user');
+        this.settings.set('on', false);
+        if (this.ambient && this.ambient.cancelPending) this.ambient.cancelPending();
+        this.signals();
+        this._shown = null;
+        this.lights.carColour(true);
+    }
+
     /** A driving mode's look; 'original': BMW's original colour; null: nothing picked. */
     setModeLook(m, look) { this.settings.set('mode_' + m, look === 'original' ? look : look ? copy(look) : null); this.apply(); }
 
-    /** Saves the look in the first free place (all six taken: instead of the oldest). */
-    saveFav() {
+    saveFav(index, replace) {
         const f = this.favs();
-        f.push(this.look());
-        while (f.length > FAVS) f.shift();
-        this.settings.set('favs', f);
-        return f.length - 1;
+        let i = index;
+        if (i === undefined) {
+            i = 0;
+            while (i < FAVS && f[i]) i++;
+        }
+        if (!Number.isInteger(i) || i < 0 || i >= FAVS || (f[i] && !replace)) return -1;
+        while (f.length < i) f.push(null);
+        f[i] = this.look();
+        this.settings.set('favs', f, 'user');
+        return i;
     }
     useFav(i) { const f = this.favs()[i]; if (f) this.setLook(f); }
-    dropFav(i) { const f = this.favs(); f.splice(i, 1); this.settings.set('favs', f); }
+    dropFav(i) {
+        const f = this.favs();
+        if (!Number.isInteger(i) || !f[i]) return;
+        f[i] = null;
+        while (f.length && !f[f.length - 1]) f.pop();
+        this.settings.set('favs', f, 'user');
+    }
 
     _flashFile() {
         let st;
@@ -314,7 +331,7 @@ class Control {
         const first = !this._flashAt;
         this._flashAt = st.mtimeMs;
         if (first && Date.now() - st.mtimeMs > 2000) return;       // one left from before
-        if (this.settings.get('flashAlerts') === false) return;
+        if (this.factoryOnly() || this.settings.get('flashAlerts') === false) return;
         try {
             const f = JSON.parse(fs.readFileSync(FLASH_FILE, 'utf8'));
             if (Array.isArray(f.rgb) && f.rgb.length === 3) this.lights.flash(f.rgb, Math.max(1000, Math.min(3000, Number(f.ms) || 1200)));

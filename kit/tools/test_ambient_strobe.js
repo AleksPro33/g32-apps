@@ -104,6 +104,8 @@ const headBack = (diag) => diag.sent.slice(-2).join() === '43 10 01,44 10 01' &&
 const stopAfter = (s, diag, n) => { const tick = () => (diag.sent.length >= n ? s.stop() : setImmediate(tick)); setImmediate(tick); };
 const writes = (diag, a) => diag.sent.filter((x) => x.indexOf(hex([a]) + ' 31 01 30 00') === 0).map((x) => x.split(' ').slice(5).map((b) => parseInt(b, 16)));
 
+const fns = (diag) => diag.sent.filter((x) => /^40 2E D5 42/.test(x)).map((x) => x.split(' ').slice(4).map((b) => parseInt(b, 16)));
+
 (async () => {
     for (const reason of ['speed','stop','missing']) {
         const {s,diag}=make('fn');
@@ -131,6 +133,32 @@ const writes = (diag, a) => diag.sent.filter((x) => x.indexOf(hex([a]) + ' 31 01
         ok(s.note==='Strobe stopped' && s.restSeconds()>=10 && headBack(diag),
             'hand back lamps and apply cooldown after stop during fitting');
     }
+    for (const fromLever of [false, true]) {
+        const {s, diag} = make('fn');
+        await s.find();
+        let moving = fromLever, leverEnabled = true, confirmed = false, refused = false;
+        s.allowed = kind => gateWhy(gateChecks({setting:true, away:false, moving}), kind);
+        s.leverReady = () => leverEnabled;
+        const orig = diag.physical.bind(diag);
+        diag.physical = async (target, sid, data, timeout, accept, options) => {
+            if (sid === 0x2E && data[5]) {
+                // A request can wait for the shared diagnostic queue after the screen or lever permitted it.
+                confirmed = options.current();
+                if (fromLever) leverEnabled = false;
+                else moving = true;
+                refused = !options.current();
+                if (refused) return null;
+            }
+            return orig(target, sid, data, timeout, accept, options);
+        };
+        diag.sent.length = 0;
+        await s.start({pattern:'both', seconds:5, fromLever});
+        ok(confirmed && refused && !fns(diag).some(f => f[3]) &&
+            diag.sent[diag.sent.length - 1] === '40 10 01' && s.running === null && s.noteType === 'warn',
+            fromLever ? 'road-enabled lever starts in motion and cancels before queued dispatch on opt-out'
+                : 'screen strobe cancels before queued dispatch on movement');
+    }
+
     // Each run takes one duration snapshot, including when started with the stalk.
     for (const [kind, pattern] of [['fn','both'],['fnflm','police'],['bdc','both'],['flm','alternate']]) {
         for (const seconds of [5,10,15,20,30]) {
@@ -155,7 +183,6 @@ const writes = (diag, a) => diag.sent.filter((x) => x.indexOf(hex([a]) + ' 31 01
     }
 
     // the body controller's light functions: one request one flash, timed by the car
-    const fns = (diag) => diag.sent.filter((x) => /^40 2E D5 42/.test(x)).map((x) => x.split(' ').slice(4).map((b) => parseInt(b, 16)));
     {
         const { s, diag } = make('fn');
         await s.find(); diag.sent.length = 0;
@@ -598,12 +625,14 @@ const writes = (diag, a) => diag.sent.filter((x) => x.indexOf(hex([a]) + ' 31 01
         ok(ev[0] === 'hold' && ev[ev.length - 1] === 'go', 'light show: held and let go the same way');
     }
 
-    // the light show only with the car standing still; the high beam strobe may run while driving
+    // the light show only with the car standing still; the screen strobe also needs standstill
     {
         const g = (o, what) => gateWhy(gateChecks(Object.assign({ setting: true, away: false, moving: false }, o)), what);
         ok(g({}, 'show') === null && g({}, 'strobe') === null, 'standing: both may run');
         ok(g({ moving: true }, 'show') === 'the car standing still (light show): no', 'moving: no light show (' + g({ moving: true }, 'show') + ')');
-        ok(g({ moving: true }, 'strobe') === null, 'moving: the strobe may run');
+        ok(g({ moving: true }, 'strobe') !== null && g({ moving: null }, 'strobe') !== null, 'screen strobe requires a fresh zero');
+        ok(g({ moving: true }, 'lever') === null && g({ moving: null }, 'lever') !== null &&
+            g({ away: true }, 'lever') !== null && g({ setting: false }, 'lever') !== null, 'lever requires known speed, enabled strobe and occupancy');
         ok(g({ moving: true }, 'learn') === null, 'moving: learning may run');
         ok(g({ setting: false }, 'strobe') === 'switched on in the settings: no', 'off in the settings');
         ok(g({ away: true }, 'strobe') === 'someone in the car: no', 'nobody in the car');

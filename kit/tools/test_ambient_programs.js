@@ -75,7 +75,7 @@ function checkLayout(){
 }
 async function test(){
     hu.settings.values.strobe=true;
-    await d.onTab(7);checkLayout();assert(target('program-tour'));
+    await d.onTab(3);checkLayout();assert(target('program-tour'));
     await tap('seq-custom');checkLayout();snap('editor');
     await tap('seq-ready');checkLayout();snap('offline');
     assert(!target('program-play-signature-400'));
@@ -133,7 +133,7 @@ async function test(){
     await tap('program-tour');await tap('program-tour-stop');
     await tap('program-tour');await tap('program-wink');
     assert(target('program-play-wink-400'));
-    await tap('program-tour');await d.onTab(6);await d.onTab(7);
+    await tap('program-tour');await tap('sub-strobe');await tap('sub-show');
     assert(target('program-tour')&&!target('program-tour-stop'));
     assert.strictEqual(fs.readFileSync(speedFile,'utf8'),initial);
     // Export the exact screen sequence, including the counter and automatic transitions.

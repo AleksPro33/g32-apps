@@ -74,7 +74,7 @@ async function film(n) {
 }
 async function test(){
     s.values.strobe=true;
-    await d.onTab(6);
+    await d.onTab(3);await tap('sub-strobe');
     assert(!target('strobe-go') && !target('front-park') && !target('front-toggle'));
     Object.assign(fixture,{kind:'fn',patterns:true,mask:true});
     await hu.loopFn();

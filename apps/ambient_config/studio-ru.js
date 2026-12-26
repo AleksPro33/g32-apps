@@ -50,7 +50,7 @@ function phrase(key) {
     return m ? 'Страница ' + m[1] + ' из ' + m[2] : null;
 }
 const names={look:'Мой свет',favs:'Избранное',on:'Свой цвет',turnGlow:'Мигание',turnRgb:'Цвет поворотника',
-    turnFrontOnly:'Только передние',turnSync:'Синхронизация',turnShift:'Поправка',doorRed:'Свет при открытии',
+    turnFrontOnly:'Только передние',turnSync:'Синхронизация',turnShift:'Поправка',turnPeriod:'Период поворотника',doorRed:'Свет при открытии',
     hazardRed:'Красная аварийка',follow:'Привязка к режиму',sportPulse:'Импульс Sport',welcome:'Приветствие',
     flashAlerts:'Вспышка',lightsKnown:'Модули подсветки',lightsReadFails:'Ошибки чтения'};
 function change(settings,event) {
@@ -62,6 +62,7 @@ function change(settings,event) {
     function show(v){
         if(v==null)return 'нет';
         if(typeof v==='boolean')return v?'вкл.':'выкл.';
+        if(k==='turnPeriod')return v?v+' мс':'Авто';
         if(k==='turnShift')return v+' мс';
         if(Array.isArray(v))return k==='turnRgb'?rgb(v):String(v.length);
         if(v==='original')return 'BMW';

@@ -152,28 +152,89 @@ class Strobe extends EventEmitter {
         if (!this.hold) return fn();
         this._starting = true;
         this._stop = false;
-        try { await this.hold(true); } catch (e) { this.log.warn('strobe: hold: ' + (e && e.message || e)); }
-        this._starting = false;
         try {
+            try { await this.hold(true); }
+            catch (e) {
+                this._say('Lamp control not started: ' + String(e && e.message || e), 'warn');
+                return null;
+            }
             if (this._stop) return null;
             return await fn();
         } finally {
-            try { await this.hold(false); } catch (e) { this.log.warn('strobe: hold: ' + (e && e.message || e)); }
+            try { await this.hold(false); } catch (e) { this.log.warn('strobe: hold: ' + e); }
+            this._starting = false;
         }
     }
 
     _say(note, type) { this.note = note; this.noteType = type || 'dim'; this.emit('change'); }
 
+    _runGate(kind, fromLever) {
+        if (kind === 'strobe' && fromLever) {
+            if (!this.leverReady || !this.leverReady()) return 'Запуск с рычага отменён';
+            return this.allowed('lever');
+        }
+        return this.allowed(kind);
+    }
+
+    _activeGate() {
+        return this._runGate(this.running, this.timer && this.timer.fromLever);
+    }
+
+    // A missing acknowledgement can mean that the first request reached the unit.
+    // Always try every release, even when a previous release threw or was refused.
+    async _restore(end, actions) {
+        if (this._blockedRun) {
+            end = this._blockedRun;
+            this._blockedRun = null;
+        }
+        const failed = [];
+        this._restoring = true;
+        try {
+            for (const [label, run] of actions) {
+                try {
+                    const result = await run();
+                    if (result !== true) failed.push(label);
+                } catch (e) { failed.push(label); }
+            }
+        } finally { this._restoring = false; }
+        if (!failed.length) return end;
+        const message = 'Возврат управления не подтверждён: ' + failed.join(', ');
+        this.restoreWarning = message;
+        const status = message + (end ? '. ' + end[0] : '');
+        this.log.warn(status);
+        return [status, 'warn'];
+    }
+
+    _defaultSessions(sides) {
+        return sides.map(a => ['блок ' + hex([a]) + ' (штатный режим)', async () => {
+            const r = await this._ask(a, 0x10, [0x01]);
+            return !!(r && r[0] === 0x50 && r[1] === 0x01);
+        }]);
+    }
+
     async _ask(target, sid, data, timeoutMs) {
         try {
-            const did = sid === 0x10 || sid === 0x3E ? null : sid === 0x31 ? data.slice(0, 3) : data.slice(0, 2);
+            const did = sid === 0x10 || sid === 0x3E ? data.slice(0, 1) : sid === 0x31 ? data.slice(0, 3) : data.slice(0, 2);
             const ok = (u) => (u[0] === sid + 0x40 && (!did || did.every((b, i) => u[i + 1] === b))) || (u[0] === 0x7F && u[1] === sid);
             this.failed = null;
             // A stop while waiting cancels that pending operation. Subsequent
             // cleanup requests take their own snapshot and remain eligible.
-            const stopping = this._stop;
+            const stopping = this._stop, restoring = this._restoring;
+            const guarded = this.running && this.running !== 'learn' && sid !== 0x22;
+            const current = () => {
+                if (restoring) return true;
+                if (!guarded) return stopping === this._stop;
+                if (this._stop) this._blockedRun = [this.running === 'strobe' ? 'Strobe stopped' : 'Stopped', 'dim'];
+                else if (this._expired()) this._blockedRun = ['Strobe done (' + this.timer.total / 1000 + ' s)', 'dim'];
+                else {
+                    const why = this._activeGate();
+                    if (why) this._blockedRun = ['Stopped: ' + why, 'warn'];
+                }
+                return !this._blockedRun;
+            };
+            if (!current()) return null;
             return await this.diag.physical(target, sid, data, timeoutMs || 1500, ok,
-                { retryBaseMs: 20, maxRetries: 6, current: () => stopping === this._stop });
+                { retryBaseMs: 20, maxRetries: 6, current });
         } catch (e) { this.failed = String(e && e.message || e); return null; }
     }
 
@@ -313,7 +374,7 @@ class Strobe extends EventEmitter {
     async _setEach(a, chans) {
         const last = (this._each = this._each || {})[a] || [];
         for (const i of chans.touch || chans.map((c, k) => k)) {
-            if (this.running === 'strobe' && (this._stop || this._expired())) break;
+            if (!this._restoring && this.running === 'strobe' && (this._stop || this._expired())) break;
             const pwm = chans[i].cur > 0 ? Math.min(chans[i].pwm, 100) : 0;
             if (last[i] === pwm && pwm === 0) continue;          // dark stays dark; a lit one is renewed (its 2 s)
             const r = await this._ask(a, 0x31, [0x01, 0xA5, 0x4B, i + 1, pwm, FLM2_SECS]);
@@ -338,14 +399,14 @@ class Strobe extends EventEmitter {
             this.fitted = out;
             return out;
         }
-        await Promise.all(this.sides.map((a) => this._ask(a, 0x31, [0x01, 0xA5, 0x43, 0xFF])));
+        const replies = await Promise.all(this.sides.map((a) => this._ask(a, 0x31, [0x01, 0xA5, 0x43, 0xFF])));
+        if (replies.some(r => !r || r[0] !== 0x71)) return null;
         for (const a of this.sides) {
             const now = await this._channels(a);
             if (!now) return null;
             out[a] = now.map((c) => (c.cur > 0 ? { cur: c.cur, pwm: 100 } : { cur: 0, pwm: 0 }));
         }
-        await this._sessions(0x01);
-        await this._sessions(0x03);
+        if (!(await this._sessions(0x01)) || !(await this._sessions(0x03))) return null;
         // a lamp test that lit nothing: no limits known, so nothing is driven
         if (this.sides.every((a) => out[a].every((c) => !c.cur))) return null;
         this.log.info('strobe: fitted channels ' + this.sides.map((a) => hex([a]) + ': ' + out[a].map((c, i) => (c.cur ? (i + 1) + '@' + c.cur * 10 + 'mA' : null)).filter(Boolean).join(' ')).join(' / '));
@@ -417,14 +478,17 @@ class Strobe extends EventEmitter {
     }
 
     /** Every output back to the car, whatever happened before. */
-    async _giveBack(els) {
+    _outputReleases(els) {
+        const actions = [];
         for (const el of els) {
-            await this._set(el, false);
-            await this._ask(BDC, 0x2F, KINDS[this.kind].control.concat([RCTECU, el, 0x00]));
+            actions.push(['выход ' + el + ' (выкл.)', () => this._set(el, false)]);
+            actions.push(['выход ' + el + ' (штатное управление)', async () => {
+                const r = await this._ask(BDC, 0x2F, KINDS[this.kind].control.concat([RCTECU, el, 0x00]));
+                return !!(r && r[0] === 0x6F);
+            }]);
         }
-        await this._ask(BDC, 0x10, [0x01]);
+        return actions.concat(this._defaultSessions([BDC]));
     }
-
     /** One light function on for ticks x 10 ms (0: off). */
     async _fn(name, ticks) {
         const r = await this._ask(BDC, 0x2E, FN.concat([0x00, F[name], (ticks >> 8) & 0xFF, ticks & 0xFF]));
@@ -451,13 +515,13 @@ class Strobe extends EventEmitter {
             const r = await this._ask(BDC, 0x10, [0x03]);
             if (!r || r[0] !== 0x50) { end = [what + ': the body controller refused the diagnostic session', 'warn']; return; }
             while (!this._stop) {
-                const stopWhy = this.allowed(this.running);
+                const stopWhy = this._activeGate();
                 if (stopWhy) { end = [what + ' stopped: ' + stopWhy, 'warn']; break; }
                 if (this.timer ? this._expired() : this.now() - t0 > ms) { end = [what + ' done (' + Math.round(ms / 1000) + ' s)', 'dim']; break; }
                 const at = this.now(), name = seq[step % seq.length];
                 if (name === 'pause') { step++; await this.sleep(this._limitWait(Math.max(200, flash.gap))); continue; }
-                const res = await this._fn(name, flash.on);
                 used[name] = true;
+                const res = await this._fn(name, flash.on);
                 if (res !== true) { end = [what + ' stopped: refused (' + res + ')', 'warn']; break; }
                 if (step === 0) this._say(what + ' on');
                 step++;
@@ -466,8 +530,8 @@ class Strobe extends EventEmitter {
             }
             if (!end) end = [what + ' stopped', 'dim'];
         } finally {
-            for (const name of Object.keys(used)) await this._fn(name, 0);
-            await this._ask(BDC, 0x10, [0x01]);
+            const release = Object.keys(used).map(name => [name, () => this._fn(name, 0)]);
+            end = await this._restore(end, release.concat(this._defaultSessions([BDC])));
             this.timer = null;
             this.running = null;
             if (step > 0) this._rest(t0);
@@ -513,19 +577,22 @@ class Strobe extends EventEmitter {
                 const phase = phases[k % phases.length];
                 const hold = phase === 'left' ? m.sides[1] : phase === 'right' ? m.sides[0] : null;
                 if (held !== hold) {
-                    if (held !== null) await this._ask(held, 0x31, [0x02, 0x30, 0x00]);
+                    if (held !== null) {
+                        const reply = await this._ask(held, 0x31, [0x02, 0x30, 0x00]);
+                        if (!reply || reply[0] !== 0x71) { end = ['Strobe: headlight release not confirmed', 'warn']; break; }
+                    }
                     held = null;
                     if (this._stop) break;
                     if (this._expired()) { end = done; break; }
                     if (hold !== null) {
+                        held = hold;
                         const r = await this._setChannels(hold, base[hold]);
                         if (r !== true) { end = ['Strobe stopped: refused (' + r + ')', 'warn']; break; }
-                        held = hold;
                     }
                 }
                 for (let i = 0; i < burst; i++) {
                     if (this._stop) break;
-                    const stopWhy = this.allowed(this.running);
+                    const stopWhy = this._activeGate();
                     if (stopWhy) { end = ['Strobe stopped: ' + stopWhy, 'warn']; break; }
                     if (this._expired()) { end = done; break; }
                     const at = this.now();
@@ -539,10 +606,13 @@ class Strobe extends EventEmitter {
             }
             if (!end) end = ['Strobe stopped', 'dim'];
         } finally {
-            if (held !== null) await this._ask(held, 0x31, [0x02, 0x30, 0x00]);
-            await this._fn('high', 0);
-            for (const a of m.sides) await this._ask(a, 0x10, [0x01]);
-            await this._ask(BDC, 0x10, [0x01]);
+            const release = [];
+            if (held !== null) release.push(['фара ' + hex([held]), async () => {
+                const r = await this._ask(held, 0x31, [0x02, 0x30, 0x00]);
+                return !!(r && r[0] === 0x71);
+            }]);
+            release.push(['дальний свет', () => this._fn('high', 0)]);
+            end = await this._restore(end, release.concat(this._defaultSessions(m.sides.concat([BDC]))));
             this.timer = null;
             this.running = null;
             if (step > 0) this._rest(t0);
@@ -551,10 +621,10 @@ class Strobe extends EventEmitter {
         }
     }
 
-    _why() {
+    _why(fromLever) {
         if (!this.kind) return 'no headlight or lamp output control found';
         if (this.head && !this.high) return 'the high beam\'s channels are not known yet (Learn)';
-        return this._resting() || this.allowed('strobe');
+        return this._resting() || this._runGate('strobe', fromLever);
     }
 
     _rest(t0) {
@@ -589,7 +659,7 @@ class Strobe extends EventEmitter {
             this._say('Запуск с рычага отменён', 'warn');
             return;
         }
-        const why = this._why();
+        const why = this._why(o && o.fromLever);
         if (why) { this._say('Strobe not started: ' + why, 'warn'); return; }
         const ms = secondsOf(o && o.seconds) * 1000;
         const t0 = this.now();
@@ -613,11 +683,11 @@ class Strobe extends EventEmitter {
         const half = o && HALF_MS[o.rate] !== undefined ? HALF_MS[o.rate] : HALF_MS.normal;
         this.running = 'strobe'; this._stop = false; this._say('Strobe starting...');
         const t = { keep: this.now() };
+        const before = {};
         let step = 0, end = null, states = null, attempted = false;
         try {
             if (head) {
                 if (!(await this._sessions(0x03))) { end = ['Strobe: the headlights refused the diagnostic session', 'warn']; return; }
-                const before = {};
                 for (const a of this.sides) {
                     before[a] = await this._channels(a);
                     if (!before[a]) { end = ['Strobe: no channel reading from the headlight ' + hex([a]), 'warn']; return; }
@@ -635,12 +705,11 @@ class Strobe extends EventEmitter {
                 t.hot = this.now();
                 states = {};
                 for (const a of this.sides) states[a] = this._states(before[a], a, lights);
-                // back to the channels as they were at the end
-                for (const a of this.sides) states[a].back = before[a];
                 if (this._stop) return;
                 if (this._expired()) { end = done; return; }
                 // police starts from dark
                 if (pattern === 'police') {
+                    attempted = true;
                     const rs = await Promise.all(this.sides.map((a) => this._setChannels(a, states[a].off)));
                     if (rs.some((r) => r !== true)) { end = ['Strobe: refused (' + rs.find((r) => r !== true) + ')', 'warn']; return; }
                 }
@@ -651,7 +720,7 @@ class Strobe extends EventEmitter {
             t.keep = this.now();
             const targets = head ? this.sides : [FL_L, FL_R];
             while (!this._stop) {
-                const stopWhy = this.allowed(this.running);
+                const stopWhy = this._activeGate();
                 if (stopWhy) { end = ['Strobe stopped: ' + stopWhy, 'warn']; break; }
                 if (this._expired()) { end = done; break; }
                 attempted = true;
@@ -707,11 +776,12 @@ class Strobe extends EventEmitter {
             if (!end) end = ['Strobe stopped', 'dim'];
         } finally {
             if (head) {
-                if (states && !this.head.each) await Promise.all(this.sides.map((a) => this._setChannels(a, states[a].back)));
+                const release = attempted && !this.head.each ? this.sides.filter(a => before[a]).map(a =>
+                    ['фара ' + hex([a]), () => this._setChannels(a, before[a])]) : [];
                 this._each = null;
-                await this._sessions(0x01);
+                end = await this._restore(end, release.concat(this._defaultSessions(this.sides)));
             } else {
-                await this._giveBack([FL_L, FL_R]);
+                end = await this._restore(end, this._outputReleases([FL_L, FL_R]));
             }
             this.timer = null;
             this.running = null;
@@ -755,7 +825,7 @@ class Strobe extends EventEmitter {
                 const t0 = this.now(), half = o && o.rate === 'fast' ? 0 : 200;
                 let step = 0;
                 while (!this._stop && this.now() - t0 < ms) {
-                    const stopWhy = this.allowed(this.running);
+                    const stopWhy = this._activeGate();
                     if (stopWhy) { end = ['Light show stopped: ' + stopWhy, 'warn']; break; }
                     const at = this.now();
                     const rs = await Promise.all(this.sides.map((a, i) => this._setChannels(a, base[a][(step + i) % 2 === 0 ? 'lit' : 'dark'])));
@@ -773,7 +843,7 @@ class Strobe extends EventEmitter {
                 this._say('Light show on');
                 const t0 = this.now(), t = { keep: this.now() };
                 while (!this._stop && this.now() - t0 < ms) {
-                    const stopWhy = this.allowed(this.running);
+                    const stopWhy = this._activeGate();
                     if (stopWhy) { end = ['Light show stopped: ' + stopWhy, 'warn']; break; }
                     await this._keep(t);
                     await this.sleep(200);
@@ -782,12 +852,17 @@ class Strobe extends EventEmitter {
             if (!end) end = [this._stop ? 'Light show stopped' : 'Light show done', 'dim'];
         } finally {
             if (head) {
-                if (base) await Promise.all(this.sides.map((a) => this._setChannels(a, base[a].now)));
-                await this._sessions(0x01);
+                const release = base ? this.sides.map(a =>
+                    ['фара ' + hex([a]), () => this._setChannels(a, base[a].now)]) : [];
+                end = await this._restore(end, release.concat(this._defaultSessions(this.sides)));
             } else {
                 // stopped early: a zero-length show ends it, and the default session drops it anyway
-                if (end && !/done/.test(end[0])) await this._ask(BDC, 0x2E, DISCO.concat([0, 0, cycle, 0, 0, 0, 0, 0]));
-                await this._ask(BDC, 0x10, [0x01]);
+                const release = [];
+                if (!end || !/done/.test(end[0])) release.push(['шоу фар', async () => {
+                    const r = await this._ask(BDC, 0x2E, DISCO.concat([0, 0, cycle, 0, 0, 0, 0, 0]));
+                    return !!(r && r[0] === 0x6E);
+                }]);
+                end = await this._restore(end, release.concat(this._defaultSessions([BDC])));
             }
             this.running = null;
             this._rest(s0);
@@ -839,7 +914,7 @@ class Strobe extends EventEmitter {
 
 /*
  * Whether the strobe and the light show may run now: switched on in the settings and someone in the car; the light show
- * (every headlight LED against all dark) also only with the car standing still. The high beam strobe may run while driving.
+ * (every headlight LED against all dark) also only with the car standing still. Only the explicitly enabled lever mode may run while driving.
  *   gateChecks({ setting, away, moving }) -> [[label, ok, why, only], ...]   (only: the check is for that one alone)
  *   gateWhy(checks, what) -> null (what - 'strobe', 'show', 'learn' - may run) | why not
  * moving: false only for a fresh zero, true in motion, null when unavailable.
@@ -848,7 +923,8 @@ function gateChecks(o) {
     return [
         ['Switched on in the settings', o.setting === true],
         ['Someone in the car', !o.away],
-        ['Fresh vehicle speed', typeof o.moving === 'boolean', null, 'strobe'],
+        ['The car standing still (strobe)', o.moving === false, null, 'strobe'],
+        ['Fresh vehicle speed', typeof o.moving === 'boolean', null, 'lever'],
         ['The car standing still (light show)', o.moving === false, null, 'show'],
         ['The car standing still (sequence)', o.moving === false, null, 'sequence'],
         // Stealth (lamps.js): its own setting, and the car known to stand still (no speed yet is no)

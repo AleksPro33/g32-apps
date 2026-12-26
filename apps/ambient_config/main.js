@@ -4,11 +4,11 @@
  *
  * G32 Light: cabin overview and indicator editor over the original controls.
  * Tabs:
- *   Colour         the colour ring (and white) for the whole car, the upper lights or the lower ones, the
+ *   Colour         palette, fine hue and white for the whole car, the upper lights or the lower ones, the
  *                  brightness, and the car from above lit as the car is; Original colour gives the light back
  *   Animations     Solid, Breathing, Rainbow, Smooth fade, Colour wave, how fast, shown moving on the car picture;
  *                  Turn signal glow (that side's door lines blink in a chosen colour), Open door red (its line blinking) and
- *                  Hazard red (red pulse while the hazards are on), each off until switched on
+ *                  Hazard red (four upper door strips, timed by BMW when available), each off until switched on
  *   Driving modes  for each driving mode the car has: Choose colour (the Colour and Animations tabs change that mode's
  *                  look until Done), the animation button stepping through them, or Original colour (BMW's); with
  *                  nothing chosen, the Colour tab's colour; welcome sweep, Sport pulse, Redline's shift flash
@@ -23,13 +23,13 @@ const mgu = require('./kit/mgu');
 const Studio = require('./studio');
 const G = Object.assign({}, require('./kit/gauges'), { panel: Studio.panel });
 const Favourites = require('./favourites');
-const { Diag } = require('./kit/diag');
+const { LightDiag } = require('./light-diag');
 const {conditionOf} = require('./kit/condition');
 const { watchPower } = require('./kit/condition');
 const { Ambient, SLOTS } = require('./ambient');
 const { Lights } = require('./lights');
 const { Control, GLOW, FAVS } = require('./control');
-const { TurnSync, shiftOf } = require('./turn-sync');
+const { TurnSync, shiftOf, periodOf } = require('./turn-sync');
 const { Others, description: comfortDescription } = require('./others');
 const { gateChecks, gateWhy, secondsOf } = require('./strobe');
 // the strobe with your own light sequence and Stealth (lamps.js, presets.js, seqview.js: from Exterior Lights, PR #254)
@@ -45,10 +45,9 @@ const { drawCarView, MAX_PITCH, MAX_ROLL } = require('./carview');
 const S = require('./scenes');
 
 const W = 1600, H = 520;
-// Keep the original page numbers, especially the hold boundary for optional pages.
-const HOME = -1, TURNS = -2;
-const ORDER = [HOME, 0, TURNS, 1, 2, 3, 4, 5, 6];
-const TABS = ['Салон', 'Цвет', 'Поворотники', 'Эффекты', 'Режимы', 'Избранное'];
+// Keep the original internal page numbers for hardware hold/strobe guards.
+const HOME = -1, TURNS = -2, NIGHT = -3;
+const TOP_TABS = ['Салон', 'Стиль', 'Авто', 'Фары'];
 const MODE_NAMES = { sport: 'Sport', comfort: 'Comfort', eco: 'Eco Pro', adaptive: 'Adaptive', hybrid: 'Hybrid', electric: 'Electric' };
 const QUICK = [['Red', [255, 0, 0]], ['Orange', [255, 100, 0]], ['Amber', [255, 170, 0]], ['Yellow', [255, 235, 0]], ['Green', [0, 255, 60]],
     ['Cyan', [0, 230, 255]], ['Blue', [0, 70, 255]], ['Violet', [120, 60, 255]], ['Pink', [255, 40, 170]], ['White', [255, 255, 255]]];
@@ -88,7 +87,7 @@ async function background(bg) {
     const scan=new (require('./turn-fields').TurnFields)();
     ambient.on('lightSample',value=>scan.observe(5,value,Date.now()));
     await ambient.start();
-    const diag = await new Diag(signals, log).init();
+    const diag = await new LightDiag(signals, log).init();
     diag.interactive = true;
     diag.quiet = true; diag.busyLog = false;
     // the lights found at an earlier start: the colour goes out at once, and the buses are read again after it
@@ -201,7 +200,7 @@ async function background(bg) {
         .catch((e) => log.warn('doors: ' + (e && e.message || e)));
     settings.onChange((key) => {
         if(key==='turnGlow' || key==='hazardRed')control.sync.reader.update();
-        if (key === 'turnGlow' || key === 'hazardRed' || key === 'turnSync' || key === 'turnShift') control.sync.refresh();
+        if (key === 'turnGlow' || key === 'hazardRed' || key === 'turnSync' || key === 'turnShift' || key === 'turnPeriod') control.sync.refresh();
         if (key === 'nightDim' || key === 'dayOff') control.night(null);
         if (key === 'decorWith') { S.setDecor(settings.get('decorWith')); lights.redraw(); }
         if (key === 'follow') control.apply();
@@ -219,8 +218,8 @@ async function background(bg) {
     others.on('change', besideComfort);
     besideComfort();
     // the high beam strobe and the light show (strobe.js): only for use on private property, behind its setting,
-    // with someone in the car; the light show also with the car standing still (kit/parked.js, checked again on every
-    // step: it stops when the car moves off); why not, or null
+    // with someone in the car. Screen starts need a fresh zero from lever-speed.js.
+    // The independently opted-in lever has its own check.
     const parked = Parked.watch(bg, log, v => {
         if (!control._away) control.parking.speed(v);
     });
@@ -232,6 +231,7 @@ async function background(bg) {
     // after waiting for the diagnostic channel. The lever's driving option is unrelated.
     const gate = (what) => {
         if (panicked) return 'Stopped by Stop all';
+        if (strobe.restoreWarning) return strobe.restoreWarning;
         return gateWhy(checks(), what);
     };
     // the high beam's channels learned on a headlight unit, kept in the data folder
@@ -244,6 +244,11 @@ async function background(bg) {
     const strobe = new Lamps({ diag, log, allowed: gate, channels, hold: (on) => lights.hold('strobe', on),
         leverReady: () => leverReady(Date.now()) });
     strobe.on('learned', (c) => { try { if (chFile) fs.writeFileSync(chFile, JSON.stringify(c)); } catch (e) { log.warn('strobe: ' + e); } });
+    // A failed handoff must be visible even when the owner has left the
+    // exterior tab. Disable new starts, including the lever, until re-enabled.
+    strobe.on('change', () => {
+        if (strobe.restoreWarning && settings.get('strobe') === true) settings.set('strobe', false, 'app');
+    });
     // the headlight units for Stealth (reads only), only with its setting on
     let headsAsked = false;
     const findHeads = () => {
@@ -299,7 +304,7 @@ async function background(bg) {
                         + ' reads, longest on ' + (seen.onMax / 1000).toFixed(1) + ' s, hold needed ' + (seen.hold / 1000).toFixed(1) + ' s');
                     leverRun = false; lever.flashEnd(t);
                 }
-                if (!leverReady(t) || !strobe.kind || gate('strobe') !== null) {
+                if (!leverReady(t) || !strobe.kind || gate('lever') !== null) {
                     lever.beam(null,t);
                     return;
                 }
@@ -360,14 +365,41 @@ mgu.run({
         let leverDraft=null;
         let pulsePresets=false;
         const frontPreview=new (require('./strobe-preview').Preview)();
-        // the Strobe tab only with its experimental setting on
-        // and Sequencer with it; Stealth only with its own setting as well
-        const tabs = () => TABS.concat(settings.get('strobe') === true ? ['Стробоскоп', 'Сценарии'].concat(settings.get('stealth') === true ? ['Стоянка'] : []) : []);
+        // Always 4 driving-first top-level tabs: Салон | Стиль | Авто | Фары (+ Service button)
+        const tabs = () => TOP_TABS;
+        let serviceOpen = false;
+        function clearInput() {
+            if (drag) clearTimeout(drag.timer);
+            drag = null;
+            sliding = null;
+        }
+        function service(show) {
+            clearInput();
+            modeDraft = null;
+            serviceOpen = show;
+            if (show) {
+                favPrompt = null;
+                tourMs = null;
+                seqRevision++;
+            }
+            if (!show && page >= 4) strobeSeen = Date.now();
+            pauseCheck();
+            return redraw();
+        }
+        let styleSub = 0; // 0: Цвет, 1: Эффекты
+        let autoSub = 2;  // 2: Режимы, TURNS: Сигналы, NIGHT: Ночь
+        let frontSub = 5; // 5: Шоу, 4: Стробоскоп, 6: Стоянка
+        const topIndexOf = () => {
+            if (turnDraft || page === TURNS || page === 2 || page === NIGHT) return 2;
+            if (page === 0 || page === 1) return 1;
+            if (page >= 4) return 3;
+            return 0;
+        };
         // editing: null (the driver's own look) or a driving mode whose look the Colour and Animations tabs change
         let page = HOME, part = 'all', dirty = true, editing = null;
         let demoSide = 0, demoStart = 0, demoPhase = 0, glowDraft = false;
-        // A separate draft keeps ring gestures away from the cabin look and the settings file.
-        let turnDraft = null, frontDraft = false, syncDraft = true, shiftDraft = 0, lastTiming;
+        // Signal changes stay in a separate draft until saved.
+        let turnDraft = null, frontDraft = false, syncDraft = true, shiftDraft = 0, periodDraft = 0, lastTiming;
         let diagnostic=null, lightDetails=false;
         const leaveDiagnostic=()=>{
             if(diagnostic && diagnostic.report)diagnostic.report.cancel();
@@ -431,9 +463,12 @@ mgu.run({
             if (timing && timing.side) manualSide=0;
             const saved=!!settings.get('turnGlow') && syncDraft===(settings.get('turnSync')!==false);
             const phase=TurnView.phase({
-                enabled:glowDraft,sync:syncDraft,shift:shiftDraft,timing,
+                enabled:glowDraft,sync:syncDraft,shift:shiftDraft,timing,period:periodDraft,
+                hazardOn:!!settings.get('turnGlow') || !!settings.get('hazardRed'),
+                hazardRgb:settings.get('hazardRed')?[255,0,0]:control.turnColour(),
+                hazardLit:control._turnPhase,
                 manual:manualSide,elapsed:Date.now()-manualStart,
-                applied:saved && syncDraft && shiftDraft===shiftOf(settings.get('turnShift')) ? control._turnPhase : undefined,
+                applied:saved && syncDraft && periodDraft===periodOf(settings.get('turnPeriod')) && shiftDraft===shiftOf(settings.get('turnShift')) ? control._turnPhase : undefined,
                 frame:saved && !syncDraft ? lights._phase : undefined
             });
             if (!phase.test) manualSide=0;
@@ -463,6 +498,7 @@ mgu.run({
         function openTurns() {
             leaveDiagnostic();
             sliding = null;
+            modeDraft = null;
             if (turnDraft) return redraw();
             if (page !== 1 || editing) page = HOME;
             editing = null;
@@ -474,13 +510,15 @@ mgu.run({
             glowDraft = settings.get('turnGlow') === true;
             syncDraft = settings.get('turnSync') !== false;
             shiftDraft = shiftOf(settings.get('turnShift'));
+            periodDraft = periodOf(settings.get('turnPeriod'));
             return redraw();
         }
 
         function drawHome(cv, t) {
             const target = control.target(), on = control.on();
             const offline = !lights.lights.length || lights.state === 'none' || lights.state === 'finding';
-            const status = others.comfort ? 'Пауза · ' + conflict()
+            const status = control.factoryOnly() ? 'Пауза. Для возврата включите свой свет.'
+                : others.comfort ? 'Пауза · ' + conflict()
                 : offline ? 'Предпросмотр. Нет данных от подсветки.'
                 : lights.blind ? 'Для всего салона доступен один цвет'
                 : target.why === 'mode' ? (target.look ? 'На схеме — ' : 'Штатный свет BMW в режиме ') +
@@ -488,12 +526,18 @@ mgu.run({
                 : target.why === 'cabin' ? cabinNote()
                 : target.why === 'away' ? 'Управление приостановлено'
                 : !on ? 'Выбран штатный свет. На схеме ваш сохранённый цвет.'
-                : 'Нажмите на подсветку в салоне, чтобы выбрать цвет';
+                : 'Коснитесь салона, чтобы выбрать цвет';
             const cabinLook = control.look();
             if (sliding) cabinLook[sliding.zone].bright = sliding.bright;
             Studio.dashboard(cv, t, {
                 look: cabinLook, modelLook: !sliding && target.why === 'mode' && target.look,
+                ms: Date.now()-T0, lights: shown(), modeStock: !sliding && target.why==='mode' && !target.look,
                 on, rhd: rhd(), status, warn: others.comfort || offline || lights.blind || unknownSpeed(),
+                favs: control.favs(),
+                applyFav(i) { control.useFav(i); return redraw(); },
+                saveCurrent: i => saveFavourite(i),
+                manage() { page=3; return previewFav(-1); },
+                service: () => service(true),
                 adjust(zone, step) { return setHomeBright(zone, control.look()[zone].bright + step); },
                 decorLower: settings.get('decorWith') === 'lower',
                 rgb: control.turnColour(), enabled: !!settings.get('turnGlow'),
@@ -505,11 +549,11 @@ mgu.run({
                     demoStart = Date.now(); demoPhase = 0;
                     return render();
                 },
-                pick(zone) { sliding = null; demoSide = 0; part = zone; page = 0; return redraw(); },
-                turns: openTurns,
+                pick(zone) { sliding = null; demoSide = 0; part = zone; styleSub = 0; page = 0; return redraw(); },
+                turns: () => { autoSub = TURNS; return openTurns(); },
                 toggle() { settings.set('turnGlow', !settings.get('turnGlow'), 'user'); return redraw(); },
                 toggleLook() { if (on) control.carColour(); else control.setLook({}); return redraw(); },
-                save() { sliding=null; demoSide=0; page=3; return saveFavourite(); },
+                save() { return saveFavourite(); },
             });
         }
 
@@ -527,6 +571,11 @@ mgu.run({
         function diagnosticScreen(cv){
             const state=diagnostic, sync=control.sync;
             state.rendered=sync.clock.now();
+            if(state.rhythm)return require('./turn-view').rhythm(cv,sync,()=>{
+                if(diagnostic!==state)return;
+                leaveDiagnostic();
+                return render();
+            });
             const job=state.report;
             const update=change=>()=>{
                 if(diagnostic!==state || state.report!==job)return;
@@ -579,14 +628,15 @@ mgu.run({
             TurnView.draw(cv,t,{
                 phase, live:!!(control.sync && control.sync.side),
                 look:control.look(),rhd:rhd(),decorLower:settings.get('decorWith')==='lower',
+                lights:shown(),
                 rgb:turnDraft,enabled:glowDraft,front:frontDraft,sync:syncDraft,shift:shiftDraft,
                 quick:TURN_QUICK,paint:setRgb,name:nearest,hue:stepHue,
-                diagnostics(){
+                diagnostics(rhythm){
                     if(!turnDraft || !control.sync)return;
                     if(drag){clearTimeout(drag.timer);drag=null;}
                     sliding=null;manualSide=0;
-                    diagnostic={row:-1,frozen:null};
-                    control.sync.reader.diagnostic(true);
+                    diagnostic={row:-1,frozen:null,rhythm:rhythm===true};
+                    control.sync.reader.diagnostic(!diagnostic.rhythm);
                     return render();
                 },
                 demo(side) {
@@ -598,6 +648,11 @@ mgu.run({
                 toggle() { glowDraft=!glowDraft; return render(); },
                 doors(front) { frontDraft=front; return render(); },
                 toggleSync() { syncDraft=!syncDraft; return render(); },
+                period:periodDraft,
+                adjustPeriod(delta) {
+                    periodDraft=delta ? Math.max(480,Math.min(1100,Math.round(phase.period)+delta)) : 0;
+                    return render();
+                },
                 adjust(delta) { shiftDraft=Math.max(-200,Math.min(200,shiftDraft+delta)); return render(); },
                 cancel:closeTurns,
                 save() {
@@ -605,6 +660,7 @@ mgu.run({
                     if (!glowDraft && settings.get('turnGlow') === true) settings.set('turnGlow', false, 'user');
                     if (frontDraft !== (settings.get('turnFrontOnly') === true)) settings.set('turnFrontOnly', frontDraft, 'user');
                     if (S.hex(turnDraft) !== S.hex(control.turnColour())) settings.set('turnRgb', turnDraft, 'user');
+                    if (periodDraft !== periodOf(settings.get('turnPeriod'))) settings.set('turnPeriod', periodDraft, 'user');
                     if (shiftDraft !== shiftOf(settings.get('turnShift'))) settings.set('turnShift', shiftDraft, 'user');
                     if (syncDraft !== (settings.get('turnSync') !== false)) settings.set('turnSync', syncDraft, 'user');
                     if (glowDraft && settings.get('turnGlow') !== true) settings.set('turnGlow', true, 'user');
@@ -629,7 +685,7 @@ mgu.run({
                 : !control.on() ? 'Штатный свет  /  сохранённые цвета'
                 : 'Модулей в списке   ' + lights.lights.length;
             Colour.draw(cv,t,{
-                look:l, part, model:view, rhd:rhd(), decorLower:settings.get('decorWith')==='lower',
+                look:l, part, model:view, rhd:rhd(), lights:shown(), decorLower:settings.get('decorWith')==='lower',
                 on:isOn(), profile:MODE_NAMES[editing], name:nearest, notice,
                 warn:others.comfort || offline || lights.blind || unknownSpeed(),
                 error:others.comfort ? (others.status==='colours'?'В Comfort отключите только цвета':'Пауза до проверки настроек Comfort') : lights.notice,
@@ -639,7 +695,7 @@ mgu.run({
                     return render();
                 },
                 pick(zone) { if (!offline) { sliding=null; part=zone; return redraw(); } },
-                hue:stepHue, white:()=>setRgb([255,255,255]),
+                hue:stepHue, white:()=>setRgb([255,255,255]), paint:rgb=>setRgb(rgb),
                 adjust:delta=>setBright(partColour(look()).bright+delta),
                 toggle() { model=!model; return redraw(); },
                 reset() { carView.pitch=0; carView.roll=0; return redraw(); },
@@ -648,7 +704,8 @@ mgu.run({
                     drawCarView(cv,t,CAR_BOX,shown(),colour,Object.assign({rhd:rhd()},carView));
                 },
                 stock() { control.carColour(); return redraw(); },
-                save:saveFavourite, done,
+                save:()=>saveFavourite(),
+                done,
                 fallback:offline, slots:SLOTS, available:ambient.available, current:ambient.slot(),
                 slot(n) { ambient.setSlot(n); return redraw(); },
                 again() { lookAgain().catch(e=>log.warn('lights: '+e)); return redraw(); }
@@ -681,7 +738,7 @@ mgu.run({
             };
             Effects.draw(cv,t,{
                 look:l, on:isOn(),draft:!!effectDraft,ms,model:showModel(),rhd:rhd(),lights:shown(),
-                profile:MODE_NAMES[editing],alerts,notice,warn:warning,decorLower:settings.get('decorWith')==='lower',
+                profile:MODE_NAMES[editing],alerts,notice,blinkBoth:settings.get('blinkBoth')===true,warn:warning,decorLower:settings.get('decorWith')==='lower',
                 choose:kind=>preview({kind}),speed:speed=>preview({speed}),
                 toggleView(){model=!model;return render();},
                 reset(){carView.pitch=0;carView.roll=0;return render();},
@@ -724,7 +781,7 @@ mgu.run({
             const flags={};
             for(const k of ['follow','welcome','sportPulse','flashAlerts'])
                 flags[k]=ON_BY_DEFAULT.includes(k)?settings.get(k)!==false:!!settings.get(k);
-            const show=draft=>{modeDraft=draft;modeStart=Date.now();return render();};
+            const show=draft=>{modeDraft=draft && Object.assign({mode:m},draft);modeStart=Date.now();return render();};
             Modes.draw(cv,t,{
                 selected:m,rows,current:MODE_NAMES[current],flags,ms,draft:modeDraft,
                 cabin:control.cabinUntilMoving(), manual:control.on(),
@@ -749,7 +806,7 @@ mgu.run({
                 },
                 cancel(){return show(null);},
                 apply(){
-                    if(!modeDraft || selectedMode!==m)return;
+                    if(page!==2 || serviceOpen || turnDraft || !modeDraft || modeDraft.mode!==m || selectedMode!==m)return;
                     const value=modeDraft.value;
                     modeDraft=null;
                     control.setModeLook(m,value);
@@ -767,23 +824,30 @@ mgu.run({
             favPrompt=action?{action,items:JSON.stringify(control.favs()),mine:JSON.stringify(control.look())}:null;
             return render();
         }
-        function saveFavourite(){
-            if(control.favs().length===FAVS){
-                page=3;model=false;
-                return previewFav(favIndex,'replace');
+        function saveFavourite(i) {
+            clearInput();
+            demoSide=0;
+            const list=control.favs();
+            if (i===undefined && list.filter(Boolean).length===FAVS) {
+                page=3;
+                return previewFav(-1);
             }
-            const i=control.saveFav();
-            return page===3?previewFav(i):redraw();
+            if (list[i]) {
+                page=3;
+                return previewFav(i,'replace');
+            }
+            const saved=control.saveFav(i);
+            return page===3 ? previewFav(saved) : redraw();
         }
         function drawFavs(cv,t){
             const list=control.favs(), mine=control.look();
             if(favPrompt && (favPrompt.items!==JSON.stringify(list) ||
                (favPrompt.action==='replace' && favPrompt.mine!==JSON.stringify(mine))))favPrompt=null;
             const sameZone=(a,b)=>a.bright===b.bright && a.rgb.join()===b.rgb.join();
-            const same=l=>l.kind===mine.kind && l.speed===mine.speed &&
+            const same=l=>!!l && l.kind===mine.kind && l.speed===mine.speed &&
                 sameZone(l.upper,mine.upper) && sameZone(l.lower,mine.lower);
             const match=control.on()?list.findIndex(same):-1;
-            if(favIndex<0 || favIndex>=list.length)favIndex=match>=0?match:0;
+            if(!list[favIndex])favIndex=match>=0?match:list.findIndex(Boolean);
             const index=favIndex, entry=list[index], current=!!entry && control.on() && same(entry);
             const prompt=favPrompt, action=prompt && prompt.action;
             const scene=action==='replace'||!entry?mine:entry;
@@ -799,19 +863,20 @@ mgu.run({
                 drawModel(){
                     drawCarView(cv,t,{x:153,y:71,w:480,h:340},shown(),x=>S.lightAt(scene,x,ms),{rhd:rhd()});
                 },
+                back(){ favPrompt=null; page=HOME; clearInput(); return redraw(); },
                 select:i=>previewFav(i),
                 save:saveFavourite,
                 apply(){control.useFav(index);return redraw();},
                 remove:()=>JSON.stringify(list)===JSON.stringify(control.favs())?previewFav(index,'delete'):previewFav(-1),
                 cancel:()=>previewFav(index),
                 confirm(){
-                    if(page!==3 || !prompt || prompt!==favPrompt)return;
+                    if(page!==3 || serviceOpen || !prompt || prompt!==favPrompt)return;
                     if(prompt.items!==JSON.stringify(control.favs()) ||
                        (action==='replace' && prompt.mine!==JSON.stringify(control.look())))return previewFav(-1);
                     favPrompt=null;
-                    if(action==='replace')return previewFav(control.saveFav());
+                    if(action==='replace')return previewFav(control.saveFav(index,true));
                     control.dropFav(index);
-                    return previewFav(Math.min(index,list.length-2));
+                    return previewFav(-1);
                 }
             });
         }
@@ -875,106 +940,107 @@ mgu.run({
                     return null;
                 });
             }
-            const name=!strobe?'Блок недоступен':!available?'Запуск недоступен до ответа блока фар.':
+            const name=!strobe?'Блок недоступен':!available?'Нет ответа от блока фар':
                 strobe.head&&!strobe.high?'Дальний свет пока не распознан':
-                running||rest?'Состояние ламп не считывается':'Предпросмотр не включает фары автомобиля.';
+                running||rest?'Состояние ламп не считывается':'';
             const inspecting=frontPreview.sample;
-            fit(cv,inspecting==='turn'?'Поворотники и зеркала · только на модели':inspecting?'Предпросмотр секции · фары не включаются':name,27,403,605,21,inspecting?ice:available?white:gold);
             const signal=leverStatus(), speed=signal.moving;
             const beam=lever&&signal.seen;
             const status=[
-                [28,speed===null?'Скорость · нет данных':speed?'В движении':'Скорость · 0 км/ч',speed===null?gold:white],
-                [331,!beam?'Дальний свет · нет данных':signal.on?'Дальний свет включён':'Дальний свет выключен',beam?white:dim]
+                [28,speed===null?'Скорость: нет данных':speed?'В движении':'Стоянка · 0 км/ч',speed===null?gold:white],
+                [331,!beam?'Дальний: нет данных':signal.on?'Дальний включён':'Дальний выключен',beam?white:dim]
             ];
-            status.forEach(([x,title,color])=>cv.text(title,x,437,19,color,label));
-            cv.text('Только на закрытой территории. Вспышки могут ослепить.',26,472,20,gold,label);
+            status.forEach(([x,title,color])=>cv.text(title,x,428,17,color,label));
             const notice=timerView.message(strobe&&strobe.note);
-            fit(cv,notice||(paused?'Обновление света салона на паузе до выхода из раздела.':'Мигание фар может ослепить других водителей.'),26,501,615,19,notice&&strobe.noteType==='warn'?red:dim);
+            const bottomLine=inspecting==='turn'?'Поворотники и зеркала · только предпросмотр на модели'
+                :inspecting?'Предпросмотр секции · фары автомобиля не включаются'
+                :notice||name||'Только на закрытой территории. Вспышки могут ослепить.';
+            fit(cv,bottomLine,28,466,605,17,notice&&strobe.noteType==='warn'?red:inspecting?ice:gold);
+            if(paused&&!notice) fit(cv,'Подсветка салона на паузе до выхода из раздела',28,494,605,15,dim);
             if(timer)return timerView.active(cv,t,timer,o,lever,LeverView.sec(hold),()=>{
                 strobe.stop();return redraw();
             });
             const group=(key,items,x,y,w,current,setting)=>{
                 const cell=w/items.length;
-                items.forEach(([v,title],i)=>choice(cv,key+v,x+i*cell,y,cell-8,48,title,()=>set(setting,v),current===v,false,ice));
+                items.forEach(([v,title],i)=>choice(cv,key+v,x+i*cell,y,cell-8,46,title,()=>set(setting,v),current===v,false,ice));
             };
-            const text=(s,y)=>cv.text(s,687,y+32,22,white,label);
-            text('Как мигают',53);
+            const text=(s,y)=>cv.text(String(s).toUpperCase(),687,y+29,15,'#7d96b6',label);
+            text('Стиль',96);
             const styles=timerView.styles;
             const patterns=[['both',styles.both],['alternate',styles.alternate]];
             if(strobe&&strobe.patterns)patterns.unshift(['police',styles.police]);
             const pattern=o.pattern==='police'&&patterns.length===2?'alternate':o.pattern;
-            group('pat-',patterns,867,53,710,pattern,'strobePattern');
-            text('Темп',114);
+            group('pat-',patterns,867,96,710,pattern,'strobePattern');
+            text('Темп',150);
             timerView.tempo(cv,timed,o,set);
             const flashTitle=timerView.flashes[o.flashMs]+' вспышка';
             const nextFlash=cycle('strobeFlashMs',['50','60','80','100','150'],o.flashMs);
-            const explain=s=>fit(cv,s,688,245,878,19,dim);
+            const explain=s=>fit(cv,s,688,266,878,16,dim);
             if(tuning){
-                choice(cv,'pulse-options',1375,175,194,47,pulsePresets?'Назад':'Готовые стили',()=>{
+                choice(cv,'pulse-options',1375,204,194,42,pulsePresets?'Назад':'Готовые стили',()=>{
                     pulsePresets=!pulsePresets;return render();
                 },pulsePresets);
                 if(pulsePresets){
-                    LOOKS.forEach(([title,ms],i)=>choice(cv,'look-'+ms,685+i*230,175,222,47,title,()=>{
+                    LOOKS.forEach(([title,ms],i)=>choice(cv,'look-'+ms,685+i*230,204,222,42,title,()=>{
                             settings.set('policeBurst','2');settings.set('policeOrder','lbr');
                             pulsePresets=false;return set('strobeFlashMs',ms);
                         },o.burst==='2'&&o.order==='lbr'&&o.flashMs===ms));
-                    explain('По две вспышки. Сначала левая фара, затем обе, правая и снова обе.');
+                    explain('По две вспышки: левая, обе, правая и снова обе.');
                 }else{
-                    choice(cv,'tune-policeBurst',685,175,194,47,['По одной вспышке','По две вспышки','По три вспышки','По четыре вспышки'][o.burst-1],
+                    choice(cv,'tune-policeBurst',685,204,194,42,['По одной вспышке','По две вспышки','По три вспышки','По четыре вспышки'][o.burst-1],
                         cycle('policeBurst',['1','2','3','4'],o.burst));
-                    choice(cv,'tune-strobeFlashMs',887,175,237,47,flashTitle,nextFlash);
-                    choice(cv,'tune-policeOrder',1132,175,235,47,'Сменить порядок',cycle('policeOrder',['lbr','lrb','lr'],o.order));
+                    choice(cv,'tune-strobeFlashMs',887,204,237,42,flashTitle,nextFlash);
+                    choice(cv,'tune-policeOrder',1132,204,235,42,'Сменить порядок',cycle('policeOrder',['lbr','lrb','lr'],o.order));
                     explain(timerView.pulseHint(o));
                 }
             }else if(strobe&&strobe.patterns){
-                text('Какие огни',175);
+                text('Огни',204);
                 if(timed&&o.pattern!=='both'){
                     // This controller ignores strobeLights for these two patterns.
-                    cv.text(o.pattern==='police'?'Дальний свет':'Подсветка поворотов',867,207,22,white,label);
+                    cv.text(o.pattern==='police'?'Дальний свет':'Подсветка поворотов',867,232,20,white,label);
                 }else{
-                    group('lights-',[['all',timed?'С противотуманками':'Вся фара'],['high','Только дальний']],867,175,436,o.lights,'strobeLights');
+                    group('lights-',[['all',timed?'С противотуманками':'Вся фара'],['high','Только дальний']],867,204,436,o.lights,'strobeLights');
                 }
-                if(timed)choice(cv,'tune-strobeFlashMs',1306,175,264,48,flashTitle,nextFlash);
+                if(timed)choice(cv,'tune-strobeFlashMs',1306,204,264,42,flashTitle,nextFlash);
                 if(o.pattern==='alternate')explain('Свет переходит с левой стороны на правую и обратно.');
                 else if(o.pattern==='police')explain(timed?'Обе фары мигают короткими сериями с паузой между ними.':'Левая фара вспыхивает и гаснет. После паузы вспыхивает правая.');
-                else explain(timed&&o.lights==='all'?'Сначала вспыхивает дальний свет с обеих сторон, затем обе противотуманки.':'Левая и правая фары загораются и гаснут одновременно.');
+                else explain(timed&&o.lights==='all'?'Сначала дальний свет с обеих сторон, затем противотуманки.':'Левая и правая фары загораются одновременно.');
                 if(strobe.head){
                     const learning=running==='learn';
-                    choice(cv,'strobe-learn',1306,175,264,48,learning?'Стоп':'Определить дальний',()=>{
+                    choice(cv,'strobe-learn',1306,204,264,42,learning?'Стоп':'Определить дальний',()=>{
                         if(learning)strobe.stop();else strobe.learn().catch(e=>log.warn('strobe: '+e));
                         return redraw();
                     },learning,!learning&&!!running);
                 }
             }else{
-                text('Какие огни',176);
-                cv.text(available?'Дальний свет':'Ждём подключения фар',869,208,22,dim,label);
+                text('Огни',204);
+                cv.text(available?'Дальний свет':'Ждём подключения фар',869,232,20,dim,label);
                 explain(pattern==='both'?'Обе фары мигают одновременно.':'Свет переходит с левой стороны на правую и обратно.');
             }
-            cv.line(679,253,1571,253,1,seam);
+            cv.line(685,274,1571,274,1,seam);
             if(lever){
-                cv.text('Запуск рычагом',687,282,21,white,label);
-                cv.text(driving?'В дороге':'На стоянке',687,306,19,driving?gold:ice,label);
-                cv.text('Быстро потянуть на себя '+pulls+(pulls===5?' раз':' раза'),872,282,20,white,label);
-                cv.text('Для остановки удерживать от '+LeverView.sec(hold),872,306,19,dim,label);
+                cv.text('РЫЧАГ СВЕТА',687,302,15,'#7d96b6',label);
+                cv.text(driving?'В дороге':'На стоянке',687,326,16,driving?gold:ice,label);
+                cv.text('Быстро потянуть на себя '+pulls+(pulls===5?' раз':' раза'),867,302,18,white,label);
+                cv.text('Для остановки удерживать от '+LeverView.sec(hold),867,326,16,dim,label);
             }else{
-                text('Запуск рычагом',263);
-                cv.text('Выключен',872,295,22,dim,label);
+                text('Рычаг света',286);
+                cv.text('Выключен',867,315,19,dim,label);
             }
-            choice(cv,'strobe-lever',1325,262,245,50,'Настроить',()=>{
+            choice(cv,'strobe-lever',1335,286,235,46,'Настроить',()=>{
                 if(strobe.running)return redraw();
                 leverDraft={enabled:lever,pulls,hold,driving};
                 return redraw();
             },false,!strobe||!!running);
-            cv.line(679,324,1571,324,1,seam);
+            cv.line(685,346,1571,346,1,seam);
             const rate=settings.get('showRate')==='fast'?'fast':'normal';
-            text('Волна огней',336);
-            group('srate-',[['normal','Спокойная смена'],['fast','Быстрая смена']],867,336,710,rate,'showRate');
-            fit(cv,timerView.showHint(strobe),688,413,878,19,dim);
-            action(cv,t,'strobe-go',664,448,447,rest?'Пауза ещё '+rest+' с':'Запустить стробоскоп',()=>{
+            text('Волна огней',362);
+            group('srate-',[['normal','Спокойная смена'],['fast','Быстрая смена']],867,360,710,rate,'showRate');
+            action(cv,t,'strobe-go',685,442,436,rest?'Пауза ещё '+rest+' с':'Запустить стробоскоп',()=>{
                 if(on)strobe.stop();else strobe.start(strobeOptions(settings,strobe)).catch(e=>log.warn('strobe: '+e));
                 return redraw();
             },on,!on&&(!available||rest>0||!!running||!!gateWhy(check,'strobe')));
-            action(cv,t,'show-go',1125,448,459,'Запустить волну огней · 15 с',()=>{
+            action(cv,t,'show-go',1135,442,436,'Волна огней · 15 с',()=>{
                 if(showing)strobe.stop();else strobe.show({rate}).catch(e=>log.warn('light show: '+e));
                 return redraw();
             },showing,!showing&&(!available||rest>0||!!running||!!gateWhy(check,'show')));
@@ -1048,40 +1114,146 @@ mgu.run({
         let stealthT0 = 0;
         function drawStealthTab(cv, t) {
             const on = !!strobe && strobe.running === 'stealth', mins = ['1', '5', '10'].indexOf(String(settings.get('stealthMin'))) >= 0 ? +settings.get('stealthMin') : 5;
+            const permitted=settings.get('stealth')===true;
+            const canEnable=()=>settings.get('strobe')===true && leverStatus().moving===false && !control._away && !strobe.running;
             drawStealth(cv, t, {
+                permitted, canEnable: canEnable(),
+                toggle() {
+                    if (page===6 && !serviceOpen && !strobe.running && (permitted || canEnable()))
+                        settings.set('stealth',!permitted,'user');
+                    return redraw();
+                },
                 on, minutes: mins, leftMs: mins * 60000 - (Date.now() - stealthT0),
                 why: !strobe ? 'not available' : stealthWhy(strobe), headName: strobe && strobe.headKind ? strobe.headKind.toUpperCase() : '',
                 blocked: !strobe ? null : (strobe.running && !on ? 'the ' + strobe.running + ' is running' : null) || gateWhy(checks(), 'stealth'),
                 note: strobe && strobe.note, noteType: strobe && strobe.noteType,
-                start: () => { stealthT0 = Date.now(); strobe.stealth({ ms: mins * 60000 }).catch((e) => log.warn('stealth: ' + e)); return redraw(); },
+                start: () => { if (serviceOpen || page!==6 || gateWhy(checks(),'stealth')) return redraw(); stealthT0 = Date.now(); strobe.stealth({ ms: mins * 60000 }).catch((e) => log.warn('stealth: ' + e)); return redraw(); },
                 stop: () => { strobe.stop(); return redraw(); },
                 cycleMinutes: () => { settings.set('stealthMin', String({ 1: 5, 5: 10, 10: 1 }[mins])); return redraw(); },
             });
         }
 
         const startup = require('./startup').createStartup(ctx, W, H, () => { dirty = true; });
+        let renderedNight;
         async function render() {
             if (startup.pending()) return startup.paint();
             const base=ctx.theme();
-            const t = page===3 ? Object.assign({},base,{sel:Favourites.gold})
-                : editing ? Object.assign({},base,{sel:Modes.accent(editing)})
-                : turnDraft || page<=2 ? base : Studio.theme(base);
+            renderedNight = control.isNight();
+            const themed=Studio.theme(base, renderedNight);
+            const t = page===3 ? Object.assign({},themed,{sel:Favourites.gold})
+                : editing ? Object.assign({},themed,{sel:Modes.accent(editing)})
+                : themed;
             const cv = ctx.canvas(W, H).clear(t.bg);
             const names = tabs();
-            if (ORDER.indexOf(page) >= names.length) page = HOME;
             if(page!==4){leverDraft=null;pulsePresets=false;frontPreview.reset();}
             if(page!==5 && tourMs){tourMs=null;seqRevision++;}
-            if (lightDetails && page===0 && !turnDraft) Colour.diagnostics(cv,t,lights,others,()=>{
+            const strobeAllowed = settings.get('strobe') === true;
+            if (strobe && strobe.restoreWarning) {
+                clearInput();
+                Studio.backdrop(cv, {accent: '#ff4558'});
+                cv.text('Проверьте фары', 90, 165, 46, '#ff646e', {literal:true});
+                require('./exterior').fit(cv,strobe.restoreWarning,90,235,1420,24,'#ffffff');
+                cv.text('Программы фар отключены. Проверьте штатный свет перед движением.',90,295,23,'#d7e3ef',{literal:true});
+                Studio.rotary(cv,'restore-ack',90,368,330,62,'Понятно',()=>{
+                    strobe.restoreWarning=null;
+                    strobe.note='';
+                    serviceOpen=false; leaveDiagnostic(); lightDetails=false; turnDraft=null;
+                    modeDraft=null; editing=null; page=HOME; pauseCheck();
+                    return redraw();
+                },true,'#ff646e');
+                dirty=false;
+                return startup.present(cv,false);
+            }
+            if (serviceOpen) {
+                const linSum = lights.lights.length
+                    ? 'Модулей в списке: ' + lights.lights.length + ' · подтверждённых команд: ' + (lights.writes || 0)
+                    : 'Поиск модулей подсветки BDC/LIN…';
+                Studio.serviceView(cv, t, {
+                    linSummary: linSum,
+                    strobeOn: strobeAllowed,
+                    back: () => service(false),
+                    openLin: () => {
+                        leaveDiagnostic(); turnDraft=null; editing=null; serviceOpen=false;
+                        page=0; lightDetails=true; return redraw();
+                    },
+                    openTurnsDiag: () => {
+                        leaveDiagnostic(); lightDetails=false; turnDraft=null; editing=null;
+                        serviceOpen=false; page=HOME;
+                        diagnostic = { row: -1, history: false, access: false, subscriptions: false, explore: null, page: 0, path: null, frozen: null, report: null, rendered: 0 };
+                        control.sync.reader.diagnostic(true);
+                        return redraw();
+                    },
+                    toggleStrobe: () => {
+                        settings.set('strobe', !strobeAllowed, 'user');
+                        return redraw();
+                    },
+                    stopAll: () => {
+                        if (strobe) strobe.stop();
+                        if (settings.get('strobe')) settings.set('strobe',false,'user');
+                        control.stopAll();
+                        leaveDiagnostic(); clearInput(); clearEffects();
+                        lightDetails=false; turnDraft=null; modeDraft=null; editing=null;
+                        leverDraft=null; model=false; favPrompt=null; demoSide=manualSide=0;
+                        serviceOpen=false; page=HOME; pauseCheck();
+                        return redraw();
+                    }
+                });
+            }
+            else if (lightDetails && !turnDraft) Colour.diagnostics(cv,t,lights,others,()=>{
                 lightDetails=false; return render();
             });
             else if (diagnostic) diagnosticScreen(cv);
             else if (turnDraft) drawTurnColour(cv, t);
             else if (page === HOME) drawHome(cv, t);
+            else if (page === NIGHT) Studio.nightView(cv, t, {
+                look: control.look(), lights: shown(),
+                decorLower: settings.get('decorWith') === 'lower',
+                nightDim: settings.get('nightDim') !== false,
+                dayOff: settings.get('dayOff') === true,
+                keep: settings.get('keep') !== false,
+                doorFoot: settings.get('footwellDoor') !== false,
+                toggleNightDim: () => { settings.set('nightDim', !(settings.get('nightDim') !== false), 'user'); return redraw(); },
+                toggleDayOff: () => { settings.set('dayOff', !(settings.get('dayOff') === true), 'user'); return redraw(); },
+                toggleKeep: () => { settings.set('keep', !(settings.get('keep') !== false), 'user'); return redraw(); },
+                toggleDoorFoot: () => { settings.set('footwellDoor', settings.get('footwellDoor') === false, 'user'); return redraw(); }
+            });
+            else if (page >= 4 && !strobeAllowed) Studio.frontLockedView(cv, t, {
+                enable: () => { settings.set('strobe', true, 'user'); strobeSeen = Date.now(); pauseCheck(); return redraw(); },
+                openService: () => service(true)
+            });
             else [drawColour, drawAnimations, drawModes, drawFavs, drawStrobe, drawSeq, drawStealthTab][page](cv, t);
+
+            // Clean sub-section pill switcher inside merged tabs (zero overlap with sub-screens)
+            const inOverlay = serviceOpen || lightDetails || diagnostic || leverDraft || (page === 5 && !ready);
+            if (!inOverlay) {
+                const topIdx = topIndexOf();
+                if (topIdx === 1) {
+                    cv.fillRect(764, 52, 430, 40, '#02040a');
+                    Studio.subPills(cv, 766, 54, 340, [
+                        { id: 'colour', label: 'Цвет', fn: () => { styleSub = 0; clearEffects(); page = 0; return redraw(); } },
+                        { id: 'effects', label: 'Эффекты', fn: () => { styleSub = 1; page = 1; return redraw(); } }
+                    ], page === 1 ? 'effects' : 'colour', t.sel);
+                } else if (topIdx === 2) {
+                    cv.fillRect(764, 52, 470, 40, '#02040a');
+                    Studio.subPills(cv, 766, 54, 460, [
+                        { id: 'modes', label: 'Режимы', fn: () => { autoSub = 2; modeDraft = null; turnDraft = null; selectedMode = editing || ambient.mode(); page = 2; return redraw(); } },
+                        { id: 'signals', label: 'Сигналы', fn: () => { autoSub = TURNS; return openTurns(); } },
+                        { id: 'night', label: 'Ночь', fn: () => { autoSub = NIGHT; modeDraft = null; turnDraft = null; page = NIGHT; return redraw(); } }
+                    ], turnDraft ? 'signals' : (page === NIGHT ? 'night' : 'modes'), turnDraft ? '#ff9d2e' : (page === 2 ? Modes.accent(selectedMode) : t.sel));
+                } else if (topIdx === 3 && strobeAllowed) {
+                    cv.fillRect(678, 52, 480, 40, '#02040a');
+                    Studio.subPills(cv, 680, 54, 460, [
+                        { id: 'show', label: 'Шоу', fn: () => { frontSub = 5; page = 5; seqOrigin = seqNow(); strobeSeen = Date.now(); pauseCheck(); return redraw(); } },
+                        { id: 'strobe', label: 'Стробоскоп', fn: () => { frontSub = 4; page = 4; strobeSeen = Date.now(); pauseCheck(); return redraw(); } },
+                        { id: 'stealth', label: 'Стоянка', fn: () => { frontSub = 6; page = 6; strobeSeen = Date.now(); pauseCheck(); return redraw(); } }
+                    ], page === 4 ? 'strobe' : (page === 6 ? 'stealth' : 'show'), Studio.champagne);
+                }
+            }
+
             const frameTheme=page===2 && !turnDraft ? Object.assign({},t,{sel:Modes.accent(selectedMode)}) : t;
-            G.frame(cv, frameTheme, names, ORDER.indexOf(turnDraft ? TURNS : page), []);
+            Studio.nav(cv, frameTheme, names, serviceOpen ? -1 : topIndexOf(), () => service(!serviceOpen), mgu.SPEC.version);
             dirty = false;
-            await ui.image('MAIN_GFX', cv);
+            await startup.present(cv, !serviceOpen && !diagnostic && !lightDetails);
         }
         /*
          * The Strobe tab on screen: the ambient lights stop writing (their animation's requests to the body controller
@@ -1093,7 +1265,7 @@ mgu.run({
         const animating = () => !!((lights.scene && S.moves(lights.scene)) || (lights._overs && lights._overs.size));
         const pauseCheck = () => {
             // (and the Sequencer and Stealth tabs: the same body controller and headlights)
-            const want = page >= 4 && ORDER.indexOf(page) < tabs().length && Date.now() - strobeSeen < SEEN_MS;
+            const want = !serviceOpen && !diagnostic && !lightDetails && page >= 4 && settings.get('strobe') === true && Date.now() - strobeSeen < SEEN_MS;
             if (want && !paused) {
                 paused = { moving: animating() };
                 log.info('ambient: ' + (paused.moving ? 'animation' : 'light updates') + ' paused for the Strobe tab');
@@ -1111,6 +1283,12 @@ mgu.run({
         // changes
         let movedAt = 0, lastDiagWrites = -1, lastDiagCheck = null, cabin = control.cabinUntilMoving(), uncertain = false;
         const tick = () => {
+            // A signal can arrive while the screen is closed or the look is static.
+            // Invalidate only the display, without reporting user activity.
+            if (renderedNight !== control.isNight()) dirty = true;
+            if (strobe.restoreWarning) return dirty ? render() : null;
+            if (startup.animating()) return render();
+            if (serviceOpen) return dirty ? render() : null;
             const stale=!!unknownSpeed();
             if (uncertain!==stale){ uncertain=stale;dirty=true; }
             if (cabin !== control.cabinUntilMoving()) {
@@ -1122,7 +1300,7 @@ mgu.run({
                 lastDiagCheck = others.checkedAt;
                 dirty = true;
             }
-            control.sync.reader.diagnostic(!!diagnostic);
+            control.sync.reader.diagnostic(!!diagnostic && !diagnostic.rhythm);
             if(diagnostic){
                 if(diagnostic.report){
                     const job=diagnostic.report,sync=control.sync;
@@ -1136,33 +1314,24 @@ mgu.run({
             }
             if (page >= 4) { strobeSeen = Date.now(); pauseCheck(); }
             const effectPage=page===1 && !turnDraft;
-            const moving=page===3 ? favMoves : page===2 ? modeMoves
+            const moving=page===HOME ? S.moves(control.target().look || control.look()) : page===3 ? favMoves : page===2 ? modeMoves
                 : effectPage ? (alerts?!!alertTest:S.moves(effectDraft||look())) : S.moves(lights.scene);
             if (demoSide && page === HOME) {
                 const phase = Math.floor((Date.now() - demoStart) / 375);
                 if (phase !== demoPhase) { demoPhase = phase; dirty = true; }
                 if (phase >= 6 || phase < 0) { demoSide = 0; dirty = true; }
             }
-            const due = moving && page >= 0 && page <= 3 && !turnDraft && Date.now() - movedAt >= (page>=1?125:MOVE_DRAW_MS);
+            const due = moving && page >= HOME && page <= 3 && !lightDetails && !turnDraft && Date.now() - movedAt >= (page>=1?125:MOVE_DRAW_MS);
             if (due) movedAt = Date.now();
             // (the Strobe tab: its checks follow the car, so it draws on each tick)
             return dirty || due || page >= 4 || (turnDraft && lastTiming !== turnPhase().key) ? render() : null;
         };
 
-        // The two screens each use their own colour wheel geometry.
-        const wheel = () => turnDraft ? TurnView.ring : Colour.ring;
-        const ringAt = (x,y) => {
-            const {cx,cy,r,R}=wheel(), d=Math.hypot(x-cx,y-cy);
-            return d>=r-12 && d<=R+12;
-        };
-        const hueAt = (x,y) => {
-            const {cx,cy}=wheel();
-            return S.snapHue((Math.atan2(x-cx,cy-y)*180/Math.PI+360)%360);
-        };
+        // Palette tiles and turn controls own their taps. Only sliders and the 3D model take gestures.
         const DRAG_MS = 120;
-        let drag = null; // hue or 3D rotation
+        let drag = null;
         const dragApply = () => {
-            if (!drag) return null;
+            if (!drag || serviceOpen || diagnostic || lightDetails || turnDraft) return null;
             if (!turnDraft && fallback()) { clearTimeout(drag.timer); drag=null; return null; }
             drag.at = Date.now(); clearTimeout(drag.timer); drag.timer = null;
             if (drag.what === 'car') {
@@ -1171,12 +1340,12 @@ mgu.run({
                 carView.pitch = Math.max(0, Math.min(MAX_PITCH, drag.p0 + (drag.y - drag.y0) * 0.25));
                 return page===1 ? render() : redraw();
             }
-            return setRgb(S.hsv(hueAt(drag.x,drag.y),1,1));
+            return null;
         };
         if (ctx.onTouch) {
             ctx.onTouch((phase, x, y) => {
                 if(startup.blocked())return true;
-                if(diagnostic || lightDetails)return false;
+                if(strobe.restoreWarning || serviceOpen || diagnostic || lightDetails || turnDraft){ clearInput(); return false; }
                 if (phase === 1) {
                     if (drag) clearTimeout(drag.timer);
                     drag = null;
@@ -1198,11 +1367,7 @@ mgu.run({
                         drag = { what: 'car', at: 0, x, y, x0: x, y0: y, r0: carView.roll, p0: carView.pitch, timer: null };
                         return true;
                     }
-                    if (page !== 0 && !turnDraft) return false;
-                    if (!ringAt(x,y)) return false;
-                    drag = { what:'ring', at:0, x, y, timer:null };
-                    dragApply();
-                    return true;
+                    return false;
                 }
                 // Lock to one row until release. A preview never writes settings or sends commands.
                 if (sliding) {
@@ -1229,45 +1394,47 @@ mgu.run({
             });
         } else if (ctx.onTap) {
             ctx.onTap((x, y) => {
-                if(startup.blocked() || diagnostic || lightDetails)return null;
+                if(startup.blocked() || strobe.restoreWarning || serviceOpen || diagnostic || lightDetails || turnDraft)return null;
                 if (page === HOME && !turnDraft) {
                     const zone = Studio.sliderAt(x, y);
                     return zone ? setHomeBright(zone, Studio.sliderValue(x)) : null;
                 }
                 if (!turnDraft && (page !== 0 || fallback())) return null;
-                if (ringAt(x,y)) return setRgb(S.hsv(hueAt(x,y),1,1));
                 if (!turnDraft && Colour.sliderAt(x,y)) return setBright(Colour.sliderValue(x));
                 return null;
             });
         }
         ctx.onTab((i) => {
-            if(startup.blocked())return null;
+            if(startup.blocked() || strobe.restoreWarning)return null;
+            serviceOpen = false;
             lightDetails=false;
             sliding = null;
             if (drag) { clearTimeout(drag.timer); drag = null; }
-            if (i < 0 || i >= tabs().length) return;
+            if (i < 0 || i >= TOP_TABS.length) return;
+            favPrompt = null; editing = null;
             if(page===5){tourMs=null;seqRevision++;}
             leaveDiagnostic();
             leverDraft=null;
             demoSide = 0;
             manualSide = 0;
-            if (page===1 && ORDER[i]!==1) clearEffects();
-            if (ORDER[i]!==2) modeDraft=null;
-            if (ORDER[i]!==3 || page!==3) {
-                favIndex=-1;favPrompt=null;favStart=Date.now();
-            }
-            if (ORDER[i]===2 && page!==2) {
-                selectedMode=editing || ambient.mode();
-                modeStart=Date.now();
-            }
-            if (ORDER[i] === TURNS) return openTurns();
-            if (page!==1 && ORDER[i]===1) clearEffects();
+            clearEffects();
+            modeDraft = null;
             turnDraft = null;
-            if(ORDER[i]===5 && page!==5)seqOrigin=seqNow();
-            page = ORDER[i];
-            if (page !== 0) model = false;
-            if (page < 0 || page >= 2) editing = null;
-            if (page >= 4) strobeSeen = Date.now();
+            if (i === 0) {
+                page = HOME; editing = null; model = false;
+            } else if (i === 1) {
+                page = styleSub; model = false;
+            } else if (i === 2) {
+                editing = null; model = false;
+                if (autoSub === TURNS) return openTurns();
+                if (autoSub === NIGHT) { page = NIGHT; }
+                else { selectedMode = ambient.mode(); modeStart = Date.now(); page = 2; }
+            } else if (i === 3) {
+                editing = null; model = false;
+                page = frontSub;
+                if (page === 5) seqOrigin = seqNow();
+                strobeSeen = Date.now();
+            }
             pauseCheck();
             return redraw();
         });

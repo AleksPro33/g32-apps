@@ -20,9 +20,22 @@ function createStartup(ctx, width, height, invalidate, options) {
     const d = ctx.display, ui = ctx.ui;
     const now = options && options.now || Date.now;
     let began = null, painted = false, done = false;
+    let opening = null, opacity = 0, panicked = false;
+    let visibleBefore = ui.isVisible('MAIN'), eligible = visibleBefore;
+    if (ctx.onPanic) ctx.onPanic(on => {
+        panicked = on;
+        if (on && opening) opening.reset(false);
+        opacity = 0;
+        invalidate();
+    });
     if (ctx.onLayout) ctx.onLayout(invalidate);
     if (ui.onVisible) ui.onVisible((name, visible) => {
         if (name !== 'MAIN') return;
+        if (visibleBefore !== !!visible) {
+            eligible = visibleBefore = !!visible;
+            if (opening) opening.reset(visibleBefore && !panicked);
+            opacity = 0;
+        }
         if (!visible) {
             began = null;
             if (isID7()) done = false;
@@ -41,8 +54,7 @@ function createStartup(ctx, width, height, invalidate, options) {
             done = true;
             return false;
         }
-        // On ID7 the real page is the opening image. Waiting for gpu.visible
-        // here would prevent the first page from triggering an early SHOW.
+        // Send the first visible ID7 frame immediately so it can trigger SHOW.
         if (isID7()) {
             done = !!ui.isVisible('MAIN');
             return !done;
@@ -71,8 +83,25 @@ function createStartup(ctx, width, height, invalidate, options) {
         } catch (e) { warn(e); }
     }
 
-    // Input must not complete startup ahead of the first real render.
-    return { pending, paint, blocked: () => !done };
+    function present(cv, allowed) {
+        if (d && d.gpu) require('./cockpit-render').prepare(d);
+        if (eligible && visibleBefore) {
+            eligible = false;
+            if (isID7() && !opening) opening = require('./opening').create(ctx, now);
+        }
+        if (opening) {
+            const focused = !ui.hasFocus || ui.hasFocus('MAIN');
+            opacity = opening.next(allowed !== false && !panicked && focused && visibleBefore);
+            if (opacity > 0) return opening.present(cv, opacity);
+        }
+        return ui.image('MAIN_GFX', cv);
+    }
+
+    return {
+        pending, paint, present,
+        animating: () => !!(opening && opening.active()),
+        blocked: () => !done || opacity > 0
+    };
 }
 
 module.exports = { createStartup, drawSplash };

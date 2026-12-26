@@ -1,169 +1,158 @@
 'use strict';
-// A display-only sample of the same scenes used by the ambient light controller.
-const S=require('./scenes');
-const Studio=require('./studio');
-const Colour=require('./colour');
-const {withAlpha:alpha}=require('./kit/canvas');
-const text='#f7f9ff',dim='#b5bfcb',seam='#39414c',red=[255,22,28];
-const mid={align:'center',literal:true},right={align:'right',literal:true},label={literal:true};
-const names={
-    solid:['Постоянный свет','Ровная яркость обеих зон'],
-    breathing:['Дыхание','Плавная смена яркости'],
-    rainbow:['Радуга','Все оттенки по кругу'],
-    fade:['Переливание','Переход между цветами зон'],
-    wave:['Цветная волна','Смена цвета по салону']
+// Tab 4: ЭФФЕКТЫ — BMW Munich Cockpit v2.0 with 3D Luxury Cabin Hero & 2-Column Borderless Blade Grid.
+const S = require('./scenes');
+const Studio = require('./studio');
+const Colour = require('./colour');
+const { withAlpha: alpha } = require('./kit/canvas');
+
+const text = Studio.white, dim = Studio.dim, champagne = Studio.champagne, seam = Studio.seam, red = [255, 22, 28];
+const mid = { align: 'center', literal: true }, right = { align: 'right', literal: true }, label = { literal: true };
+const names = {
+    solid: ['Постоянный свет', 'Ровная яркость обеих зон'],
+    breathing: ['Дыхание', 'Плавная смена яркости'],
+    rainbow: ['Радуга', 'Все оттенки по кругу'],
+    fade: ['Переливание', 'Переход между цветами зон'],
+    wave: ['Цветная волна', 'Смена цвета по салону']
 };
-const locations={
-    fl:['Driver front door',.24],rl:['Driver rear door',.54],
-    fr:['Passenger front door',.24],rr:['Passenger rear door',.54],
-    'floor-fl':['Footwell driver front',.215],'floor-rl':['Footwell driver rear',.54],
-    'floor-fr':['Footwell passenger front',.215],'floor-rr':['Footwell passenger rear',.54],
-    dash:['Dash',.15]
-};
-// Prefer the bus reported for this module. With no module map, lightAt uses
-// the position along the cabin, without assuming bus addresses for a G32.
-function lamps(scene,lights,ms,decorLower){
-    return id=>{
-        const [prefix,y]=locations[id];
-        const part=((id==='dash' && decorLower) || id.indexOf('floor-')===0)?'lower':'upper';
-        const found=lights.find(l=>l.name && l.name.indexOf(prefix)===0 &&
-            (id==='dash' || id.indexOf('floor-')===0 || / (line|top)$/.test(l.name)));
-        return S.lightAt(scene,{part,y,bus:found && found.bus},ms);
-    };
-}
-function icon(cv,kind,x,y,l){
-    const a=l.upper.rgb,b=l.lower.rgb;
-    if(kind==='solid'){
-        cv.roundRect(x,y-10,74,6,3,a);
-        cv.roundRect(x,y+4,74,6,3,b);
-    }else if(kind==='breathing'){
-        for(let i=0;i<11;i++){
-            const h=7+25*Math.pow(Math.sin(Math.PI*i/10),2);
-            cv.roundRect(x+7*i,y-h/2,4,h,2,alpha(a,h/34+.05));
+const lamps = Studio.lamps;
+
+function icon(cv, kind, x, y, l) {
+    const a = l.upper.rgb, b = l.lower.rgb;
+    if (kind === 'solid') {
+        cv.roundRect(x, y - 8, 56, 5, 2.5, a);
+        cv.roundRect(x, y + 3, 56, 5, 2.5, b);
+    } else if (kind === 'breathing') {
+        for (let i = 0; i < 9; i++) {
+            const h = 6 + 20 * Math.pow(Math.sin(Math.PI * i / 8), 2);
+            cv.roundRect(x + 6 * i, y - h / 2, 3.5, h, 2, alpha(a, h / 28 + .08));
         }
-    }else if(kind==='wave'){
-        const points=[];
-        for(let i=0;i<=24;i++) points.push([x+i*3,y+10*Math.sin(i*Math.PI/12)]);
-        cv.polyline(points,9,alpha(a,.2));
-        cv.polyline(points.slice(0,13),4,a);
-        cv.polyline(points.slice(12),4,b);
-    }else{
-        const ramp=kind==='fade'?[S.hex(a),S.hex(b)]:['#ff4353','#ffad25','#e8fa51','#16ea83','#22ceff','#575bff','#db4cff'];
-        cv.rampRect(x,y-7,74,14,7,ramp);
+    } else if (kind === 'wave') {
+        const points = [];
+        for (let i = 0; i <= 18; i++) points.push([x + i * 3, y + 8 * Math.sin(i * Math.PI / 9)]);
+        cv.polyline(points, 7, alpha(a, .2));
+        cv.polyline(points.slice(0, 10), 3.5, a);
+        cv.polyline(points.slice(9), 3.5, b);
+    } else {
+        const ramp = kind === 'fade' ? [S.hex(a), S.hex(b)] : ['#ff4353', '#ffad25', '#e8fa51', '#16ea83', '#22ceff', '#575bff', '#db4cff'];
+        cv.rampRect(x, y - 6, 56, 12, 6, ramp);
     }
 }
-function draw(cv,t,v){
-    const {target,keycap}=Studio.keys(cv,t.sel);
-    const button=(key,x,y,w,title,fn,active)=>{
-        keycap(key,x,y,w,60,fn,active);
-        cv.text(title,x+w/2,y+39,24,fn?text:'#8792a0',mid);
-    };
-    const l=v.look, model=v.model && !v.alerts;
-    const alert=v.test, lit=v.lit;
-    const showCar=Colour.canShowCar(v.rhd);
-    cv.roundRect(0,36,1600,484,0,'#000000');
-    if(model){
-        v.drawModel();
-        cv.text('3D-схема',509,138,31,text,label);
-        cv.text('Проведите пальцем',509,179,22,dim,label);
-        cv.text('по модели, чтобы',509,207,22,dim,label);
-        cv.text('повернуть её',509,235,22,dim,label);
-        button('fx-reset',509,273,261,'Сбросить ракурс',v.reset);
-    }else{
-        let car={look:l,rhd:v.rhd,decorLower:v.decorLower};
-        if(!v.alerts) car.lamp=lamps(l,v.lights,v.ms,v.decorLower);
-        if(alert==='turnGlow' || alert==='doorRed'){
-            const side=alert==='doorRed' && v.rhd?1:-1;
-            car.flash=lit?side:0;
-            car.dark=lit?0:side;
-            car.front=alert==='doorRed'||v.front;
-            car.rgb=alert==='doorRed'?red:v.turnRgb;
-        }else if(alert==='hazardRed'){
-            const pulse={rgb:red,bright:lit?100:15};
-            if(v.front){
-                car.lamp=id=>id==='fr'||id==='fl'?pulse:id.indexOf('floor-')===0 || (id==='dash' && v.decorLower)?l.lower:l.upper;
-            }else car.look={upper:pulse,lower:pulse};
-        }
-        if(showCar){
-            Studio.touring(cv,car);
-            cv.text('G32',30,83,32,text,label);
-            cv.text('LIGHT',101,83,32,dim,label);
-        }else{
-            // The fixed illustration is LHD only. Use the existing rotatable
-            // model for RHD and draw the alert on the corresponding door lines.
-            v.drawModel(x=>{
-                const front=x.y<.5, line=/ door (line|top)$/i.test(x.name||'');
-                const driver=/^driver /i.test(x.name||'');
-                if(alert==='hazardRed' && (!v.front || (line && front))) return {rgb:red,bright:lit?100:15};
-                if(line && ((alert==='doorRed' && front && driver) ||
-                    (alert==='turnGlow' && (!v.front || front) && driver!==v.rhd))){
-                    return {rgb:car.rgb,bright:lit?100:0};
-                }
-                return l[S.partOf(x)];
-            });
-        }
-    }
-    const title=v.alerts?(alert?'Проверка на экране':'Предупреждения'):
-        (v.profile?v.profile+'   /   ':v.draft?'Просмотр   /   ':'')+(names[l.kind]||names.solid)[0];
-    cv.text(title,784,80,23,v.profile?t.sel:text,right);
-    if(v.notice){
-        cv.roundRect(18,385,772,50,5,'#0c1118');
-        cv.text(v.notice,404,417,20,v.warn?t.warn:dim,mid);
-    }
-    cv.card(813,41,777,388,0,[[0,'#141a21'],[1,'#070a0e']]);
-    if(v.alerts){
-        const modes=[
-            ['turnGlow','Поворотники',v.front?'Передняя дверь со стороны поворота':'Обе двери со стороны поворота'],
-            ['doorRed','Открытая дверь','Красная вспышка на открытой двери'],
-            ['hazardRed','Аварийная сигнализация',v.front?'Красный пульс на передних дверях':'Красный пульс по всему салону']
-        ];
-        modes.forEach(([key,name,detail],i)=>{
-            const y=49+i*124, on=v.flags[key],active=alert===key;
-            if(i) cv.line(829,y-3,1574,y-3,1,seam);
-            const rgb=i?red:v.turnRgb;
-            cv.circle(863,y+58,24,alpha(rgb,.19));
-            cv.circle(863,y+58,17,rgb);
-            cv.text(name,906,y+52,28,text,label);
-            cv.text(detail,906,y+84,21,dim,label);
-            button('test-'+key,1300,y+29,158,active?'Стоп':'Проверка',()=>v.tryAlert(key),active);
-            cv.roundRect(1482,y+40,76,38,19,on?t.sel:'#444c56');
-            cv.circle(on?1539:1501,y+59,15,text);
-            target('tog-'+key,1468,y+12,107,96,()=>v.toggle(key));
+
+function draw(cv, t, v) {
+    const l = v.look;
+    const alert = v.test;
+    const upHex = S.hex(l.upper.rgb), loHex = S.hex(l.lower.rgb);
+    Studio.backdrop(cv, { accent: t.sel, heroGlow: upHex, glowX: 380, glowY: 255, glowSize: 740, glowAlpha: 0.14, fiber: ['#0c40a8', upHex, loHex] });
+
+    // Left Hero: Real 3D Luxury Cabin render (or rotatable 3D scheme if user toggled)
+    const illustration = Colour.canShowCar(v.rhd);
+    const hazard = alert === 'hazardRed';
+    const door = alert === 'doorRed';
+    const side = door ? (v.rhd ? 1 : -1) : -1;
+    const scene = l;
+    const flashing = door || alert === 'turnGlow' || hazard;
+    const frontOnly = door || (!hazard && v.front);
+    const flashSide = hazard ? 'both' : side;
+    if (v.model && !v.alerts || !illustration) {
+        v.drawModel(light => {
+            const normal = S.lightAt(scene, light, v.ms);
+            if (!flashing || !/ door (line|top)$/i.test(light.name || '')) return normal;
+            const doorSide = /^driver /i.test(light.name) !== !!v.rhd ? -1 : 1;
+            if ((flashSide !== 'both' && flashSide !== doorSide) || (frontOnly && light.y >= .5)) return normal;
+            return { rgb: door || hazard ? red : v.turnRgb, bright: v.lit ? 100 : 0 };
         });
-        cv.text('Проверка действует только на экране',402,484,23,dim,mid);
-        button('turn-colour',819,446,371,'Цвет и двери поворотника',v.turns);
-        button('fx-back',1200,446,379,'К эффектам',v.back,true);
+        if (!v.alerts) Studio.rotary(cv, 'fx-reset', 508, 386, 186, 42, 'Сбросить ракурс', v.reset, false, t.sel);
+    } else {
+        Studio.cabinHero(cv, 22, 60, 700, 390, {
+            night: t.cabinNight,
+            upper: scene.upper, lower: scene.lower, scene, ms: v.ms, lights: v.lights, decorLower: v.decorLower,
+            flashSide: flashing && v.lit ? flashSide : 0,
+            darkSide: flashing && !v.lit ? flashSide : 0,
+            flashRgb: door || hazard ? red : v.turnRgb,
+            warningBoth: door && v.blinkBoth, frontOnly
+        });
+    }
+    Studio.rotary(cv, 'fx-colour', 46, 444, 200, 48, 'Цвета зон', v.colour, false, upHex);
+    if (!v.profile) Studio.rotary(cv, 'car2', 260, 444, 210, 48, 'Штатный цвет', v.stock, !v.on && !v.draft, t.sel);
+    if (illustration && !v.alerts) {
+        Studio.rotary(cv, 'fx-view', 506, 444, 180, 48, v.model ? 'Вид G32' : '3D-схема', v.toggleView, v.model, t.sel);
+    }
+
+    // Right Wing Header (status integrated cleanly without overlapping 3D cabin)
+    const rx = 766, rw = 786;
+    const activeTitle = (names[l.kind] || names.solid)[0];
+    const rightStatus = v.alerts ? (alert ? 'Тест на экране' : 'Предупреждения') : v.notice || activeTitle;
+    Studio.fitLabel(cv, rightStatus, rx + rw, 86, 342, 15, v.warn && !v.alerts ? t.warn : dim, right);
+    Studio.hairline(cv, rx, 102, rw, true);
+
+    if (v.alerts) {
+        const modes = [
+            ['turnGlow', 'Поворотники', v.front ? 'Передняя дверь со стороны поворота' : 'Обе двери со стороны поворота'],
+            ['doorRed', 'Открытая дверь', 'Красная вспышка на открытой двери'],
+            ['hazardRed', 'Красная аварийка', 'Верхние полосы всех четырёх дверей']
+        ];
+        modes.forEach(([key, name, detail], i) => {
+            const y = 122 + i * 98, on = v.flags[key], act = alert === key;
+            const c = i ? '#ff4558' : '#ff9d2e';
+            cv.fillRect(rx, y + 6, 3, 72, on ? c : alpha('#8bd4ff', 0.2));
+            cv.line(rx, y + 86, rx + rw, y + 86, 1, seam);
+            Studio.orb(cv, rx + 34, y + 42, 14, i ? red : v.turnRgb, on);
+            cv.text(name, rx + 68, y + 38, 24, text, label);
+            cv.text(detail, rx + 68, y + 66, 17, dim, label);
+            Studio.rotary(cv, 'test-' + key, rx + 496, y + 20, 156, 44, act ? 'Стоп' : 'Проверка', () => v.tryAlert(key), act, c);
+            Studio.togglePill(cv, rx + 690, y + 42, on, c);
+            if (cv.own) cv.target(rx + 670, y + 8, 114, 70, () => v.toggle(key), 'tog-' + key, 4);
+        });
+        Studio.rotary(cv, 'turn-colour', rx, 444, 370, 48, 'Цвет и двери поворотника', v.turns, false, '#ff9d2e');
+        Studio.rotary(cv, 'fx-back', rx + 390, 444, 396, 48, 'К эффектам', v.back, true, t.sel);
         return;
     }
-    S.KINDS.forEach((kind,i)=>{
-        const y=45+i*62, active=kind===l.kind && (v.on||v.draft);
-        if(active){
-            cv.card(820,y,762,60,3,[[0,'#343c47'],[1,'#1c232d']]);
-            cv.roundRect(820,y+2,4,56,2,t.sel);
+
+    // 2-Column Borderless Blade Grid (matches 06-light-04-fx.png)
+    const items = S.KINDS.map((k, idx) => ({
+        key: 'k-' + k,
+        num: '0' + (idx + 1),
+        title: names[k][0],
+        sub: names[k][1],
+        active: k === l.kind && (v.on || v.draft),
+        fn: () => v.choose(k),
+        kind: k
+    }));
+    items.push({
+        key: 'fx-alerts',
+        num: '06',
+        title: 'Предупреждения',
+        sub: 'Двери · Поворотники · Аварийка',
+        active: false,
+        fn: v.open,
+        kind: null
+    });
+
+    const colW = 380, rowH = 82, gapX = 26, gapY = 12;
+    items.forEach((it, i) => {
+        const col = i % 2, row = Math.floor(i / 2);
+        const x = rx + col * (colW + gapX), y = 120 + row * (rowH + gapY);
+        if (it.active) {
+            cv.gradientRect(x, y, colW, rowH, [[0, alpha(t.sel, 0.22)], [1, alpha(t.sel, 0.02)]]);
+            cv.fillRect(x, y, 3.5, rowH, t.sel);
+        } else {
+            cv.fillRect(x, y, 2, rowH, alpha('#8bd4ff', 0.20));
         }
-        if(i) cv.line(827,y-1,1576,y-1,1,seam);
-        icon(cv,kind,850,y+30,l);
-        cv.text(names[kind][0],951,y+39,26,text,label);
-        cv.text(names[kind][1],1182,y+38,21,dim,label);
-        if(active) cv.polyline([[1530,y+30],[1539,y+39],[1556,y+20]],3,text);
-        target('k-'+kind,820,y,762,60,()=>v.choose(kind));
+        cv.line(x, y + rowH, x + colW, y + rowH, 1, alpha('#8bd4ff', 0.09));
+        cv.text(it.num + ' · ' + it.title, x + 18, y + 36, 21, it.active ? text : '#d6e3f2', label);
+        cv.text(it.sub, x + 18, y + 63, 15, it.active ? '#8bd4ff' : dim, label);
+        if (it.kind) icon(cv, it.kind, x + colW - 72, y + 40, l);
+        if (cv.own && it.fn) cv.target(x, y, colW, rowH, it.fn, it.key, 4);
     });
-    cv.line(827,355,1576,355,1,seam);
-    cv.text('Скорость',845,400,24,dim,label);
-    ['Медленно','Обычно','Быстро'].forEach((name,i)=>{
-        const x=995+i*195, selected=(l.speed||2)===i+1;
-        keycap('sp-'+(i+1),x,365,186,55,()=>v.speed(i+1),selected);
-        cv.text(name,x+93,401,23,text,mid);
+
+    // Speed selector + Apply/Cancel rotary bar
+    cv.text('СКОРОСТЬ', rx, 418, 15, '#7d96b6', label);
+    ['Медленно', 'Обычно', 'Быстро'].forEach((name, i) => {
+        const sx = rx + 114 + i * 150;
+        Studio.rotary(cv, 'sp-' + (i + 1), sx, 396, 138, 36, name, () => v.speed(i + 1), (l.speed || 2) === i + 1, t.sel);
     });
-    if(showCar) button('fx-view',24,446,219,model?'Вид G32':'3D-схема',v.toggleView);
-    keycap('fx-colour',253,446,248,60,v.colour);
-    cv.circle(289,476,13,l.upper.rgb);cv.circle(311,476,13,l.lower.rgb);
-    cv.text('Цвета зон',397,485,24,text,mid);
-    if(!v.profile){
-        button('car2',511,446,269,'Штатный цвет',v.stock,!v.on && !v.draft);
-        button('fx-alerts',819,446,311,'Предупреждения',v.open);
-    }else cv.text('Профиль '+v.profile,972,484,24,t.sel,mid);
-    button('fx-cancel',1140,446,190,'Отмена',v.draft?v.cancel:null);
-    button(v.profile?'done':'fx-apply',1340,446,239,v.profile?'Готово':'Применить',v.draft || v.profile?v.apply:null,!!v.draft);
+    Studio.rotary(cv, 'fx-cancel', rx + 382, 444, 188, 48, 'Отмена', v.draft ? v.cancel : null, false, t.sel);
+    Studio.rotary(cv, v.profile ? 'done' : 'fx-apply', rx + 584, 444, 202, 48, v.profile ? 'Готово' : 'Применить', v.draft || v.profile ? v.apply : null, !!v.draft, t.sel);
 }
-module.exports={draw,lamps,icon,names};
+
+module.exports = { draw, lamps, icon, names };

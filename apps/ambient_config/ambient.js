@@ -187,7 +187,7 @@ class Ambient extends EventEmitter {
     /* The colour the driving mode asks for, or the driver's own back; nothing while not following, or while any colour
      * is possible (slotsOff: the driving modes have looks of their own then, main.js). */
     follow() {
-        if (this.slotsOff || !this.settings.get('follow') || !this._mode) return;
+        if (this.settings.get('factoryOnly') || this.slotsOff || !this.settings.get('follow') || !this._mode) return;
         const n = Number(this.settings.get(this._mode)) || 0;
         if (n >= 1 && n <= SLOTS) this._write(n, 'mode');
         else if (this.settings.get('restore') !== false && this._ours !== null && this._own !== null) this._write(this._own, 'own');
@@ -199,6 +199,12 @@ class Ambient extends EventEmitter {
         this._own = n;
         this._ours = null;
         this._write(n, 'hand');
+    }
+
+    cancelPending() {
+        clearTimeout(this._timer);
+        this._timer = null;
+        this._want = null;
     }
 
     _write(n, why) {

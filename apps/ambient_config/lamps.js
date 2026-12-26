@@ -82,8 +82,8 @@ class Lamps extends Strobe {
                         end = blocked ? ['Sequence stopped: ' + blocked, 'warn'] : ['Sequence stopped', 'dim'];
                         break;
                     }
-                    const res = await this._fn(name, ticks);
                     used[name] = true;
+                    const res = await this._fn(name, ticks);
                     if (res !== true) { end = ['Sequence stopped: refused (' + res + ')', 'warn']; break; }
                 }
                 if (end) break;
@@ -95,8 +95,8 @@ class Lamps extends Strobe {
             }
             if (!end) end = [this._stop ? 'Sequence stopped' : 'Sequence done', 'dim'];
         } finally {
-            for (const name of Object.keys(used)) await this._fn(name, 0);
-            await this._ask(0x40, 0x10, [0x01]);
+            const release = Object.keys(used).map(name => [name, () => this._fn(name, 0)]);
+            end = await this._restore(end, release.concat(this._defaultSessions([0x40])));
             this.running = null; this.beat = null;
             if (beats > 0 || Object.keys(used).length) this._rest(t0);
             if (!end) end = ['Sequence stopped', 'warn'];
@@ -116,7 +116,8 @@ class Lamps extends Strobe {
         this.kind = this.headKind; this.sides = this.headSides;
         this.running = 'stealth'; this._stop = false; this._say('Stealth starting...');
         const t0 = this.now(), before = {};
-        let end = null, dark = false;
+        const attempted = [];
+        let end = null;
         try {
             if (!(await this._sessions(0x03))) { end = ['Stealth: the headlights refused the diagnostic session', 'warn']; return; }
             for (const a of this.sides) {
@@ -124,10 +125,15 @@ class Lamps extends Strobe {
                 if (!before[a]) { end = ['Stealth: no channel reading from the headlight ' + a.toString(16).toUpperCase(), 'warn']; return; }
             }
             for (const a of this.sides) {
+                const blocked = this.allowed('stealth');
+                if (this._stop || blocked) {
+                    end = [blocked ? 'Stealth stopped: ' + blocked : 'Stealth stopped', blocked ? 'warn' : 'dim'];
+                    return;
+                }
+                attempted.push(a);
                 const r = await this._setChannels(a, before[a].map(() => ({ cur: 0, pwm: 0 })));
                 if (r !== true) { end = ['Stealth stopped: refused (' + r + ')', 'warn']; return; }
             }
-            dark = true;
             this._say('Stealth on: headlights dark');
             const t = { keep: this.now() };
             while (!this._stop) {
@@ -138,9 +144,12 @@ class Lamps extends Strobe {
                 await this.sleep(STEP_MS);
             }
             if (!end) end = ['Stealth stopped', 'dim'];
+        } catch (e) {
+            end = ['Stealth stopped: ' + String(e && e.message || e), 'warn'];
         } finally {
-            if (dark) for (const a of this.sides) if (before[a]) await this._setChannels(a, before[a]);
-            await this._sessions(0x01);
+            const release = attempted.map(a =>
+                ['фара ' + a.toString(16).toUpperCase(), () => this._setChannels(a, before[a])]);
+            end = await this._restore(end, release.concat(this._defaultSessions(this.sides)));
             this.running = null;
             this.kind = keep.kind; this.sides = keep.sides;
             this.log.info('lamps: ' + (end ? end[0] : 'stealth ended'));

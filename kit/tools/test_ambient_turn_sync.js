@@ -76,9 +76,9 @@ check(b.at(0).bright === 100 && b.at(3).bright === 100, 'hazards both sides');
 b.advance(280); b.lamp(0);
 check(b.at(0).bright === 0 && b.at(3).bright === 0, 'hazards off together');
 b.prefs.hazardRed = true; b.control.signals();
-check(b.at(5).rgb.join() === '255,0,0' && b.at(5).bright === 15, 'red hazard mode retained');
+check(!b.at(5) && b.at(0).bright === 0, 'red hazard dark pause, dashboard untouched');
 b.advance(380); b.lamp(3);
-check(b.at(5).bright === 100, 'red pulse aligned');
+check(!b.at(5) && b.at(0).bright===100 && b.at(0).rgb.join()==='255,0,0','red pulse aligned');
 b.control.away(true); b.lamp(3); b.direction(7); b.control.away(false);
 check(!b.at(0) && b.idle(), 'sleep clears timers and stale signal');
 
@@ -226,7 +226,7 @@ for (const sync of [true, false]) {
     r.direction(8);
     expectDoors(r, [12], 'G11 right front only');
     r.direction(1);
-    expectDoors(r, [5, 12], 'hazards on both front doors');
+    expectDoors(r, [5, 9, 12, 16], 'hazards ignore front-only preference');
     r.prefs.turnFrontOnly = false; r.control.signals();
     expectDoors(r, [5, 9, 12, 16], 'both rows during hazards');
     r.direction(7);
@@ -236,14 +236,16 @@ for (const sync of [true, false]) {
     r.prefs.drive = 'rhd'; r.prefs.turnFrontOnly = true; r.control.signals();
     expectDoors(r, [5], 'RHD right turn uses driver front');
     r.prefs.blinkBoth = true; r.control.signals();
-    expectDoors(r, [5, 7], 'second strip does not enable rear doors');
-    r.prefs.hazardRed = true; r.direction(1);
-    expectDoors(r, [5, 7, 12], 'front-only red hazard');
+    expectDoors(r, [5], 'old two-strip setting does not affect a turn');
+    r.direction(1);
+    expectDoors(r, [5, 9, 12, 16], 'ordinary hazards exclude second strips');
+    r.prefs.hazardRed = true; r.control.signals();
+    expectDoors(r, [5, 9, 12, 16], 'red hazards ignore front-only and second strip');
     check(r.at(0).rgb.join() === '255,0,0', 'red hazard colour');
     r.prefs.turnFrontOnly = false; r.control.signals();
-    expectDoors(r, [5, 7, 9, 12, 16, 19], 'original red cabin mode');
+    expectDoors(r, [5, 9, 12, 16], 'red hazards exclude the rest of the cabin');
     r.prefs.turnFrontOnly = true; r.control.signals();
-    expectDoors(r, [5, 7, 12], 'front-only switch during red hazard');
+    expectDoors(r, [5, 9, 12, 16], 'front-only switch during red hazard');
     r.direction(0);
     expectDoors(r, [], 'cancellation releases all selected doors');
 }
@@ -252,7 +254,7 @@ front.lights.lights = [5, 7, 9, 12, 16, 19, 25, 98, 99].map((id) => L.place(id))
 front.direction(7); front.lamp(1);
 expectDoors(front, [5], 'G05 front line only');
 front.prefs.blinkBoth = true; front.control.signals();
-expectDoors(front, [5, 98], 'G26 second front line only');
+expectDoors(front, [5], 'second strip is excluded even with saved blinkBoth');
 front.advance(275); front.lamp(0);
 front.prefs.turnFrontOnly = false; front.control.signals();
 check(front.at(2).bright === 0 && front.sync.fall === 275, 'switch keeps the current unlit phase');
@@ -266,7 +268,7 @@ front.control.doors([]);
 front.lights.lights = [9, 16, 19, 25].map((id) => L.place(id));
 expectDoors(front, [], 'missing front line never spills to the rear or dash');
 front.lights.lights = [7, 9, 19, 25].map((id) => L.place(id));
-expectDoors(front, [7], 'fallback is confined to the front door');
+expectDoors(front, [], 'no fallback to a door handle');
 front.control.stop();
 
 // A primary message applies to one gesture, not the entire wake session.
@@ -304,19 +306,223 @@ for (const name of ['IndicatorSteeringColumn','IndicatorSteeringColumnComplete']
     expectDoors(r,[],'missing upper on either row does not select bottom');
     r.control.stop();
 }
+// The same setting may already be true on a car upgraded to 3.0.0.
+for (const frontOnly of [true,false]) for (const synced of [true,false]) {
+    const x=rig({turnFrontOnly:frontOnly,turnSync:synced,blinkBoth:true});
+    const modules=[5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,25,26,98,99,100,101];
+    x.lights.lights=modules.map(id=>L.place(id,L.BDC_G11));
+    x.direction(7); expectDoors(x,frontOnly?[5]:[5,9],'strict left upper');
+    x.direction(8); expectDoors(x,frontOnly?[12]:[12,16],'strict right upper');
+    x.lights.lights=x.lights.lights.filter(l=>l.loc!==12 && l.loc!==16);
+    x.lights.lights.push(Object.assign(L.place(12,L.BDC_G11),{nad:0}));
+    expectDoors(x,[],'no upper module, no redirected flash');
+    x.control.stop();
+}
+// Match every real edge, even if the on time is not half the cycle.
+for(const right of [false,true]) {
+    const x=rig({blinkBoth:true}), index=right?3:0;
+    x.direction(right?8:7);
+    for(const [on,off] of [[392,308],[310,390],[250,450],[378,322],[300,400]]) {
+        x.lamp(right?2:1);
+        check(x.at(index).bright===100 && !x.at(1),'rise follows the lamp');
+        x.advance(on-1);
+        check(x.at(index).bright===100,'no early cutoff');
+        x.advance(1); x.lamp(0);
+        check(x.at(index).bright===0,'fall follows the lamp');
+        x.advance(off-1);
+        check(x.at(index).bright===0,'no predicted rise at zero shift');
+        x.advance(1);
+    }
+    check(x.sync.period===700 && x.sync.learned===700,'learn actual lamp period');
+    x.direction(0);x.advance(250);
+    x.body.IndicatorSteeringColumn(4);
+    check(x.sync.period===700,'last measured cycle used on stalk');
+    x.advance(2100);expectDoors(x,[],'three flashes only');
+}
+{
+    const x=rig();
+    x.direction(7); x.advance(190); x.lamp(2); x.lamp(3); x.lamp(0);
+    check(!x.sync.source && x.sync.rise===0,'ignore late opposite direction and hazard');
+    x.advance(140); check(!x.at(0).bright,'original phase preserved');
+    x.direction(8); x.lamp(2); x.advance(300);x.lamp(0);
+    x.advance(360);x.cds.statusIndicate(2);
+    check(x.sync.source==='CDS2' && x.at(3).bright===100,'backup picks up next edge');
+    x.advance(30);x.lamp(2);check(x.sync.source==='CDS2','no mirrored echo');
+    x.advance(270);x.cds.statusIndicate(0);check(x.at(3).bright===0,'backup falls');
+    x.advance(880);expectDoors(x,[],'lost source stops');
+    x.direction(7); x.lamp(1); x.advance(670);
+    check(x.at(0).bright===0,'single ON without OFF cannot repeat');
+    x.advance(500);expectDoors(x,[],'single ON expires');
+}
+{
+    const x=rig({turnPeriod:710,turnShift:-25});
+    x.body.IndicatorSteeringColumn(4); x.body.IndicatorSteeringColumn(0);
+    x.advance(684);check(!x.at(0).bright,'calibrated tap is dark before advance');
+    x.advance(1);check(x.at(0).bright===100,'calibrated second blink');
+    x.advance(710);check(x.at(0).bright===100,'calibrated third blink');
+    x.advance(710);expectDoors(x,[],'no fourth blink with negative shift');
+    x.prefs.turnPeriod=9999; x.body.IndicatorSteeringColumn(8);
+    check(x.sync.period===638,'invalid manual period ignored');
+    x.control.stop();
+}
+// A confirmed hazard direction drives the same four tops on either map.
+// Lighting-only flashes (lock, alarm) still cannot initiate a gesture.
+for(const map of [L.BDC_G11,undefined])for(const red of [true,false]){
+    const x=rig({turnFrontOnly:true,blinkBoth:true,turnGlow:!red,hazardRed:red,
+        turnSync:false,turnShift:200,turnPeriod:950,doorRed:true});
+    const ids=[1,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,25,98,99,100,101];
+    x.lights.lights=ids.map((n,i)=>Object.assign(L.place(n,map),{bus:0,nad:i+1}));
+    x.lamp(3);expectDoors(x,[],'lamp without hazard control ignored');
+    x.direction('WARNBLINKEN_MANUELL');
+    for(let i=0;i<10;i++){
+        x.lamp(3);
+        expectDoors(x,[5,9,12,16],'exactly four upper lights');
+        const tops=x.lights.lights.filter(l=>[5,9,12,16].includes(l.loc));
+        check(tops.every(l=>x.lights.at(l).bright===100 && x.lights.at(l).rgb.join()===(red?'255,0,0':'255,100,0')),'four on, saved turn shift ignored');
+        x.advance(180);x.lamp(2);check(tops.every(l=>x.lights.at(l).bright===100),'wrong side ignored');
+        x.advance(130);x.lamp(0);
+        check(tops.every(l=>x.lights.at(l).bright===0),'four off');
+        x.advance(390);
+    }
+    check(x.sync.hazardPeriod===700 && !x.sync.learned,'independent period for hazards');
+    x.direction(0);expectDoors(x,[],'factory colour after cancel');
+    x.lights.lights=x.lights.lights.filter(l=>![5,9,12].includes(l.loc));
+    x.body.StatusFunctionsIndicators2({controlIndicateDirection:8});
+    expectDoors(x,[16],'partial map does not redirect');
+    x.lights.lights.find(l=>l.loc===16).nad=0;
+    expectDoors(x,[],'no shared bus fallback');
+    x.control.stop();
+}
+for(const before of [true,false]){
+    const x=rig({turnGlow:false,hazardRed:true,doorRed:true,blinkBoth:true});
+    if(before)x.control.doors(['driver front']);
+    x.direction(1);x.lamp(3);
+    if(!before)x.control.doors(['driver front']);
+    const warning=x.lights._overs.get('doors');
+    x.lights._phase=true;x.advance(290);x.lamp(0);
+    check(x.at(0).bright===100 && x.at(2).bright===0,'door warning always wins');
+    x.direction(0);
+    check(warning===x.lights._overs.get('doors') && x.at(0).bright===100,'door warning survives cancellation');
+    x.control.stop();
+}
+// Arrival timestamps and light output are checked separately.
+{
+    const x=rig(),emit=x.body.StatusFunctionsIndicators2;
+    let now=0;
+    for(const delta of [0,646,652,644,651,648,645,650,647,649]){
+        if(delta)x.advance(delta-80);
+        now+=delta;
+        emit({activeFunctionIndicateDirection:7});
+        check(x.sync.rise===now && x.at(0).bright===100 && !x.at(1),'re-anchor on field 2');
+        x.advance(80);emit({activeFunctionIndicateDirection:7});
+        check(x.sync.rise===now && x.at(0).bright===100,'ignore 80 ms echo');
+    }
+    const r=x.sync.rhythm, times=x.sync.monitor.rows[1].arrivals;
+    check(r.stable && r.ms===648 && r.intervals.length===9 && r.rises===10,'stable rolling median');
+    check(r.echoes===10 && times.length===20 && times[1].time-times[0].time===80,'retain identical messages');
+    check(!x.sync.learned,'repeat is an estimate, never a measured lamp');
+    x.advance(260);check(x.at(0).bright===0,'repeat half phase');
+    x.advance(850);check(!x.at(0) && r.lost && x.sync.rhythm===r && x.idle(),'remember last series on timeout');
+    emit(8);check(x.sync.rhythm!==r && !x.sync.rhythm.ms,'side clears the detector');
+    x.control.stop();
+}
+for(const delta of [50,80,100,150,200,300,400]){
+    const x=rig();
+    for(let i=0;i<220;i++){x.direction(7);x.advance(delta);}
+    check(!x.sync.source && !x.sync.rhythm.ms,'no sub-sampling a '+delta+' ms flood');
+    check(x.sync.monitor.rows[0].arrivals.length===192,'bounded trace');
+    x.control.stop();
+}
+{
+    const x=rig();
+    x.direction(7);x.advance(650);x.body.StatusFunctionsIndicators2(7);
+    check(!x.sync.source,'different fields cannot form a pair');
+    x.advance(80);x.body.StatusFunctionsIndicators2(9);
+    check(!x.sync.source,'tap to hold is a new status');
+    x.control.stop();
+}
+{
+    const x=rig();
+    x.direction(7);x.lamp(1);
+    for(let i=0;i<10;i++){x.advance(100);x.lamp(1);}
+    check(!x.sync.periodKnown && !x.at(0).bright && x.sync.count===1,'steady notification is not a pulse');
+    x.advance(130);check(x.idle() && !x.at(0),'steady input expires');
+}
+for(const origin of ['event','read']){
+    const x=rig({turnPeriod:800});
+    x.direction(8);
+    const flag=f=>x.sync.lamp({statusIndicateDirection:2,statusIndicateDirectionStop:f},'Indicators',origin==='read');
+    for(let i=0;i<10;i++){
+        flag(i?1:2);
+        check(x.at(3).bright===100 && !x.at(0),'marker drives correct side');
+        x.advance(80);flag(0);
+        check(x.at(3).bright===100,'end of marker is not an OFF');
+        x.advance(350);check(!x.at(3).bright,'marker-only input uses estimated width');
+        x.advance(210);
+    }
+    check(x.sync.rhythm.stable && x.sync.rhythm.ms===640 && x.sync.rhythm.falls===0,'marker period overrides fallback');
+    check(x.sync.fromRead===(origin==='read'),'identify mark source');
+    x.direction(0);check(x.idle() && !x.at(3),'immediate cancel');
+}
+{
+    const x=rig();
+    x.direction(7);x.lamp(1);x.advance(650);x.direction(7);
+    check(x.sync.source==='repeat','an isolated ON cannot starve the direction stream');
+    x.lamp(0);x.advance(650);x.lamp(1);x.advance(310);x.lamp(0);
+    check(x.sync.source==='Indicators' && x.sync.rhythm.falls===1,'paired lamp recovery');
+    for(const dt of [649,650,651,650,900,650]){
+        x.advance(dt-310);x.lamp(1);
+        check(x.sync.rise===x.sync.clock.now(),'phase follows current edge');
+        if(dt===900)check(!x.sync.rhythm.stable && x.sync.period===650,'late edge does not rewrite period');
+        x.advance(310);x.lamp(0);
+    }
+    check(x.sync.rhythm.stable && x.sync.learned===650,'recover after late edge');
+    x.control.stop();
+}
 async function slow() {
     const queue = [], writes = [];
     const diag = { physical: (addr, sid, bytes) => new Promise((resolve) => {
         writes.push(bytes); queue.push((fail) => resolve(fail ? null : [0x6e, bytes[0], bytes[1]]));
     }) };
     const finish = async (fail) => { queue.shift()(fail); await Promise.resolve(); };
+    // The writer is serial. Check actual queued addresses and timestamps,
+    // including the dark halves and a delayed reply on the front door.
+    for(const frontOnly of [false,true]) {
+        const x=rig({turnFrontOnly:frontOnly,blinkBoth:true},diag);
+        const zero=writes.length;
+        x.direction(7);
+        for(let i=0;i<20;i++) {
+            const on=i%2===0, duration=on?310:390;
+            const start=x.sync.clock.now();
+            x.lamp(on?1:0);
+            const first=writes[writes.length-1];
+            check(queue.length===1 && first[2]===1 && first[4]===(on?100:0) &&
+                x.sync.clock.now()===start,'front request ready on edge '+i);
+            x.advance(80);await finish();
+            if(!frontOnly) {
+                const rear=writes[writes.length-1];
+                check(queue.length===1 && rear[2]===3 && rear[4]===first[4] &&
+                    x.sync.clock.now()===start+80,'rear follows the front reply '+i);
+                await finish();
+            }
+            x.advance(duration-80);
+            check(!queue.length,'no extra transition before next edge '+i);
+        }
+        check(writes.length-zero===(frontOnly?20:40),'all phases on selected doors');
+        x.direction(0);
+        while(queue.length)await finish();
+        x.lights.stop();
+        console.log('Lamp simulation: 10 cycles, 310/390 ms, front request +0 ms, rear '+
+            (frontOnly?'disabled':'+80 ms (simulated front reply)'));
+    }
+    const base=writes.length;
     const g = rig({}, diag);
     g.direction(7); g.lamp(1); g.advance(250); g.lamp(0);
-    check(queue.length === 1 && writes[0][2] === 1, 'single writer starts with the front strip');
+    check(queue.length === 1 && writes[base][2] === 1, 'single writer starts with the front strip');
     await finish();
-    check(writes[1][2] === 1 && writes[1][4] === 0, 'discard stale rear write when phase changes during request');
+    check(writes[base+1][2] === 1 && writes[base+1][4] === 0, 'discard stale rear write when phase changes during request');
     g.direction(0); await finish();
-    check(writes[2][3] === 0, 'release scheduled');
+    check(writes[base+2][3] === 0, 'release scheduled');
     await finish(); g.lights.stop();
     const h = rig({}, diag);
     h.direction(7); h.direction(0); await finish();
@@ -344,67 +550,80 @@ async function slow() {
         check(!queue.length && !x.lights._last.size, 'paired lights released');
         x.lights.stop();
     };
-    const p = rig(pair,diag);
-    p.control.turn('left',true); strip(1,100);
-    p.control.turn('left',false); await finish(); strip(2,100);
+    // Exercise the writer's legacy mate handling in isolation. Real signals
+    // never select two strips now. Only this fixture injects a door pair.
+    const pairRig = () => {
+        const x=rig(pair,diag);
+        const overlay=x.lights.overlay.bind(x.lights);
+        x.lights.overlay=(key,pick,at,synced,individual,hazard)=>{
+            if(key==='turn' && pick && hazard)
+                return overlay(key,l=>l.nad===1 || l.nad===2,at,synced,true,false);
+            return overlay(key,pick,at,synced,individual,hazard);
+        };
+        return x;
+    };
+    const p = pairRig();
+    p.control.turn('both',true); strip(1,100);
+    p.control.turn('both',false); await finish(); strip(2,100);
     await finish(); strip(1,0);
-    p.control.turn('left',true); await finish(); strip(2,0);
+    p.control.turn('both',true); await finish(); strip(2,0);
     await finish(); strip(1,100);
     p.control.turn(null); await finish();
     check(last()[3]===0,'cancel while first strip in flight discards mate');
     await stop(p);
-    const q = rig(pair,diag);
-    q.control.turn('left',true);
-    q.control.turn('left',false); q.control.turn('left',true);
+    const q = pairRig();
+    q.control.turn('both',true);
+    q.control.turn('both',false); q.control.turn('both',true);
     await finish(); strip(2,100);
     await finish(); check(!queue.length,'no backlog of obsolete phases');
-    q.control.turn('left',false); q.control.turn('right',true);
+    q.control.turn('both',false);
+    q.control.turn('right',true);
     await finish(); check(last()[3]===0,'change side releases old strip');
     await finish(); await finish(); strip(4,100);
     await stop(q);
-    const d = rig(pair,diag);
-    d.control.turn('left',true);
+    const d = pairRig();
+    d.control.turn('both',true);
     d.lights.carOwn('warning',l=>l.nad===2);
-    d.control.turn('left',false); await finish(); strip(1,0);
+    d.control.turn('both',false); await finish(); strip(1,0);
     await stop(d);
-    const e = rig(pair,diag);
-    e.control.turn('left',true); e.prefs.blinkBoth=false; e.control.signals();
+    const e = pairRig();
+    e.control.turn('both',true); e.control.turn('left',true);
     await finish(); check(!queue.length,'changing to one strip cancels the second');
     await stop(e);
-    const f = rig(pair,diag);
-    f.control.turn('left',true); f.control.turn('left',false);
+    const f = pairRig();
+    f.control.turn('both',true); f.control.turn('both',false);
     await finish(true);
     strip(1,0); await finish(); strip(2,0);
     await stop(f);
-    const held = rig(pair,diag);
-    held.control.turn('left',true);
+    const held = pairRig();
+    held.control.turn('both',true);
     const idle = held.lights.hold('test',true);
-    held.control.turn('left',false); await finish(); await idle;
+    held.control.turn('both',false); await finish(); await idle;
     check(!queue.length,'no deferred write while gateway is held');
     await held.lights.hold('test',false); strip(1,0);
     await stop(held);
     for (const skip of [false,true]) {
-        const x=rig(pair,diag);
+        const x=pairRig();
         if (skip) x.lights._last.set(x.lights.lights[1],{rgb:x.prefs.turnRgb,bright:100,hold:5,at:0});
-        x.control.turn('left',true);
+        x.control.turn('both',true);
         const cmd=x.lights.command([1,2]);
         await finish();
         if (!skip) { strip(2,100); await finish(); }
         check(last().length===2,'queued command resumes immediately after pair');
         await finish(); await cmd; await stop(x);
     }
-    const scene=rig(pair,diag);
+    const scene=pairRig();
     scene.lights.scene={kind:'solid',upper:{rgb:[10,25,55],bright:90},lower:{rgb:[40,50,70],bright:60}};
-    scene.control.turn('left',true); strip(1,100);
-    scene.control.turn('left',false); await finish(); strip(2,100);
+    scene.control.turn('both',true); strip(1,100);
+    scene.control.turn('both',false); await finish(); strip(2,100);
     scene.control.turn(null); await finish();
     for(let i=0;i<8 && queue.length;i++) await finish();
     check(!queue.length && scene.lights._last.get(scene.lights.lights[0]).bright===90 &&
         scene.lights._last.get(scene.lights.lights[1]).bright===60,'separate zone brightness restored');
     scene.lights.stop();
     for (const delay of [80,200,350]) {
-        const x = rig(pair,diag), start = writes.length;
-        x.body.IndicatorSteeringColumn(8);
+        const x = pairRig(), start = writes.length;
+        x.direction(1);
         for(let i=0;i<20;i++){
             let waited=0;
             while(!queue.length && waited++<640) x.advance(1);
@@ -419,15 +638,75 @@ async function slow() {
         check(writes.slice(start).some(w=>w[4]===0),'both states reached');
         await stop(x);
     }
+    // Real hazard writer, interleaved addresses on two buses. Simulate a
+    // serial reply deadline independent of the vehicle's phase transitions.
+    for(const delay of [20,80,200,350]){
+        const x=rig({turnFrontOnly:true,blinkBoth:true,hazardRed:true,turnGlow:false},diag);
+        x.lights.lights=[7,9,19,5,10,16,12,14,17].map((id,i)=>Object.assign(L.place(id,L.BDC_G11),{bus:i%2,nad:i+1}));
+        const start=writes.length, target=[2,4,6,7], pulses=[], hit=new Set();
+        let reply=null;
+        const now=()=>x.sync.clock.now();
+        const sent=()=>{
+            if(!queue.length)return;
+            check(queue.length===1 && target.includes(last()[2]),'hazard writes one upper address only');
+            check(last()[4]===(x.control._turnPhase?100:0),'latest phase wins at dispatch');
+            if(last()[4]===100)hit.add(last()[2]);
+            pulses.push({at:now(),nad:last()[2],on:last()[4]===100});
+            reply=now()+delay;
+        };
+        x.direction(1);
+        for(let i=0;i<20;i++){
+            const bright=i%2===0;
+            x.lamp(bright?3:0);
+            if(reply===null)sent();
+            const end=now()+(bright?310:390);
+            while(reply!==null && reply<end){
+                x.advance(reply-now());
+                reply=null;await finish();sent();
+            }
+            x.advance(end-now());
+        }
+        check(hit.size===4,'no door starved at '+delay);
+        if(delay<=80){
+            check(pulses.length===80,'all 20 phases reached all four doors');
+            for(let i=0;i<20;i++){
+                const frame=pulses.slice(4*i,4*i+4);
+                const edge=Math.floor(i/2)*700+(i%2?310:0);
+                check(new Set(frame.map(p=>p.nad)).size===4 && frame.every(p=>p.on===(i%2===0)),'complete phase');
+                check(frame[3].at-edge<=3*delay+10,'serial delay bounded');
+            }
+        }
+        console.log('Hazards: reply '+delay+' ms, '+pulses.length+'/80 phase writes, first ON offsets '+pulses.filter(p=>p.at<310).map(p=>p.at).join('/')+' ms');
+        x.direction(0);
+        await stop(x);
+        check(writes.slice(start).every(w=>target.includes(w[2])),'address-only cancellation');
+    }
     // Interleaved discovery order across two buses and two doors. No dashboard broadcasts.
     for (const synced of [true,false]) {
         const x = rig({blinkBoth:true,turnSync:synced},diag);
         x.lights.lights=[7,9,19,5,10,20].map((id,i)=>Object.assign(L.place(id,L.BDC_G11),{bus:i<3?0:1,nad:i+1}));
-        x.control.turn('left',synced?true:undefined);
-        strip(4,100); await finish(); strip(1,100);
-        await finish(); strip(2,100); await finish(); strip(5,100);
+        x.control.turn('both',synced?true:undefined);
+        strip(4,100); await finish(); strip(2,100);
         await stop(x);
     }
+    // Only the two top strips were discovered. NAD 0 would still reach
+    // the undiscovered bottom, including during cancellation.
+    for (const keep of [false,true]) {
+        const x=rig({blinkBoth:true},diag), start=writes.length;
+        x.lights.keepColour=keep;
+        x.lights.lights=x.lights.lights.filter(l=>l.loc===5 || l.loc===9);
+        for (const on of [true,false]) {
+            x.control.turn('left',on);
+            strip(1,on?100:0); await finish(); strip(3,on?100:0); await finish();
+        }
+        await stop(x);
+        check(writes.slice(start).every(w=>w[2]===1 || w[2]===3),'no broadcast during isolated turn or release');
+    }
+    const change=rig(pair,diag);
+    change.control.turn('both',true); strip(1,100);
+    change.control.turn('left',true); await finish();
+    check(!queue.length,'hazard to turn cancels other three pending doors');
+    await stop(change);
     // Keep an active turn ahead of a changing profile. No real lights or timers.
     const look=(u,l)=>({kind:'solid',upper:{rgb:[10,25,55],bright:u},lower:{rgb:[40,50,70],bright:l}});
     for (const both of [false,true]) {
@@ -442,14 +721,12 @@ async function slow() {
         const start=writes.length;
         x.control.turn('left',true);strip(1,100);
         x.control.mode('sport');x.control.turn('left',false);await finish();
-        if(both){strip(2,100);await finish();}
         strip(1,0);await finish();
-        if(both){strip(2,0);await finish();}
         check(!queue.length,'profile does not occupy dark half');
         x.control.mode('eco');
-        check(!queue.length && writes.slice(start).every(w=>w[2]===1 || (both && w[2]===2)),
+        check(!queue.length && writes.slice(start).every(w=>w[2]===1),
             'no dashboard or unselected strip writes between edges');
-        if(!both)check(x.lights._last.get(x.lights.lights[1]).bright===62,'bottom kept its previous brightness');
+        check(x.lights._last.get(x.lights.lights[1]).bright===62,'bottom kept its previous brightness');
         x.control.turn('left',true);strip(1,100);
         x.control.turn(null);await finish();strip(1,46);
         await drain();verify(46,27);

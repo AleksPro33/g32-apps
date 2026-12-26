@@ -15,6 +15,76 @@ class TurnReader {
         return !this.closed && !s.control._away &&
             (s.settings.get('turnGlow')===true || s.settings.get('hazardRed')===true);
     }
+    // Some MGU profiles expose a lamp getter without a notifier. Read
+    // only during a recognised turn. Diagnostics never drive the lights.
+    trackLamp(){
+        const s=this.sync;
+        const enabled=s.side==='both' || (s.settings.get('turnSync')!==false && s.settings.get('turnGlow')===true);
+        const side=this.active() && enabled ? s.side : null;
+        if(side!==this.lampSide || this.gesture!==s.gesture){
+            this.gesture=s.gesture;
+            this.lampSide=side;
+            this.lampEpoch=(this.lampEpoch||0)+1;
+            s.sampleRise=s.lastLampEvent=s.ignoredSource=null;
+            this.lampCursor=0;
+            if(s.rhythm){
+                delete s.rhythm.levels['Indicators/read'];
+                delete s.rhythm.levels['CDS2/read'];
+            }
+            if(this.lampTimer!=null)s.clock.clear(this.lampTimer);
+            this.lampTimer=null;
+        }
+        if(!side || this.lampTimer!=null || this.lampBusy)return;
+        this.lampRows=this.monitor.rows.slice(2).filter(row=>{
+            const sub=row.group && row.group.result;
+            if(!sub || !sub.proxy || typeof sub.proxy.getValue!=='function')return false;
+            const def=this.monitor.definition(row);
+            return def && def.getter && (!def.notifier || row.failed);
+        });
+        if(this.lampRows.length)this.lampTimer=s.clock.set(()=>this.readLamp(),1);
+    }
+    async readLamp(){
+        this.lampTimer=null;
+        const s=this.sync, start=s.clock.now(), epoch=this.lampEpoch;
+        if(!this.lampSide || !this.active())return;
+        const live=s.lastLampEvent!=null && start-s.lastLampEvent<.75*s.period;
+        const ready=r=>!r.pending && r.group.result.available!==false &&
+            r.group.service!=='offline' && r.group.service!=='error' && (r.lampRetry||0)<=start;
+        // Keep the existing request budget. Alternate candidates until a
+        // working channel is found, then give that channel the full rate.
+        const candidates=live?[]:this.lampRows.filter(ready);
+        const locked=s.fromRead && start-s.rise<1.15*s.period &&
+            candidates.find(r=>(r.i===2?'Indicators':'CDS2')===s.source);
+        const row=locked || (candidates.length && candidates[this.lampCursor++%candidates.length]);
+        if(row){
+            const sub=row.group.result, gen=this.monitor.generation, serial=row.serial;
+            const valid=()=>epoch===this.lampEpoch && gen===this.monitor.generation &&
+                this.active() && sub.available!==false && row.serial===serial &&
+                row.group.service!=='offline' && row.group.service!=='error' &&
+                (s.lastLampEvent==null || s.lastLampEvent<start);
+            this.lampBusy=row.pending=true;
+            try{
+                const value=await sub.proxy.getValue(row.field,100);
+                if(valid()){
+                    if(value==null || s.clock.now()-start>100)throw Error('Нет свежего ответа ламп');
+                    row.readError=null;
+                    row.reads++;
+                    s.lamp(value,row.i===2?'Indicators':'CDS2',true);
+                }
+            }catch(e){
+                if(valid()){
+                    row.readError=errorText(e);
+                    row.lampRetry=s.clock.now()+3000;
+                    if(s.rhythm)delete s.rhythm.levels[row.i===2?'Indicators/read':'CDS2/read'];
+                }
+            }finally{this.lampBusy=row.pending=false;}
+        }
+        if(epoch!==this.lampEpoch)return this.trackLamp();
+        if(this.lampSide && this.active()){
+            const delay=row ? Math.max(10,50-(s.clock.now()-start)) : 80;
+            this.lampTimer=s.clock.set(()=>this.readLamp(),delay);
+        }
+    }
     diagnostic(on){
         if(on)this.until=this.sync.clock.now()+1600;
         if(this.open===on)return;
@@ -39,6 +109,7 @@ class TurnReader {
             // allow one longer diagnostic retry, which cannot actuate doors.
             if(row.i<2 && this.active() && !(row.fastFailure && row.fastRetry>now))continue;
             if(row.pending || (row.retry||0)>now)continue;
+            if(this.lampSide && this.lampRows && this.lampRows.indexOf(row)>=0)continue;
             const def=m.definition(row), sub=row.group && row.group.result;
             if(!def || !def.getter || !sub || sub.available===false || !sub.proxy ||
                 typeof sub.proxy.getValue!=='function')continue;
@@ -73,6 +144,7 @@ class TurnReader {
     }
     update(){
         this.epoch++;
+        this.trackLamp();
         this.diagnosticsChanged();
         const s=this.sync;
         if(this.timer!=null)s.clock.clear(this.timer);

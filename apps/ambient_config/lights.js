@@ -327,8 +327,13 @@ class Lights extends EventEmitter {
         else this._frame = null;
     }
 
-    carColour() {
+    carColour(stopAll) {
         clearTimeout(this._onceTimer);
+        if (stopAll) {
+            this._flash = null;
+            this._frame = null;
+            if (this._overs) this._overs.clear();
+        }
         this.scene = null;
         this._sceneChanged(); this._traceFrom();
         this._giveBack();
@@ -357,17 +362,27 @@ class Lights extends EventEmitter {
     }
 
     /** A colour over the lights test(light) picks: at(ms since it began) -> { rgb, bright }; test null: taken off. */
-    overlay(key, test, at, synced) {
+    overlay(key, test, at, synced, individual, hazard) {
         if (!this._overs) this._overs = new Map();
         if (!test) {
+            const previous = this._overs.get(key);
             if (!this._overs.delete(key)) return;
             // with no colour of ours on, those lights go back to the car's
-            if (!this.scene && !this._overs.size) this._giveBack();
+            if (!this.scene && !this._overs.size) {
+                if (previous.individual) this._releaseUnused();
+                else this._giveBack();
+            }
         } else {
             // Replacing a turn's door selection must not overtake a later open-door warning.
-            if (key !== 'turn' && key !== 'hazard') this._overs.delete(key);
-            this._overs.set(key, { test, at, t0: this.now(), synced });
+            if (key !== 'turn') this._overs.delete(key);
+            this._overs.set(key, { test, at, t0: this.now(), synced, individual, hazard });
             if (key === 'turn') {
+                // Keep an already-open door's warning above the new turn.
+                const doors=this._overs.get('doors');
+                if(hazard && doors){
+                    this._overs.delete('doors');
+                    this._overs.set('doors',doors);
+                }
                 // A pending whole-bus release or confirmation would undo a blink.
                 this._release = this._ownRelease();
                 this._checkAt = 0;
@@ -509,7 +524,9 @@ class Lights extends EventEmitter {
             const on = each.map(e => e.light), wants = each.map(e => e.want);
             if (!on.length) continue;
             // (NAD 0 reaches every light of the bus: only when all of them take a colour of ours)
-            const every = on.length === all.length && on.length > 1;
+            // Even two matching upper strips may share a bus with undiscovered
+            // lower modules. Turns and hazards use individual addresses only.
+            const every = !(selected && selected.individual) && on.length === all.length && on.length > 1;
             if (every && wants.every((w) => key(w) === key(wants[0]))) { whole.push({ lights: on, each, want: wants[0], nad: ALL }); continue; }
             const shows = (e) => { const had = this._last.get(e.light); return !!had && sameRgb(had.rgb, e.want.rgb) && now - had.at < had.hold * 1000 - 1000; };
             if (every && this.keepColour && wants.every((w) => w.bright === wants[0].bright) && each.every(shows)) {
@@ -534,6 +551,13 @@ class Lights extends EventEmitter {
                 (wasTemporary ? restore : rest).push(it);
             }
             return restore.concat(rest);
+        }
+        // Four independent upper strips. Keep oldest confirmations first so
+        // a slow controller cannot always favour the same two front doors.
+        if(turn.hazard){
+            const active=[], rest=[];
+            for(const it of singles)(turn.test(it.lights[0])?active:rest).push(it);
+            return active.concat(rest,whole);
         }
         // Keep individual addresses, even if the strips live on different
         // buses. Group only two matching strips owned by this turn overlay.

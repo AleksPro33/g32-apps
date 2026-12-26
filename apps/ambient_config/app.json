@@ -12,7 +12,7 @@
       "description": "Подсветка салона, поворотники, стробоскоп и шесть сценариев фар с предпросмотром"
     }
   },
-  "version": "2.10.6",
+  "version": "3.0.0",
   "vendor": "custom",
   "loggingId": "OAA4",
   "iconGlyph": "ambient",
@@ -217,7 +217,7 @@
     },
     {
       "key": "blinkBoth",
-      "label": "Turn glow and door red on both strips of a door line (G26: slower blink)",
+      "label": "Обе полосы при открытии двери",
       "type": "bool",
       "default": false
     },

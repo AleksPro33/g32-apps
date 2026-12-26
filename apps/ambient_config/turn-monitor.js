@@ -49,6 +49,7 @@ class TurnMonitor {
             row.retry=0;
             row.readError=row.sample=null;
             row.history=[];
+            row.arrivals=[];
         }
     }
     watch(signals,log,iface,handlers,serviceChanged) {
@@ -129,6 +130,10 @@ class TurnMonitor {
         this.scan.observe(i,v,time);
         if(!read)row.serial=(row.serial||0)+1;
         const event={time,side,reason,key,read:!!read,code:display(value),raw:details(v,key)};
+        // The four-change list remains readable. Keep identical notifications
+        // and samples as well, bounded per field, in memory only.
+        row.arrivals.push(event);
+        if(row.arrivals.length>192)row.arrivals.shift();
         row.count++;
         if(!read){
             row.events++;
@@ -181,7 +186,7 @@ class TurnMonitor {
         }));
         const stalks=this.stalks.map((r,i)=>({field:r.field,subscription:r.subscription||'unknown',
             events:r.events,left:!!r.left,right:!!r.right,invalid:!!r.other,active:sync.stalkIndex===i}));
-        return {now,rows,stalks,vehicle:this.access(this.vehicle),fields:this.scan.snapshot(),side:sync.side,away:!!c._away,enabled:sync.settings.get('turnGlow')===true,
+        return {now,rows,stalks,vehicle:this.access(this.vehicle),fields:this.scan.snapshot(),side:sync.side,away:!!c._away,enabled:sync.settings.get('turnGlow')===true || (sync.side==='both' && sync.settings.get('hazardRed')===true),
             held:!!(lights && lights.held),blind:!!(lights && lights.blind)};
     }
 }

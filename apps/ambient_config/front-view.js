@@ -97,20 +97,20 @@ function draw(cv, preview, frame, refresh) {
     const keys = Studio.keys(cv,V.ice);
     const again = preview.stopped || preview.sample;
     const toggle = () => { preview.toggle(); return refresh(); };
-    keys.target('front-toggle',20,41,270,35,toggle);
-    keys.target('front-car',35,78,590,188,toggle);
-    if (again) cv.fill([[30,51],[30,69],[46,60]],V.ice);
-    else cv.roundRect(31,53,14,14,2,V.ice);
-    cv.text(again?'Смотреть мигание':'Предпросмотр',57,68,24,V.white,V.label);
+    keys.target('front-toggle',24,58,240,34,toggle);
+    keys.target('front-car',35,96,590,188,toggle);
+    if (again) cv.fill([[30,66],[30,84],[46,75]],V.ice);
+    else cv.roundRect(31,68,14,14,2,V.ice);
+    cv.text(again?'Смотреть мигание':'Предпросмотр',56,82,21,V.white,V.label);
     for (const speed of [1,SLOW]) {
-        V.choice(cv,'front-speed-'+speed,speed===1?305:445,41,speed===1?132:188,35,
-            speed===1?'Без замедления':'В 3 раза медленнее',()=>{
+        V.choice(cv,'front-speed-'+speed,speed===1?312:450,58,speed===1?130:182,34,
+            speed===1?'1× скорость':'Замедление 3×',()=>{
                 preview.speed=speed; preview.reset(); return refresh();
             },!preview.sample && preview.speed===speed);
     }
-    car(cv,frame,78);
+    car(cv,frame,96);
     sections.forEach(([key,name],i)=>{
-        V.choice(cv,'front-'+key,[26,137,239,342,503][i],270,[104,95,96,154,131][i],43,name,()=>{
+        V.choice(cv,'front-'+key,[26,137,239,342,503][i],288,[104,95,96,154,131][i],40,name,()=>{
             preview.inspect(key); return refresh();
         },preview.sample===key,false,key==='turn'?'#ffae43':V.ice);
     });
