@@ -13,6 +13,7 @@ const cockpitRender=require('./cockpit-render');
 mgu.run({
     async start(ctx){
         let dirty=true, last=0, loop, shown=ctx.ui.isVisible('MAIN');
+        const opening=require('./opening').create(ctx,parking.time);
         const ui=ctx.ui, monitor=create(ctx.signals,parking.time,shown,()=>{
             dirty=true;
             if(loop&&shown)loop.kick();
@@ -124,7 +125,7 @@ mgu.run({
 
         if(ctx.onPanic)ctx.onPanic(on=>{
             panic=!!on;
-            if(on){leaveOverlays();liveSession.close();manual.close();dirty=true;}
+            if(on){opening.reset(false);leaveOverlays();liveSession.close();manual.close();dirty=true;}
         });
         if(ui.onFocus)ui.onFocus((name,on)=>{
             if(name==='MAIN'&&!on){leaveOverlays();liveSession.close();dirty=true;}
@@ -376,6 +377,7 @@ mgu.run({
 
         ui.onVisible((name,on)=>{
             if(name!=='MAIN')return;
+            if(shown!==!!on)opening.reset(!!on);
             shown=!!on;
             monitor.show(shown);
             if(!shown){
@@ -406,12 +408,15 @@ mgu.run({
             }
             const inputTest=!!(snap&&snap.manual&&snap.manual.testing);
             const useCockpit=live&&!transferOpen&&!capabilitiesOpen&&!diagOpen&&!inputTest;
+            const openingFrame=opening.active();
+            const opacity=opening.next(shown&&useCockpit&&!panic&&!serviceOpen&&page===0&&
+                (!ui.hasFocus||ui.hasFocus('MAIN')));
             const animating=useCockpit&&!serviceOpen&&cockpit.hasActiveAnimation(page,snap);
             const moving=!live&&page===1&&motion.some(m=>m.end>=last);
             if(flash&&(flash.revision!==revision||parking.time()>=flash.until)){flash=null;dirty=true;}
             const delay=animating&&ctx.display.active('MAIN')?48:
                 animating||liveSession.isOpen()||manual.isOpen()||held||moving||(!live&&(page===0||page===2))?120:600;
-            if(!dirty&&time>=last&&time-last<delay)return;
+            if(!openingFrame&&!dirty&&time>=last&&time-last<delay)return;
             last=time;dirty=false;
 
             const r=ctx.canvas(1600,520);
@@ -422,9 +427,13 @@ mgu.run({
                 cockpitRender.prepare(ctx.display);
                 r.clear('#02040a');
                 const phase=(time%2400)/2400;
-                const result=cockpit.render(r,page,snap,state,{phase:phase,serviceOpen:serviceOpen});
-                for(let i=0;i<result.hits.length;i++){
-                    const h=result.hits[i];
+                // Upload the seats under the opaque first visible frame. Nothing
+                // under the opening graphic is a climate control until it clears.
+                const waiting=opacity===1&&!(r.place&&ctx.display.gpu.onScreen);
+                const result=waiting?null:cockpit.render(r,page,snap,state,{phase:phase,serviceOpen:serviceOpen});
+                const hits=opacity?[]:result.hits;
+                for(let i=0;i<hits.length;i++){
+                    const h=hits[i];
                     r.target(h.x,h.y,h.w,h.h,()=>{
                         if(screen!==revision||model!==owner||current!==page||controlPage!==manual.isOpen())return;
                         if(/^(hold|locked|check)-(plus|minus)$/.test(h.id))return manual.hint(h.id);
@@ -460,7 +469,7 @@ mgu.run({
             fallback=r.own?[]:r.targets.filter(t=>!/^picture-|^toggle$|^read$|^hold-/.test(t.key));
             const chosen=fallback[focus];
             if(chosen)r.strokeRoundRect(chosen.x,chosen.y,chosen.w,chosen.h,8,3,'#60d7ff');
-            return ui.image('MAIN_GFX',r);
+            return opacity?opening.present(r,opacity):ui.image('MAIN_GFX',r);
         });
 
         if(shown)syncPage();
