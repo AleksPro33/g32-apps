@@ -49,6 +49,37 @@ function client(){
         assert.strictEqual(c.press(0,'SLV',1),['legacy','cancel','rest'].includes(cause),cause);
     }
 }
+function silence(){
+    for(const mode of ['confirmed','rest','uncertain','missing','late','lost','malformed','seat','axis','dir','id','fault','sensor','foreign']){
+        const b=bench(),c=b.control,m=armed();
+        assert(c.press(0,'SLV',1));
+        const s=b.socket;s.data(m);b.advance(180);
+        m.state.seats.moving={seat:'driver',axis:'SLV',phase:'accepted'};
+        s.data(m);b.advance(400);assert(c.status().stopping);
+        assert.strictEqual(s.frames[1].op,'stopJogG32');
+        c.release();
+        const ack=Object.assign({},s.frames[1],{result:'confirmed'});
+        if(['seat','axis','dir','id'].includes(mode))ack[mode]={seat:'passenger',axis:'SHV',dir:-1,id:2}[mode];
+        if(mode==='rest'||mode==='uncertain')ack.result=mode;
+        if(mode==='lost')s.destroy();
+        if(mode==='late')b.advance(1500);
+        if(mode==='malformed')s.emit('data','?\n');
+        if(mode==='fault'){m.state.seats.stopUnconfirmed=true;s.data(m);}
+        if(mode==='sensor'){m.state.seats.sampleError={driver:{SLV:true}};s.data(m);}
+        if(mode==='foreign'){m.state.seats.moving.axis='SHV';s.data(m);}
+        if(mode!=='missing')s.data({jogStopG32:ack});
+        const clean={state:'snapshot',scopedIdle:true,sides:[{state:'ok',drives:{SLV:34000},samples:{SLV:{at:Date.now(),error:false}}}]};
+        b.advance(1499);assert(!c.verifyIdle(clean));assert(!c.press(1,'SHV',1));
+        b.advance(1);assert(c.status().blocked);
+        for(const patch of [{state:'reading'},{state:'busy'},{scopedIdle:false},{inhibit:'returning'},{inhibit:'fault'},
+            {sides:[{state:'ok',drives:{SLV:34000},samples:{SLV:{error:true}}}]}]){
+            assert(!c.verifyIdle(Object.assign({},clean,patch)));
+        }
+        assert.strictEqual(c.verifyIdle(clean),mode==='confirmed',mode);
+        assert.strictEqual(c.press(0,'SLV',-1),mode==='confirmed',mode);
+        assert.strictEqual(s.frames.length,2);
+    }
+}
 async function service(mode){
     const f=fixture(),m=f.h.mover,stops=[],writes=[];
     let read;
@@ -111,7 +142,8 @@ async function climate(){
 }
 (async()=>{
     client();
+    silence();
     for(const mode of ['confirmed','rest','uncertain','drop'])await service(mode);
     await climate();
-    console.log('32 scoped reversals, 11 fallback and failure cases, real STOP sequencing, disconnect, schema cache and redraw OK');
+    console.log('32 scoped reversals, 11 fallback and failure cases, 14 timeout cases, real STOP sequencing, disconnect, schema cache and redraw OK');
 })().catch(e=>{console.error(e);process.exitCode=1;});

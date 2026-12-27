@@ -400,7 +400,7 @@ mgu.run({
             if(snap){
                 snap.comfort=probe.snapshot();
                 if(page===1&&shown&&wantManual&&!panic&&!serviceOpen&&!diagOpen&&!transferOpen&&!capabilitiesOpen&&
-                    manual.renewExpired(snap.comfort)){
+                    manual.refreshStatus(snap.comfort)){
                     snap.comfort=probe.snapshot();
                     dirty=true;
                 }

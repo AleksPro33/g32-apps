@@ -62,6 +62,8 @@ function decode(line) {
     const support=!memory?'basic':s.g32Exit!==1||s.g32Room!==1?'memory':
         s.occupancySchema===false?'schema':typeof s.passengerEmpty!=='boolean'?'unknown':s.passengerEmpty?'empty':'occupied';
     return {state:'snapshot',sides,inhibit,support,wheel:s.wheel === true,
+        scopedIdle:s.g32Guard===1&&s.g32JogAck===1&&s.stopUnconfirmed===false&&s.failed===null&&
+            s.jobSeat===null&&s.roomOut===false&&!!s.pre&&s.pre.driver===false&&s.pre.passenger===false,
         exitInfo:!!s.exit && (typeof s.exit.driver === 'boolean' || typeof s.exit.passenger === 'boolean')};
 }
 function failure(e) {
@@ -86,11 +88,11 @@ function create(changed, connect, clock) {
     function snapshot() {
         const t = now();
         if (stamp !== null && (t < stamp || t-stamp >= TTL)) {
-            stamp = null;
             // Drop old positions. Only a normal expiry may trigger a passive
             // reconnect. Clock rollback, faults and pending returns may not.
             const renewable=t>=stamp&&result.state==='snapshot'&&!result.inhibit&&
                 result.sides.every(s=>s.state==='ok'&&!Object.keys(s.samples).some(k=>s.samples[k].error));
+            stamp = null;
             result = {state:'expired',renewable};
         }
         const wait = lastRefresh === null ? 0 : Math.max(0, Math.ceil((RETRY-(t-lastRefresh))/1000));

@@ -7,6 +7,7 @@ function create(ctx,probe,changed){
     let focused=!!(ctx.ui.onFocus&&ctx.ui.hasFocus);
     let presets=null;
     let testing=false,notice='',count=0,lastInput=0;
+    let checking=false;
     const lock={blocked:false,after:0};
     const brake=()=>{contact=null;control.cancel();if(presets)presets.cancel();};
     const park=parking.monitor(ctx.signals,()=>{
@@ -46,13 +47,27 @@ function create(ctx,probe,changed){
     const control=drive.create({
         guard:(s,a)=>!!contact&&!presets&&contact.index===s&&contact.zone===zone&&
             s===index&&drive.AXES[zone]===a&&!reason(),
-        onStop(ms,state){if(ctx.log&&ctx.log.info)ctx.log.info('manual STOP '+state+' '+ms+' ms');},
+        onStop(ms,state,cause,ack){
+            if(ctx.log&&ctx.log.info)ctx.log.info('manual STOP '+state+' '+ms+' ms cause='+cause+' ack='+ack);
+        },
         changed
     });
-    function renewExpired(sample){
-        if(!sample.renewable||sample.state!=='expired'||!open||testing||presets||contact||base())return false;
+    function refreshStatus(sample){
+        if(!open||testing||presets||contact||base())return false;
         const c=control.status();
-        if(c.blocked||c.running||c.cooldown)return false;
+        if(c.running||c.cooldown)return false;
+        if(c.recheck){
+            if(!checking){
+                if(!probe.start(false))return false;
+                checking=true;notice='';
+                return true;
+            }
+            if(sample.state==='reading'||!control.verifyIdle(sample))return false;
+            checking=false;notice='';
+            if(ctx.log&&ctx.log.info)ctx.log.info('manual status verified after timeout');
+            return true;
+        }
+        if(c.blocked||!sample.renewable||sample.state!=='expired')return false;
         // Same status-only connection as tab entry. Never request an axes
         // scan, replay a gesture, or retry a failed connection in a loop.
         if(!probe.start(false))return false;
@@ -61,7 +76,7 @@ function create(ctx,probe,changed){
         return true;
     }
     function close(){
-        brake();buttons=[];open=false;testing=false;notice='';park.stop();
+        brake();buttons=[];open=false;testing=false;checking=false;notice='';park.stop();
         if(presets)presets.close();
         presets=null;
     }
@@ -106,10 +121,13 @@ function create(ctx,probe,changed){
         const f=s.feedback;
         const same=f&&f.index===index&&f.axis===drive.AXES[zone];
         const detail=s.stopping?'Останавливаем кресло…':s.uncertain?
-            'Остановка не подтверждена · проверьте кресло':f&&(same||s.blocked)?f.text:'';
+            'Остановка не подтверждена · проверьте кресло':s.recheck?
+            (contact?'Отпустите стрелку':s.cooldown?'Остановка подтверждена · пауза':
+                !checking||probe.snapshot().state==='reading'?'Проверяем состояние кресла…':
+                reason()||'Нет свежих данных · откройте вкладку заново'):f&&(same||s.blocked)?f.text:'';
         return {zone,index,presets:presets&&presets.view(),gear:v.gear,speed:v.speed,direction:s.direction,
             enabled:!why&&!s.cooldown,reason:why||((!f||same)&&s.message)||'Удерживайте пальцем на экране',
-            detail:s.stopping||s.uncertain?detail:why&&!s.blocked?'':notice||(detail!==(why||s.message)?detail:'')};
+            detail:s.stopping||s.uncertain||s.blocked?detail:why?'':notice||(detail!==(why||s.message)?detail:'')};
     }
     function hint(key){
         if(!open||presets||contact||control.status().running||control.status().stopping)return;
@@ -176,6 +194,6 @@ function create(ctx,probe,changed){
         const c=control.status(),f=c.feedback;
         return {input:lastInput,blocked:c.blocked,feedback:f};
     }
-    return {view,select,touch,hint,close,bind,brake,evidence,renewExpired,isOpen:()=>open};
+    return {view,select,touch,hint,close,bind,brake,evidence,refreshStatus,isOpen:()=>open};
 }
 module.exports={create};

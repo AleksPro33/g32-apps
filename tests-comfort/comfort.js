@@ -48,6 +48,9 @@ function verify(){
     now++;assert.strictEqual(client.snapshot().state,'expired');
     assert(!client.snapshot().sides);
     assert.strictEqual(a.support,'basic');
+    reply(sample());now--;
+    assert.strictEqual(client.snapshot().state,'expired');
+    assert.strictEqual(client.snapshot().renewable,false);
     for(const [empty,result] of [[true,'empty'],[false,'occupied'],[null,'unknown'],[1,'unknown']]){
         const v=sample();
         Object.assign(v.state.seats,{g32Guard:1,seatMemory:true,stationary:true,stopUnconfirmed:false});

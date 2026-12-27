@@ -26,6 +26,7 @@ function create(options){
     const clock=options.clock||time;
     const open=options.connect||(path=>net.createConnection(path));
     let current=null, stopping=null, sequence=0, after=0, message='idle', blocked=false, feedback=null;
+    let recheck=null;
     // Keep only the outcome of the last gesture. Never persist Hall readings.
     function result(j,reason){
         if(!j.sent){
@@ -43,10 +44,23 @@ function create(options){
     function status(){
         return {running:!!current,direction:current?current.direction:0,
             message:note[message],uncertain:message==='uncertain',
-            cooldown:!!stopping||clock()<after,stopping:!!stopping,blocked,feedback};
+            cooldown:!!stopping||clock()<after,stopping:!!stopping,blocked,recheck:!!recheck,feedback};
+    }
+    // Called only for a new passive status after a confirmed telemetry timeout.
+    // An idle status alone can never clear a failed or missing STOP.
+    function verifyIdle(sample){
+        if(!recheck||stopping||current||clock()<after||sample.state!=='snapshot'||
+            !sample.scopedIdle||sample.inhibit)return false;
+        const side=sample.sides[recheck.index],axis=recheck.axis;
+        if(!side||side.state!=='ok'||!Number.isInteger(side.drives[axis]))return false;
+        const reading=side.samples&&side.samples[axis];
+        if(!reading||reading.error||!Number.isSafeInteger(reading.at)||
+            reading.at<recheck.since||reading.at>Date.now())return false;
+        recheck=null;blocked=false;message='idle';feedback=null;
+        return true;
     }
     // Neither a successful write nor an idle snapshot acknowledges STOP.
-    function completeStop(j,ack){
+    function completeStop(j,ack,failure){
         if(stopping!==j)return;
         stopping=null;
         clearTimeout(j.stopTimer);
@@ -56,13 +70,18 @@ function create(options){
         if(!valid||(ack.result!=='confirmed'&&ack.result!=='rest')){
             blocked=true;
             message='uncertain';
+        }else if(j.cause==='timeout'&&ack.result==='confirmed'){
+            recheck={index:j.index,axis:j.axis,since:j.stopWall};
         }else if(j.quick&&ack.result==='confirmed'&&!blocked){
             after=0;
             message='idle';
         }
         j.sock.destroy();
         changed();
-        if(options.onStop)try{options.onStop(elapsed,blocked?'blocked':after===0?'ready':'rest');}catch(_){}
+        const result=valid&&['confirmed','rest','uncertain'].includes(ack.result)?ack.result:
+            failure||(elapsed>=COOLDOWN?'late':'invalid');
+        const state=recheck?'recheck':blocked?'blocked':after===0?'ready':'rest';
+        if(options.onStop)try{options.onStop(elapsed,state,j.cause,result);}catch(_){}
     }
     function stopReply(j,line){
         let packet;
@@ -70,8 +89,10 @@ function create(options){
         if(packet&&packet.jogStopG32)return completeStop(j,packet.jogStopG32);
         const s=packet&&packet.state&&packet.state.seats;
         if(!s||s.g32JogAck!==1||s.stopUnconfirmed!==false||s.failed!==null||s.job!==null||
-            s.jobSeat!=null||(s.moving&&(s.moving.seat!==j.seat||s.moving.axis!==j.axis))){
-            completeStop(j,null);
+            s.jobSeat!=null||(s.moving&&(s.moving.seat!==j.seat||s.moving.axis!==j.axis))||
+            (j.cause==='timeout'&&(s.g32Guard!==1||s.roomOut||(s.pre&&(s.pre.driver||s.pre.passenger))||
+                (s.sampleError&&s.sampleError[j.seat]&&s.sampleError[j.seat][j.axis])))){
+            completeStop(j,null,'conflict');
         }
     }
     function finish(reason,foreign,releasedByUser){
@@ -89,13 +110,17 @@ function create(options){
         if(j.sock){
             if(j.sent&&j.scoped&&!foreign&&!j.sock.destroyed&&j.sock.writable){
                 stopping=j;
+                j.cause=reason||'released';
                 j.quick=!!releasedByUser;
                 j.stopAt=clock();
-                j.stopTimer=setTimeout(()=>completeStop(j,null),COOLDOWN);
+                // Service sampleAt uses the same MGU wall clock. Keep all
+                // deadlines on the monotonic clock, even across a time change.
+                if(j.cause==='timeout')j.stopWall=Date.now();
+                j.stopTimer=setTimeout(()=>completeStop(j,null,'missing'),COOLDOWN);
                 message='stop';
                 try{
                     j.sock.write(JSON.stringify({op:'stopJogG32',id:j.id,seat:j.seat,axis:j.axis,dir:j.dir})+'\n');
-                }catch(_){completeStop(j,null);}
+                }catch(_){completeStop(j,null,'write');}
             }else if(j.sent&&!foreign&&!j.sock.destroyed&&j.sock.writable){
                 try{
                     const timer=setTimeout(()=>j.sock.destroy(),120);
@@ -174,7 +199,6 @@ function create(options){
         let values;
         try{values=side(s,j.seat);}catch(_){return finish('invalid');}
         if(values.state!=='ok'||!Number.isInteger(values.drives[j.axis]))return finish('invalid');
-        if(!check(j))return;
         const reading=values.samples[j.axis];
         if(j.valid&&j.guarded!==(s.g32Guard===1))return finish('invalid');
         j.guarded=s.g32Guard===1;
@@ -183,6 +207,7 @@ function create(options){
         if(!j.valid)j.scoped=scoped;
         if(j.scoped&&s.stopUnconfirmed!==false)return finish('invalid');
         if(reading&&reading.error)return finish('fault');
+        if(!check(j))return;
         const good=!j.guarded||(reading&&reading.at);
         if(!j.sent){
             j.baseline=good?values.drives[j.axis]:null;
@@ -214,7 +239,7 @@ function create(options){
         feedback=null;message='wait';
         try{
             const socket=j.sock=open(SOCKET);
-            const lost=()=>{if(current===j)finish('lost');else if(stopping===j)completeStop(j,null);};
+            const lost=()=>{if(current===j)finish('lost');else if(stopping===j)completeStop(j,null,'lost');};
             socket.on('error',lost);socket.on('end',lost);socket.on('close',lost);
             socket.setEncoding('utf8');
             let line='';
@@ -233,7 +258,7 @@ function create(options){
         }catch(_){finish('lost');return false;}
         changed();return current===j;
     }
-    return {press,status,release:()=>finish('released',false,true),cancel:()=>finish('unsafe')};
+    return {press,status,verifyIdle,release:()=>finish('released',false,true),cancel:()=>finish('unsafe')};
 }
 function allowed(index,axis){
     return [0,1].includes(index)&&AXES.includes(axis)&&[1,-1].includes(verified[SEATS[index]][axis]);
