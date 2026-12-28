@@ -73,6 +73,7 @@ try { require('./cockpit-assets').prewarm(); } catch (e) {}
 const DashDiag = require('./dash-diag');
 const TRIPS = require('./trips');
 const BOARD = require('./board-trip');
+const INJECTION = require('./injection');
 const HISTORY = require('./trip-history');
 const drawHistory = require('./trip-table');
 const DEMO = require('./demo');
@@ -127,8 +128,10 @@ function catalog(sgbd) {
 }
 
 mgu.run({
+    background: INJECTION.background,
     async start(ctx) {
         const { ui, settings, log } = ctx;
+        const injection = INJECTION.open(ctx);
         const link = new ReadOnlyDiag(ctx.signals, log);
         const dashDiag = DashDiag.create();
         const cadence = G32.cadence();
@@ -563,7 +566,10 @@ mgu.run({
                     recordProgram(sigLast, i, f);
                 if (ui.isVisible('MAIN') && !useDemo()) cadence.feed(f, t);
             }
-            if (f === 'statusInjectionVolume') (demo ? demoFlow : flow).feed(v.injectionVolumeFuelEngine, t);
+            if (f === 'statusInjectionVolume') {
+                (demo ? demoFlow : flow).feed(v.injectionVolumeFuelEngine, t);
+                if (!demo) injection.feed(v.injectionVolumeFuelEngine, t);
+            }
         }
         // The interfaces with a field of the trip computer or the fuel scaling (TRIP_IDS and the injection counter) are
         // watched whole whenever signals are wanted, the screen hidden too: letting go of one interface's other
@@ -587,6 +593,7 @@ mgu.run({
                 const opts = { latestOnly: true, pollMs: SIG.POLL[i],
                     readEpoch: f => f === 'statusBordcomputerTravelData' ? BOARD.departure((sigLast[BOARD.startKey] || {}).v || {})
                         : /TyrePressure$/.test(f) ? SIG.units.press : null };
+                if (h.statusInjectionVolume) opts.onService = injection.service;
                 return ctx.signals.watch(i, '1', h, log, opts).then((x) => {
                     // let go while this watch was still being set up: it goes too
                     if (into.gone) Promise.resolve(x.shutdown && x.shutdown()).catch(() => {});
@@ -943,6 +950,7 @@ mgu.run({
             const speed = n('speed'), tank = n('tank', 15000);
             if (!useDemo() && native()) {
                 const b = board.record(now, sigLast, tc.price);
+                injection.tick(now, b, speed !== null && speed >= 1);
                 const running = run && (run.text === 'running' || run.text === 'starting');
                 const force = history.data.feed(b,{speed,tank,price:tc.price,currency:currency()});
                 history.save(force || (lastRunning && !running));
@@ -1988,6 +1996,8 @@ mgu.run({
                 b.avg === null || b.speed === null ? 'Часть средних значений БК недоступна' :
                 (b.start ? 'Старт: ' + b.start + ' · ' : '') + (tc.price ? 'Цена топлива ' + tc.price.toFixed(2).replace('.', ',') + ' ' + money + '/л' : 'Задайте цену топлива в итогах');
             if (msg) cv.text(msg, 44, 198, 14, b.conflict ? K.C.amber : K.C.muted, { literal: true });
+            const recording = injection.status();
+            if (recording) cv.text(recording, 1050, 198, 14, K.C.muted, { literal: true });
             const odoObj = sigValue(SIG.ITEMS.odo);
             const odo = odoObj && !odoObj.bad && !odoObj.stale && !odoObj.raw && Number.isFinite(odoObj.n) ? odoObj.n : null;
             drawHistory(cv, t, G, titleButtons, history.data, cu, changed, odo, U);

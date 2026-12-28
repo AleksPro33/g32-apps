@@ -12,7 +12,8 @@
       "description": "Сводка B57, данные DDE и OBD-II, поездки и экраны приборов"
     }
   },
-  "version": "1.3.6",
+  "version": "1.3.7",
+  "autostart": true,
   "vendor": "custom",
   "loggingId": "OA9D",
   "iconGlyph": "gauge",
@@ -386,6 +387,13 @@
       "label": "Trip computer (counts every drive)",
       "type": "bool",
       "default": true
+    },
+    {
+      "key": "injectionLog",
+      "label": "Запись впрыска для сверки с БК",
+      "type": "bool",
+      "default": true,
+      "when": { "trips": true }
     },
     {
       "key": "currency",

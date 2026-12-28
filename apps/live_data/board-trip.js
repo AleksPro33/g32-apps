@@ -47,7 +47,7 @@ const kilometres = x => x===0 || x==='KM';
 // G32 ConsumptionHistory2: 1413,1415,1417,1419 with wayPassed 141,142,142,142.
 // The optional period was absent. Only bridge that gap with a matched, active
 // STARTOFDRIVING and a distance rounding to the same whole kilometre.
-function finer(now,km,counters,activeDrive) {
+function finer(now,km,counters,activeDrive,source) {
     if (!valid(km,65535) || !counters) return null;
     let result=null;
     for (const [index,c] of counters.entries()) {
@@ -69,10 +69,11 @@ function finer(now,km,counters,activeDrive) {
         }
         if (result!==null && value!==result) return null;
         result=value;
+        if (source) source.distanceAt=c.counterDistance.t;
     }
     return result;
 }
-function snapshot(now, sample, signals, price, counters) {
+function snapshot(now, sample, signals, price, counters, source) {
     const b=fresh(sample,now,8000) ? sample.v : null;
     const start=signals[startKey], travel=signals[dataKey];
     // KombiIF is already polled every 10 s by the recorder.
@@ -88,7 +89,7 @@ function snapshot(now, sample, signals, price, counters) {
     const match=matchStart && (mins===b.minutes || rollover);
     const conflict=!!(b && k && (!matchStart || (mins!==null && !match)));
     const clusterOnly=!b && !!k && mins!==null;
-    const refined=match && b.metric ? finer(now,km,counters,b.activeDrive) : null;
+    const refined=match && b.metric ? finer(now,km,counters,b.activeDrive,source) : null;
     const distance=refined!==null ? refined : clusterOnly || (match && b.metric) ? km : null;
     const minutes=b ? b.minutes : clusterOnly ? mins : null;
     const duration=minutes===null ? null : hm(Math.floor(minutes/60),minutes%60)+
@@ -109,7 +110,7 @@ function create(signals,log) {
             session.shared[name]={handlers,onService};
             return;
         }
-        Promise.resolve(signals.watch(name,'1',handlers,log,{pollMs:5000,onService}))
+        Promise.resolve(signals.watch(name,'1',handlers,log,{pollMs:5000,onService,latestOnly:true}))
             .then(s=>{if (active===session) session.subs.push(s); else close(s);})
             .catch(e=>log.warn('BMW trip: '+e));
     }
@@ -169,8 +170,11 @@ function create(signals,log) {
         return active && active.shared && active.shared[name];
     }
     function record(now,last,price) {
-        const out=snapshot(now,active && active.sample,last,price,active && active.counters);
+        const source={};
+        const out=snapshot(now,active && active.sample,last,price,active && active.counters,source);
         if (!out.hasBoard || out.km===null || out.conflict) return null;
+        out.activeDrive=active.sample.v.activeDrive;
+        out.distanceAt=source.distanceAt;
         out.sampleAt=active.sample.t;
         out.travelAt=last[dataKey].t;
         return out;

@@ -280,6 +280,19 @@ async function run(){
     const count=reads.length;
     visible=false; await tick(61000); await wait(120);
     assert.strictEqual(reads.length,count);
+    // The existing trip feed is enough with RHMI hidden, without another scan.
+    const tripTimer=timers.find(pair=>pair[0]===500)[1];
+    handlers.statusCarSpeed2({speedVehicleCentreOfGravity:3200});
+    handlers.statusInjectionVolume({injectionVolumeFuelEngine:65486});
+    now+=100;
+    handlers.statusInjectionVolume({injectionVolumeFuelEngine:0});
+    tripTimer();
+    const injectionFile=path.join(dataDir,'injection-check.json');
+    const stored=JSON.parse(fs.readFileSync(injectionFile,'utf8'));
+    assert.strictEqual(stored.current.count,50);
+    assert.strictEqual(stored.current.wraps,1);
+    assert.strictEqual(stored.current.comparison,null);
+    assert.strictEqual(reads.length,count);
     visible=true; await tick(100);
     assert.deepStrictEqual([last.atf,last.soot,last.power,last.gear,last.battery],[null,null,null,null,null]);
     assert(last.tyres.every(v=>v.p===null && v.pt===null));
@@ -288,6 +301,8 @@ async function run(){
     assert.strictEqual(fuelRows.length,0);
     const recorder = ['de.bmw.infotainment.resetlogic.ResetLogic2'];
     assert.deepStrictEqual(Object.keys(bcWatch),recorder);
+    hu.display.onTab(1); await tick(100);
+    save('injection-trip');
     hu.display.onTab(5);
     await tick(100);
     const manifest = require(path.join(stage,'source/manifest.json'));
@@ -329,6 +344,9 @@ async function run(){
     handlers.gwsz({drivenDistance:123456,unit:0}); timer();
     assert.deepStrictEqual(Object.keys(bcWatch),recorder);
     hu.settings.set('trips',false);
+    const stopped=JSON.parse(fs.readFileSync(injectionFile,'utf8'));
+    assert.strictEqual(stopped.current,null);
+    assert.strictEqual(stopped.partial[0].endReason,'disabled');
     assert.deepStrictEqual(Object.keys(bcWatch),[]);
     assert.strictEqual(fuelRows.length,1);
     assert.strictEqual(last.instant,null);

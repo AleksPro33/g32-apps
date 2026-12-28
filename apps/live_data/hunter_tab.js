@@ -111,7 +111,7 @@ function create(ctx, opts) {
                 const shared = () => opts && opts.board && opts.board.shared(iface);
                 if (fuelCheck && shared()) {
                     const notify = watchOptions && watchOptions.onService;
-                    watchOptions = Object.assign({}, watchOptions, { pollMs:5000, onService:state=>{
+                    watchOptions = Object.assign({}, watchOptions, { pollMs:5000, latestOnly:true, onService:state=>{
                         if (g !== gen) return;
                         if (notify) notify(state);
                         const sink = shared();
