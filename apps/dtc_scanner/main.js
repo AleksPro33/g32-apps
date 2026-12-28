@@ -168,6 +168,8 @@ function warning(m) {
 module.exports = { describe, ecuName, explanation, warning, setIds: (o) => { ids = o; } };
 
 mgu.run({
+    deferHiddenRhmi: true,
+    localStatusOnly: true,
     background(bg) { return require('./blind-background').create(bg); },
     async start(ctx) {
         const { ui, settings, log } = ctx;
@@ -175,6 +177,9 @@ mgu.run({
         // shown, the Check Control watches run only while it shows (watching the cluster's interface disturbed
         // another app), and a scan left half way stops after the request under way
         let diag = null, diagReady = null, away = true;
+        const buttonText = (key, value) => {
+            if (!away && ui.isVisible('MAIN')) return ui.text(key, value);
+        };
         const timing = new CTX.Timing();
         // The proxy can be created before TASU publishes availability. Wait locally,
         // without acquiring a queue grant or retrying any command.
@@ -249,23 +254,16 @@ mgu.run({
         };
 
         /* ---------- Check Control ---------- */
-        const cc = new Map();          // ccmId -> { ecu, reason }
-        const ccNames = new Map();     // id -> { name, color }
-        const walk = (o, fn) => {
-            if (!o || typeof o !== 'object') return;
-            if (Array.isArray(o)) { o.forEach((x) => walk(x, fn)); return; }
-            fn(o);
-            Object.keys(o).forEach((k) => { if (o[k] && typeof o[k] === 'object') walk(o[k], fn); });
-        };
-        const names = (v) => walk(v, (o) => {
-            const id = o.cCIdentifer !== undefined ? o.cCIdentifer : o.cCIdentifier;
-            const nm = (russian() && /[А-Яа-яЁё]/.test(o.cCName) && o.cCName) || o.cCShortName || o.cCName;
-            if (id !== undefined && (nm || o.cCColor)) {
-                const key = String(id), previous = ccNames.get(key) || {};
-                ccNames.set(key, { name: nm ? String(nm) : previous.name, color: o.cCColor || previous.color });
-                changed();
-            }
-        });
+        const cc = new (require('./check-control').CheckControl)();
+        const ccView = () => scan && scan.demo ? {source: 'master', rows: DEMO.cc} : cc.view(Date.now());
+        function ccReport(view, ru) {
+            const names = view.rows.map(m => ru ? warning(m) : m.name || 'Message ' + m.id).join('\n');
+            if (view.source === 'unknown') return ru ? 'Предупреждения — нет данных' : 'Warnings: unknown';
+            if (view.source === 'master') return (ru ? 'Активные предупреждения — ' : 'Active warnings: ') + (names || (ru ? 'нет' : 'none'));
+            const kind = view.source === 'list' ? (ru ? 'Список приборки' : 'Instrument cluster list')
+                : (ru ? 'Последнее сообщение приборки' : 'Last instrument cluster message');
+            return kind + (ru ? ' · активность неизвестна — ' : ' · active status unknown: ') + (names || (ru ? 'список пуст' : 'empty list'));
+        }
         // for the health report: the 12 V charge (%), oil and coolant (deg C), the service items { name, colour, way, date }
         const health = {};
         function sample(key,value) { health[key] = {value, at:Date.now()}; }
@@ -355,15 +353,12 @@ mgu.run({
         }
         const plWanted = () => !away && settings.get('plausibility') !== false;
 
-        let subs = null, ccSeen = false, listenerId = 0;
-        const ccReady = () => ccSeen || !!(scan && scan.demo);
+        let subs = null, listenerId = 0;
         /** The Check Control watches on (the page showing) or shut down (it isn't). */
         function listen(on) {
             if (on && !subs) {
                 const generation = ++listenerId;
-                ccSeen = false;
-                ccNames.clear();
-                cc.clear();                     // (what went out while away wasn't heard: the list is read afresh)
+                cc.reset();
                 const watch = (iface, handlers, reset) => {
                     let blocked = false;
                     const guarded = {};
@@ -383,26 +378,19 @@ mgu.run({
                 };
                 subs = Promise.all([
                     watch('de.bmw.infotainment.checkcontrol.CheckControlMaster', {
-                        basicList: (v) => {
-                            if (generation !== listenerId || !v || typeof v !== 'object') return;
-                            if (Array.isArray(v) && !v.length) { ccSeen = true; cc.clear(); }
-                            walk(v, (o) => {
-                                if (o.ccmId === undefined || o.activeState === undefined) return;
-                                ccSeen = true;
-                                const act = o.activeState === 'AKTIV' || o.activeState === 0;
-                                if (act) cc.set(o.ccmId, { ecu: o.requestorDiagAddr, reason: String(o.reason) }); else cc.delete(o.ccmId);
-                            });
-                            changed();
-                        },
-                    }, () => { ccSeen=false; cc.clear(); }),
-                    watch('de.bmw.infotainment.KombiInterface_2', { ccList:names, newCCMessage:names, cbsDataServiceList:cbs },
-                        () => { ccNames.clear(); delete health.service; }),
+                        basicList: value => { cc.masterList(value, Date.now()); changed(); }
+                    }, () => { cc.master = null; }),
+                    watch('de.bmw.infotainment.KombiInterface_2', {
+                        ccList: value => { cc.instrumentList(value, Date.now(), russian()); changed(); },
+                        newCCMessage: value => { cc.instrumentEvent(value, Date.now(), russian()); changed(); },
+                        cbsDataServiceList: cbs
+                    }, () => { cc.list = null; cc.message = null; delete health.service; }),
                     watch('de.bmw.infotainment.vehicle.CDS',cds,
                         () => { delete health.soc12; delete health.oil; delete health.coolant; }),
                 ]);
                 log.info('page shown: Check Control watched');
             } else if (!on && subs) {
-                listenerId++; ccSeen = false; cc.clear(); ccNames.clear();
+                listenerId++; cc.reset();
                 Object.keys(health).forEach(key=>delete health[key]);
                 const s = subs; subs = null;
                 s.then((l) => Promise.all(l.map((w) => w && w.shutdown && w.shutdown()))).catch(() => {});
@@ -412,13 +400,15 @@ mgu.run({
 
         /* ---------- scan / clear ---------- */
         async function doScan() {
-            if (busy || away) return;
+            if (busy || away || stopped) return;
+            scannedOnOpen = true;
+            cancelAuto();
             disarm();
             dev.reset(null);
             const simulated = useDemo();
             detail = null; only = null; ctxCache.clear(); scroll.faults.y = scroll.ecus.y = 0;
             busy = true; phase = 'scanning'; replies = 0; msg = ''; changed();
-            ui.text('BTN_SCAN', 'Scanning...');
+            buttonText('BTN_SCAN', 'Scanning...');
             try {
                 if (simulated) {
                     for (let i = 1; i <= DEMO.ecus.length; i++) { await new Promise((r) => setTimeout(r, 180)); replies = i; changed(); }
@@ -486,7 +476,7 @@ mgu.run({
                 const keepMirrors = page === pageCount() - 1;
                 busy = false; page = keepMirrors ? pageCount() - 1 : 0;
                 if (demoMode !== useDemo()) resetMode();
-                ui.text('BTN_SCAN', 'Scan again');
+                buttonText('BTN_SCAN', 'Scan again');
                 changed();
             }
         }
@@ -543,14 +533,14 @@ mgu.run({
         }
 
         let clearArmed = null, verificationText = '', verificationScan = null;
-        const clearLabel = () => { changed(); return ui.text('BTN_CLEAR', clearArmed ? 'Yes, clear' : 'Clear all'); };
+        const clearLabel = () => { changed(); return buttonText('BTN_CLEAR', clearArmed ? 'Yes, clear' : 'Clear all'); };
         function disarm() {
             if (!clearArmed) return;
             clearTimeout(clearArmed); clearArmed = null;
-            ui.text('BTN_CLEAR','Clear all');
+            buttonText('BTN_CLEAR','Clear all');
         }
         async function doClear() {
-            if (busy || away) return;
+            if (busy || away || stopped) return;
             if (!scan || phase !== 'done' || useDemo() !== !!scan.demo) {
                 disarm(); msg = 'Перед сбросом выполните новое сканирование'; changed(); return;
             }
@@ -683,11 +673,10 @@ mgu.run({
             const demo = !!(scan && scan.demo), p = (n) => String(n).padStart(2, '0'), d = new Date();
             const h = demo ? { soc12: 84, oil: 96, coolant: 91, service: [{ name: 'Engine oil', colour: 3, way: '12 300 km', date: '09/2027' }, { name: 'Brake fluid', colour: 2, way: '', date: '03/2027' }] } : currentHealth();
             if (russian()) {
-                const ccl = ccList();
                 const lines = ['Состояние автомобиля · ' + when(d.getTime()) + (demo ? ' (демо)' : '')];
                 const s = scan && coverage.summary(scan);
                 if (s) lines.push(s.read ? 'Кодов в памяти ' + s.stored + ', активных при чтении ' + s.active : 'Память ошибок не прочитана');
-                lines.push('Предупреждения — ' + (!ccReady() ? 'нет данных' : ccl.length ? ccl.map(warning).join('\n') : 'нет'));
+                lines.push(ccReport(ccView(), true));
                 lines.push('Заряд аккумулятора 12 В — ' + (h.soc12 === null ? 'нет данных' : h.soc12 + ' %'));
                 const temp = (v) => v === null ? 'нет данных' : Math.round(v) + ' °C';
                 lines.push('Масло двигателя — ' + temp(h.oil) + ', антифриз — ' + temp(h.coolant));
@@ -704,8 +693,7 @@ mgu.run({
             out.push(!s ? 'Faults: no scan yet' : !s.read ? 'Fault memory unavailable' :
                 'Faults: ' + s.stored + ' stored, ' + s.active + ' active at scan. Units read: ' + s.read + ', unknown: ' + s.unknown
                 + ' (' + scanLabel() + ')' + (c ? ', ' + c.fresh.size + ' new and ' + c.gone.length + ' gone since ' + when(c.at) : ''));
-            const ccl = ccList();
-            out.push('Check Control: ' + (!ccReady() ? 'unknown' : ccl.length ? ccl.map((m) => m.name || 'message ' + m.id).join(', ') : 'none'));
+            out.push(ccReport(ccView(), false));
             out.push('12 V battery: ' + (h.soc12 === null ? 'not sent yet' : h.soc12 + ' % charged'));
             out.push('Engine: oil ' + (h.oil === null ? '--' : Math.round(h.oil) + ' C') + ', coolant ' + (h.coolant === null ? '--' : Math.round(h.coolant) + ' C'));
             if (!h.service) out.push('Service: not sent yet');
@@ -794,7 +782,6 @@ mgu.run({
                 : phase === 'idle' || phase === 'scanning' ? 'Прошлый скан' : 'Скан';
             return source + ' ' + when(scan.at) + scope;
         }
-        const ccList = () => (scan && scan.demo ? DEMO.cc : Array.from(cc.entries()).map(([id, m]) => Object.assign({ id }, m, ccNames.get(String(id)) || {})));
 
         /** txt cut with "..." to at most max px wide */
         function fit(cv, txt, size, max, opt) {
@@ -827,8 +814,11 @@ mgu.run({
                 !s ? '' : s.unknown ? 'без данных ' + s.unknown : 'из ' + s.read, s && s.unknown ? t.warn : t.text);
             tile(cv, t, 1, 'Коды в памяти', ready ? String(s.stored) : '--', s && s.info ? '+ инфо ' + s.info : 'основная', ready && s.stored ? t.warn : tint);
             tile(cv, t, 2, 'Из них активны', ready ? String(s.active) : '--', 'при чтении', ready && s.active ? t.crit : tint);
-            const c = ccList().length;
-            tile(cv, t, 3, 'Check Control', ccReady() ? String(c) : '--', ccReady() ? 'сообщений' : 'нет данных', !ccReady() ? t.dim : c ? t.warn : GO);
+            const alerts = ccView(), primary = alerts.source === 'master';
+            const title = primary || alerts.source === 'unknown' ? 'Check Control' : 'Сообщения приборки';
+            tile(cv, t, 3, title, primary || alerts.source === 'list' ? String(alerts.rows.length) : '--',
+                primary ? 'активных' : alerts.source === 'unknown' ? 'нет данных' : alerts.source === 'list' ? 'в списке' : 'последнее',
+                primary ? (alerts.rows.length ? t.warn : GO) : t.dim);
         }
 
         function listPanel(cv, t, title, buttons) {
@@ -919,9 +909,16 @@ mgu.run({
         }
 
         function drawCC(cv, t) {
-            const p = listPanel(cv, t, 'Check Control messages'), dy = p.y + p.h - G.BOTTOM;
-            const l = ccList();
-            if (!ccReady() || !l.length) { cv.text(ccReady() ? 'Активных предупреждений нет' : 'Нет данных о предупреждениях', 800, 369 + Math.round(dy / 2), 30, t.dim, { align: 'center' }); return; }
+            const view = ccView(), l = view.rows;
+            const source = view.source === 'list' ? 'Список приборки · активность неизвестна'
+                : view.source === 'message' ? 'Последнее сообщение приборки · активность неизвестна' : 'Check Control messages';
+            const p = listPanel(cv, t, source), dy = p.y + p.h - G.BOTTOM;
+            if (!l.length) {
+                const empty = view.source === 'master' ? 'Активных предупреждений нет'
+                    : view.source === 'list' ? 'Приборка передала пустой список' : 'Нет данных о предупреждениях';
+                cv.text(empty, 800, 369 + Math.round(dy / 2), 30, t.dim, { align: 'center' });
+                return;
+            }
             const COL = { RED: t.crit, YELLOW: t.warn, ORANGE: t.warn, GREEN: GO, WHITE: t.text };
             const rows = scrolls ? l : l.slice(0, perPage);
             scrolled(cv, t, p, scroll.cc, 'cc', 229, 231, rows.length * 47 - 7, (sy, from, to) => rows.forEach((m, i) => {
@@ -1128,8 +1125,10 @@ mgu.run({
                 .forEach((x, i) => cv.text(x, 1064, 384 + i * 26, 17, i === 4 ? t.text : t.dim));
         }
 
-        let drawn = -1, mirrorDrawAt = 0;
+        let drawn = -1, mirrorDrawAt = 0, drawnCc = -1;
+        let firstFrame = true;
         async function render(force) {
+            if (away || !ui.isVisible('MAIN') || !canDraw()) return;
             const live = page >= pageCount() - TAIL + 3;
             if (onMirrors()) {
                 if (mirrorEnabled()) mirrors.tick(diag);
@@ -1137,7 +1136,9 @@ mgu.run({
                 if (!force && !gliding && version === drawn && now >= mirrorDrawAt && now - mirrorDrawAt < 200) return;
                 mirrorDrawAt = now;
             }
-            if (!force && !live && drawn === version && !gliding && phase !== 'scanning' && phase !== 'clearing') return;
+            const ccFresh = cc.freshness(Date.now());
+            if (!force && !live && drawnCc === ccFresh && drawn === version && !gliding && phase !== 'scanning' && phase !== 'clearing') return;
+            drawnCc = ccFresh;
             drawn = version;
             gliding = false;
             const t = ctx.theme();
@@ -1164,6 +1165,7 @@ mgu.run({
             if (detail && detail.reading) gliding = true;
             header(cv, t);
             await ui.image('MAIN_GFX', cv);
+            if (firstFrame) { firstFrame = false; log.info('first frame done'); }
         }
 
         ui.onClick('BTN_SCAN', () => { doScan(); });
@@ -1196,20 +1198,36 @@ mgu.run({
             openDetail(l[Math.min(i, l.length - 1)]);
         });
 
+        let scannedOnOpen = false, autoTimer = null, stopped = false;
+        const canDraw = ctx.app && ctx.app.on && ctx.onPanic && ui.rhmi
+            ? require('./foreground').attach(ctx, undefined, cancelAuto) : () => true;
         var loop = ctx.loop('MAIN', 2, () => render(false));
-        let scannedOnOpen = false;
+        function cancelAuto() {
+            if (autoTimer !== null) clearTimeout(autoTimer);
+            autoTimer = null;
+        }
+        const wantsAuto = () => !away && !stopped && !scannedOnOpen && !busy && ui.isVisible('MAIN') && settings.get('autoScan');
         const maybeAuto = () => {
-            if (scannedOnOpen || !settings.get('autoScan')) return;
-            scannedOnOpen = true;
-            setTimeout(doScan, 1500);       // give TASU's availability a moment
+            if (!wantsAuto()) return cancelAuto();
+            if (autoTimer !== null) return;
+            autoTimer = setTimeout(() => {
+                autoTimer = null;
+                if (wantsAuto()) doScan();
+            }, 1500);
         };
+        if (ctx.onPanic) ctx.onPanic(on => { stopped = on; if (on) { cancelAuto(); disarm(); } });
         // back from Settings or an HMI popup: draw again at once, and once more when the renderer's surface
         // is up - this app only draws when something changed, so the screen would otherwise stay empty
         // until the next change (e.g. Next page)
         const redraw = () => { changed(); setTimeout(changed, 600); };
         const shown = (on) => {
-            if (!on) disarm();
-            away = !on; listen(on); plListen(plWanted());
+            away = !on;
+            if (!on) { cancelAuto(); disarm(); }
+            else {
+                buttonText('BTN_SCAN', phase === 'scanning' ? 'Scanning...' : scan ? 'Scan again' : 'Scan now');
+                buttonText('BTN_CLEAR', clearArmed ? 'Yes, clear' : 'Clear all');
+            }
+            listen(on); plListen(plWanted());
             syncMirrors();
             if (!on) mirrors.history.flush();
             if (!on && phase === 'done') { phase = 'idle'; msg = ''; }
@@ -1220,14 +1238,13 @@ mgu.run({
         if (ui.isVisible('MAIN')) shown(true);
         function resetMode() {
             dev.reset(null);
-            if (clearArmed) { clearTimeout(clearArmed); clearArmed = null; ui.text('BTN_CLEAR', 'Clear all'); }
+            if (clearArmed) { clearTimeout(clearArmed); clearArmed = null; buttonText('BTN_CLEAR', 'Clear all'); }
             demoMode = useDemo();
             scan = demoMode ? null : lastReal;
             phase = 'idle'; msg = ''; page = 0; only = null; detail = null; ctxCache.clear();
         }
-        settings.onChange(() => { plListen(plWanted()); changed(); });
-        if (scan) ui.text('BTN_SCAN', 'Scan again');
-        render(true).then(() => log.info('first frame done')).catch((e) => log.warn('first render: ' + e));
+        settings.onChange(() => { plListen(plWanted()); maybeAuto(); changed(); });
+        if (!away) render(true).catch((e) => log.warn('first render: ' + e));
     },
 });
 

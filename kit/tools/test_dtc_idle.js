@@ -46,22 +46,23 @@ const tick = (ms) => new Promise((r) => setTimeout(r, ms || 5));
     global.setInterval = function () { const h = setI.apply(this, arguments); timers.add(h); return h; };
     global.clearInterval = function (h) { timers.delete(h); return clearI.apply(this, arguments); };
     const vis = [], clicks = {};
-    let visible = false;
+    let visible = false, hiddenWrites = 0, panic, changed;
     const spec = JSON.parse(fs.readFileSync(path.join(APP, 'app.json'), 'utf8'));
     const def = {}; spec.settings.forEach((s) => { if (s.key) def[s.key] = s.default; });
     def.autoScan = false; def.demo = 'off'; def.info = true;
     const noop = () => {};
     const ctx = {
         log: { info: noop, warn: noop, error: noop }, dataDir: dir,
-        settings: { get: (k) => def[k], onChange: noop },
+        settings: { get: (k) => def[k], onChange: fn => { changed = fn; } },
+        onPanic: fn => { panic = fn; },
         signals: {
             watch: async (iface) => { counts.set(iface, (counts.get(iface) || 0) + 1); watched.push(iface); return { shutdown: async () => { counts.set(iface, counts.get(iface) - 1); } }; },
         },
         ui: {
-            text: noop, image: async () => {}, onClick: (b, fn) => { clicks[b] = fn; }, onVisible: (fn) => vis.push(fn), onFocus: noop,
+            text: () => { if (!visible) hiddenWrites++; }, image: async () => { if (!visible) hiddenWrites++; }, onClick: (b, fn) => { clicks[b] = fn; }, onVisible: (fn) => vis.push(fn), onFocus: noop,
             isVisible: () => visible,
         },
-        theme: () => { throw new Error('no drawing in this test'); }, canvas: () => { throw new Error('no drawing'); },
+        theme: () => { if (!visible) hiddenWrites++; throw new Error('no drawing in this test'); }, canvas: () => { throw new Error('no drawing'); },
         hideButton: noop, onLayout: noop, onTab: noop, onScroll: noop, loop: () => ({ kick: noop }),
     };
     const show = async (on) => { visible = on; vis.forEach((f) => f('MAIN', on)); await tick(20); };
@@ -101,6 +102,21 @@ const tick = (ms) => new Promise((r) => setTimeout(r, ms || 5));
     ok(sent.some((x) => /functional 19 23,/.test(x)) && sent.some((x) => /physical 12 22/.test(x)), 'page showing: info memory and identifying too (' + sent.join(' | ') + ')');
     await show(false);
     ok(watching.total() === 0 && timers.size === 0, 'left at the end: nothing watched, no timer');
+
+    // Relaunch hidden with a cached result. A cancelled timer must not consume the first scan.
+    sent.length = 0; def.autoScan = true; vis.length = 0;
+    await impl.start(ctx);
+    ok(impl.deferHiddenRhmi && impl.localStatusOnly, 'local startup, no eager models');
+    await show(true); await show(false); await tick(1550);
+    ok(sent.length === 0 && hiddenWrites === 0, 'no scan or model writes while hidden');
+    await show(true); panic(true); await tick(1550);
+    ok(sent.length === 0, 'stop all cancels pending automatic read');
+    panic(false); await show(false); await show(true); changed(); changed();
+    await tick(1650);
+    ok(sent.filter(x => /^functional 19 2,/.test(x)).length === 1, 'one auto read after confirmed return');
+    await show(false); await show(true); await tick(1550); await show(false);
+    ok(sent.filter(x => /^functional 19 2,/.test(x)).length === 1, 'no duplicate read after another return');
+    ok(hiddenWrites === 0 && !watching.total() && !timers.size, 'hidden screen is quiet');
 
     const rm = (p) => { try { fs.readdirSync(p).forEach((f) => rm(path.join(p, f))); fs.rmdirSync(p); } catch (e) { try { fs.unlinkSync(p); } catch (e2) { /* gone */ } } };
     rm(dir);

@@ -1,0 +1,50 @@
+'use strict';
+
+const assert = require('assert');
+const {CheckControl, MAX_AGE} = require('../../apps/dtc_scanner/check-control');
+const cc = new CheckControl();
+const listItem = (id, name) => ({cCListElement: {cCIdentifer: id, cCShortName: name, cCListSymbolID: 1,
+    cCColor: 'YELLOW', cCIndentation: '', ricResourceID: 0}});
+const event = (id, name) => ({cCMessageWithSymbol: {cCMessage: {cCIdentifier: id, cCName: name, cCColor: 'RED'},
+    cCSymbol: {}}});
+const active = id => ({ccmId: id, activeState: 'AKTIV', requestorDiagAddr: 0x40});
+const view = (now, source, ids) => {
+    const current = cc.view(now);
+    assert.strictEqual(current.source, source);
+    assert.deepStrictEqual(current.rows.map(row => row.id), ids);
+    return current.rows;
+};
+view(1, 'unknown', []);
+cc.instrumentEvent(event(42, 'Давление'), 100, true);
+cc.instrumentList([listItem(0, 'Есть текст'), listItem(65535, 'Есть текст')], 101, true);
+view(101, 'message', [42]);
+cc.instrumentList([listItem(1, 'Первое'), listItem(2, 'Второе'), listItem(0, 'Заглушка')], 102, true);
+view(102, 'list', [1, 2]);
+cc.masterList([active(1), {ccmId: 2, activeState: 1}], 103);
+assert.strictEqual(view(103, 'master', [1])[0].name, 'Первое');
+cc.masterList([active(2)], 104);
+view(104, 'master', [2]);
+cc.masterList([], 105);
+view(105, 'master', []);
+cc.master = null;
+view(105, 'list', [1, 2]);
+cc.masterList([{ccmId: 2, activeState: 'INVALID'}], 106);
+view(106, 'list', [1, 2]);
+cc.instrumentList([], 107, true);
+view(107, 'list', []);
+cc.instrumentList([listItem(65535, 'Заглушка')], 108, true);
+view(108, 'message', [42]);
+cc.instrumentEvent({cCMessageStruct:{cCIdentifier: 0, cCName:'Есть текст'}}, 109, true);
+view(109, 'unknown', []);
+cc.masterList([active(7)], 1000);
+cc.instrumentList([listItem(8, 'Свежее')], 2000, true);
+view(1000 + MAX_AGE, 'master', [7]);
+view(1001 + MAX_AGE, 'list', [8]);
+view(2001 + MAX_AGE, 'unknown', []);
+cc.masterList([active(9)], 100000);
+cc.instrumentList([listItem(9, 'Девять')], 100000, true);
+cc.list = null; cc.message = null;
+assert.strictEqual(view(100000, 'master', [9])[0].name || '', '');
+cc.reset();
+view(100000, 'unknown', []);
+console.log('Check Control: both cluster union forms, sentinel rows, source priority, complete replacement and expiry passed');

@@ -112,7 +112,7 @@ ok(new Sanity(saved).events.length === saved.events.length, 'and they load back'
     const S = {}; spec.settings.forEach((x) => { S[x.key] = x.default; });
     S.demo = 'on'; S.autoScan = false;
     const noop = () => {}, watching = new Map(), onChange = [], vis = [];
-    let frame = null, tab = null, texts = [], frameSel = null, frameTabs = null;
+    let visible = false, frame = null, tab = null, texts = [], frameSel = null, frameTabs = null;
     const G = require(path.join(KIT, 'gauges')), gFrame = G.frame;
     G.frame = function (cv, t, tabs, sel) { frameTabs = tabs; frameSel = sel; return gFrame.apply(this, arguments); };
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'faults-pl-'));
@@ -120,7 +120,7 @@ ok(new Sanity(saved).events.length === saved.events.length, 'and they load back'
         log: { info: noop, warn: (e) => console.log('warn ' + e), error: noop }, dataDir: dir, spec,
         settings: { get: (k) => S[k], onChange: (f) => onChange.push(f) },
         signals: { watch: async (iface) => { watching.set(iface, (watching.get(iface) || 0) + 1); return { shutdown: async () => { watching.set(iface, watching.get(iface) - 1); } }; } },
-        ui: { text: noop, image: async () => {}, onClick: noop, onVisible: (f) => vis.push(f), onFocus: noop, isVisible: () => false },
+        ui: { text: noop, image: async () => {}, onClick: noop, onVisible: (f) => vis.push(f), onFocus: noop, isVisible: () => visible },
         theme: () => themes.theme('m_tricolour'), hideButton: noop, onLayout: noop, onScroll: noop,
         loop: (nm, f, fn) => { frame = fn; return { kick: noop }; }, onTab: (fn) => { tab = fn; },
         canvas: (w, h) => { const cv = new Recorder(w, h), text = cv.text.bind(cv); texts = []; cv.text = (x, ...a) => { texts.push(String(x)); return text(x, ...a); }; return cv; },
@@ -130,6 +130,9 @@ ok(new Sanity(saved).events.length === saved.events.length, 'and they load back'
     const PL = ['de.bmw.infotainment.vehicle.CDS', 'de.bmw.infotainment.vehicle.CDS2', 'de.bmw.infotainment.vehicle.Vehicle2', 'de.bmw.infrastructure.EnvironmentalInformation'];
     const CC = ['de.bmw.infotainment.KombiInterface_2', 'de.bmw.infotainment.checkcontrol.CheckControlMaster', 'de.bmw.infotainment.vehicle.CDS'];
     ok(on().length === 0 && diags === 0, 'app running, page not shown: nothing watched, no diagnostic link (' + on().join(', ') + ')');
+    await frame();
+    ok(frameTabs === null, 'no render while hidden');
+    visible = true;
     vis.forEach((f) => f('MAIN', true));
     await new Promise((r) => setTimeout(r, 30));
     ok(PL.every((i) => on().indexOf(i) >= 0) && watching.get('de.bmw.infotainment.vehicle.CDS') === 2, 'page shown: the four passive Plausibility watches, beside Check Control\'s (' + on().join(', ') + ')');
@@ -158,6 +161,7 @@ ok(new Sanity(saved).events.length === saved.events.length, 'and they load back'
     S.plausibility = true; onChange.forEach((f) => f());
     await new Promise((r) => setTimeout(r, 30));
     ok(PL.every((i) => on().indexOf(i) >= 0), 'on again: watched again');
+    visible = false;
     vis.forEach((f) => f('MAIN', false));
     await new Promise((r) => setTimeout(r, 30));
     ok(on().length === 0, 'page left: every watch shut down (' + on().join(', ') + ')');

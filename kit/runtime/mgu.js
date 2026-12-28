@@ -684,7 +684,7 @@ class Widget {
 /* ---------------- generic settings screen ---------------- */
 // the app's own rows at the bottom of the settings where the kit draws them (ctx.settingsRow)
 const settingsRows = [];
-function wireSettings(ctx) {
+function wireSettings(ctx, deferredState) {
     const { ui, settings } = ctx;
     // hidden settings (kept by the app itself, never on a screen) have no component to look up
     const schema = settings.schema.filter((s) => !s.hidden);
@@ -693,7 +693,7 @@ function wireSettings(ctx) {
     // choice / number settings are drop-downs (kit/tools/build.py): their rows are the values in this order
     // (iDrive 8 has no drop-downs: there every setting is a row, label | value, a press steps to the next value)
     const values = (s) => (ui.id8 ? null : s.type === 'choice' ? (s.options || []).map((o) => o[0]) : s.type === 'number' ? s.steps || [] : null);
-    const refresh = () => Promise.all(schema.map((s) => {
+    const writeRows = () => Promise.all(schema.map((s) => {
         const comp = 'SET_' + s.key.toUpperCase();
         if (!ui.comp(comp)) return null;
         // one another setting offers it ("when"): shown or not as that one is
@@ -703,6 +703,29 @@ function wireSettings(ctx) {
         // other types: two-row buttons in the wide settings state, label above, value below
         return ui.cells(comp, 0, { Text1stRow: s.label, Text2ndRow: settings.display(s.key) });
     }));
+    // A background start can build the local components before the HMI has their models.
+    // Bind actions at startup; prepare the native settings state only once it is shown.
+    let resources = null;
+    const refresh = () => {
+        if (!deferredState) return writeRows();
+        if (!ui.isVisible(deferredState)) return Promise.resolve();
+        if (!resources) {
+            const state = ui.comp(deferredState);
+            resources = (async () => {
+                if (!state) throw new Error('settings state unavailable');
+                if (state.updateResources) await state.updateResources();
+                return true;
+            })().catch(error => {
+                resources = null; // the next opening can retry
+                ctx.log.warn('settings resources ' + deferredState + ': ' + error);
+                return false;
+            });
+        }
+        return resources.then(ready => ready && ui.isVisible(deferredState) ? writeRows() : null);
+    };
+    if (deferredState) ui.onVisible((name, on) => {
+        if (name === deferredState && on) refresh().catch(error => ctx.log.warn('settings screen: ' + error));
+    });
     schema.forEach((s) => {
         const comp = 'SET_' + s.key.toUpperCase();
         if (values(s)) {
@@ -1010,6 +1033,9 @@ async function runInner(impl) {
     const settingsScreen = !!(SPEC.settings && SPEC.settings.length) && !(SPEC.screens || []).some((s) => s.settings === true);
     // visibility of our states (pauses rendering when the user leaves); the HMI's settings screen too (the
     // drawn screen gives way to it: display.js)
+    const deferHiddenRhmi = !!(impl && impl.deferHiddenRhmi === true);
+    const settingsPage = (SPEC.screens || []).find(s => s.settings === true);
+    const deferredSettings = deferHiddenRhmi && (settingsScreen ? 'SETTINGS' : settingsPage && settingsPage.name);
     const tracked = (SPEC.screens || []).concat(settingsScreen ? [{ name: 'SETTINGS' }] : []);
     tracked.forEach((s) => {
         const st = ui.comp(s.name);
@@ -1041,6 +1067,7 @@ async function runInner(impl) {
         entryUuids = ((appDesc.application && appDesc.application.entryPoints) || []).map((e) => e.uuid);
     } catch (e) { log.warn('no rhmiData/application.json: ' + e); }
     const mainState = ui.comp(mainName);
+    const deferEntryResources = deferHiddenRhmi && (SPEC.screens || []).some(s => s.name === mainName && s.kind === 'canvas');
     // (asked now, not waited for: the screens and the app start go on meanwhile, a tap waits for its own)
     const mapped = {};
     entryUuids.forEach((uuid) => {
@@ -1058,9 +1085,10 @@ async function runInner(impl) {
         const map = m === true ? Promise.resolve() : m && m.then ? m.then(() => (mapped[uuid] === true ? null : ui.rhmi.mapEntryState(uuid, mainState).then(() => { mapped[uuid] = true; })))
             : ui.rhmi.mapEntryState(uuid, mainState).then(() => { mapped[uuid] = true; });
         opening = map
-            .then(() => (mainState && mainState.updateResources ? mainState.updateResources().catch(() => {}) : null))
+            .then(() => (!deferEntryResources && mainState && mainState.updateResources ? mainState.updateResources().catch(() => {}) : null))
             .then(() => ui.rhmi.openEntryState(uuid))
-            .then(() => ui._setVisible(mainName, true))
+            // A successful open request need not have put MAIN on the display.
+            .then(() => { if (!deferEntryResources) ui._setVisible(mainName, true); })
             .catch((e) => {
                 if ((tries || 1) > 1 && /INVALID/.test(String(e && e.message ? e.message : e) + ' ' + JSON.stringify(e || {}))) again = true;
                 else log.error('open entry state', e);
@@ -1128,9 +1156,10 @@ async function runInner(impl) {
     // makes every later createResourceHandles fail with INVALID_VALUE)
     await step('screen resources', Promise.all((SPEC.screens || []).filter((s) => s.kind !== 'canvas')
         .concat(settingsScreen ? [{ name: 'SETTINGS' }] : [])
+        .filter(s => s.name !== deferredSettings)
         .map((s) => ui.comp(s.name)).filter((st) => st && st.updateResources)
         .map((st) => st.updateResources())), 4000);
-    await step('settings screen', wireSettings(ctx), 3000);
+    await step('settings screen', wireSettings(ctx, deferredSettings), 3000);
     if (followsHmi && !boot.safe) {
         const { followDisplayLanguage } = require('./hmi-language');
         Promise.resolve().then(() => followDisplayLanguage(require('oap-sdk').someipBuilders, ui, log))

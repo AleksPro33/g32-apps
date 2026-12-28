@@ -622,6 +622,9 @@ def build(app_id, language='en', preview_only=False):
     stage = os.path.join(DIST, app_id)
     # The source folder may use display casing; keep the installed identity stable.
     app_id = spec['id']
+    # Store assigns a numeric suffix to an existing app id. Keep the assigned
+    # identity, and build resources from this package even in a single-app tree.
+    diagnostic_app = re.fullmatch(r'dtc_scanner[0-9]*', app_id) is not None
     shutil.rmtree(stage, ignore_errors=True)
     src = os.path.join(stage, 'source')
     os.makedirs(os.path.join(src, 'javascript', 'kit'))
@@ -695,13 +698,15 @@ def build(app_id, language='en', preview_only=False):
             shutil.copy(os.path.join(adir, f), os.path.join(src, 'javascript', f))
             print('  %s (committed)' % f)
     # kit runtime
-    if app_id == 'dtc_scanner' and language in ('zh-CN', 'ru'):
+    if diagnostic_app and language in ('zh-CN', 'ru'):
         module = 'build_diagnostic_zh' if language == 'zh-CN' else 'build_diagnostic_ru'
         catalog = __import__(module).catalog
         with tempfile.TemporaryDirectory(prefix='mgu-diagnostic-') as temporary:
+            database = os.path.join(src, 'javascript', 'dtc_db.pack')
+            translations = catalog(database) if language == 'ru' else catalog()
             data = os.path.join(temporary, language + '.json')
             with open(data, 'w', encoding='utf-8', newline='\n') as file:
-                json.dump(catalog(), file, ensure_ascii=False, separators=(',', ':'))
+                json.dump(translations, file, ensure_ascii=False, separators=(',', ':'))
             pack_data.pack(temporary, os.path.join(src, 'javascript', 'diagnostic_i18n.pack'))
     kr = os.path.join(KIT, 'runtime')
     for f in os.listdir(kr):
@@ -767,7 +772,7 @@ def build(app_id, language='en', preview_only=False):
             shutil.copy(os.path.join(KIT, 'localization', 'fonts', name), os.path.join(fonts, target))
     if language == 'zh-CN':
         # Diagnostic glyphs are Chinese-only; keep the English runtime atlas intact.
-        if app_id == 'dtc_scanner':
+        if diagnostic_app:
             shutil.copy(os.path.join(KIT, 'localization', 'fonts', 'diagnostic-zh-CN.json'),
                         os.path.join(src, 'javascript', 'kit', 'fonts', 'cjk.json'))
     credits = [credit(tag) for tag in (hmi_locales or [language])]

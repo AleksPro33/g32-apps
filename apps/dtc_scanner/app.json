@@ -1,18 +1,18 @@
 {
   "id": "dtc_scanner",
   "title": "Ошибки",
-  "description": "BMW G32 · 33 блока, проверка после сброса, отчёт B57 и история слепых зон",
+  "description": "BMW G32 · Русский словарь диагностики, сообщения приборки и запуск iDrive 7",
   "texts": {
     "ru": {
       "title": "Ошибки",
-      "description": "BMW G32 · 33 блока, проверка после сброса, отчёт B57 и история слепых зон"
+      "description": "BMW G32 · Русский словарь диагностики, сообщения приборки и запуск iDrive 7"
     },
     "ru-RU": {
       "title": "Ошибки",
-      "description": "BMW G32 · 33 блока, проверка после сброса, отчёт B57 и история слепых зон"
+      "description": "BMW G32 · Русский словарь диагностики, сообщения приборки и запуск iDrive 7"
     }
   },
-  "version": "2.16.0",
+  "version": "2.16.1",
   "autostart": true,
   "vendor": "custom",
   "loggingId": "OA95",
@@ -55,8 +55,13 @@
       "statusEngineSpeed2": "rs",
       "statusEngineTemperature": "rs"
     },
+    "de.bmw.infrastructure.VehicleInformation": {
+      "_optional": "Проверка положения P перед открытием по AppStart",
+      "DataPowerTrain2": "s",
+      "statusGearboxDrive": "s"
+    },
     "de.bmw.infotainment.vehicle.Vehicle2": {
-      "_optional": "the Plausibility tab's speed",
+      "_optional": "speed and parked AppStart",
       "statusCarSpeed2": "rs"
     },
     "de.bmw.infotainment.vehicle.CDS2": {
@@ -71,6 +76,7 @@
   "screens": [
     {
       "name": "MAIN",
+      "deferBarUntilVisible": true,
       "kind": "canvas",
       "title": "Fault Scanner",
       "buttons": [

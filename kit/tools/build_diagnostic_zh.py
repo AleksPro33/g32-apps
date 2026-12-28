@@ -18,8 +18,8 @@ ROOT = Path(__file__).resolve().parents[2]
 LOCALIZATION = ROOT / 'kit/localization'
 
 
-def database_strings():
-    data = (ROOT/'apps/dtc_scanner/dtc_db.pack').read_bytes()
+def database_strings(database=None):
+    data = (Path(database) if database is not None else ROOT/'apps/dtc_scanner/dtc_db.pack').read_bytes()
     if data[:8] != b'MGUPACK1':
         raise ValueError('Not an MGUPACK1 database')
     length = struct.unpack('<I', data[8:12])[0]

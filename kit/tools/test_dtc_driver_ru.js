@@ -116,6 +116,31 @@ async function page(i, name) {
     assert(details.includes('не подтверждает поломку двигателя') && details.includes('набор 3') && details.includes('NRC 22'), details);
     await page(0);
     const cc = require(path.join(stage, 'demo')).cc.concat([{id: 910, name: 'Unknown car message'}, {id: 911}]);
+    // The panel title is rendered into a cached layer; the outer recorder only sees its blit.
+    const gauges = kit('gauges'), panel = gauges.panel;
+    let titles = [];
+    gauges.panel = function (cv, theme, x, y, w, h, title) {
+        titles.push(title);
+        return panel.apply(this, arguments);
+    };
+    try {
+        watches.ccList([{cCListElement: {cCIdentifer: 0, cCShortName: 'Заглушка'}}]);
+        watches.newCCMessage({cCMessageWithSymbol: {cCSymbol: {}, cCMessage: {cCIdentifier: 42, cCName: 'Данные приборки'}}});
+        const eventView = await page(1);
+        assert(titles.includes('Последнее сообщение приборки · активность неизвестна'), titles);
+        assert(eventView.includes('Данные приборки') && !eventView.includes('Заглушка'), eventView);
+        const healthReport = () => settings[0].open().contents().map(b => b.toString()).join('\n');
+        assert(healthReport().includes('активность неизвестна') && healthReport().includes('42 · Данные приборки'));
+        titles = [];
+        watches.ccList([{cCListElement: {cCIdentifer: 33, cCShortName: 'Запись из списка'}}]);
+        const listView = await page(1);
+        assert(titles.includes('Список приборки · активность неизвестна'), titles);
+        assert(listView.includes('Запись из списка') && !listView.includes('Данные приборки'), listView);
+        assert(healthReport().includes('33 · Запись из списка'));
+        watches.basicList([]);
+        assert((await page(1)).includes('Активных предупреждений нет'));
+        assert(healthReport().includes('Активные предупреждения — нет'));
+    } finally { gauges.panel = panel; }
     watches.basicList(cc.map((m) => ({ccmId: m.id, activeState: 0, requestorDiagAddr: m.ecu})));
     watches.ccList(cc.map((m) => ({cCIdentifier: String(m.id), cCName: m.name, cCColor: m.color})));
     watches.cbsDataServiceList([{cBSIdentifier: 1, cBSServiceName: 'Engine oil', cBSServiceWay: '1200 km', cBSColor: 'GREEN'}]);
