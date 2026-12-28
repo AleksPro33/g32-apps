@@ -30,7 +30,7 @@ module.exports={
       "kind": "app",
       "name": "Ошибки",
       "source": "G32",
-      "version": "2.16.1",
+      "version": "2.16.2",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0",

@@ -1,18 +1,18 @@
 {
   "id": "dtc_scanner",
   "title": "Ошибки",
-  "description": "BMW G32 · Русский словарь диагностики, сообщения приборки и запуск iDrive 7",
+  "description": "BMW G32 · 33 блока, русский словарь, сообщения приборки и единицы измерения iDrive",
   "texts": {
     "ru": {
       "title": "Ошибки",
-      "description": "BMW G32 · Русский словарь диагностики, сообщения приборки и запуск iDrive 7"
+      "description": "BMW G32 · 33 блока, русский словарь, сообщения приборки и единицы измерения iDrive"
     },
     "ru-RU": {
       "title": "Ошибки",
-      "description": "BMW G32 · Русский словарь диагностики, сообщения приборки и запуск iDrive 7"
+      "description": "BMW G32 · 33 блока, русский словарь, сообщения приборки и единицы измерения iDrive"
     }
   },
-  "version": "2.16.1",
+  "version": "2.16.2",
   "autostart": true,
   "vendor": "custom",
   "loggingId": "OA95",
@@ -69,8 +69,9 @@
       "statusLongitudinalAccelerationMassCenter": "rs"
     },
     "de.bmw.infrastructure.EnvironmentalInformation": {
-      "_optional": "the Plausibility tab's outside temperature",
-      "ExteriorTemperature": "s"
+      "_optional": "outside temperature for Plausibility and distance units for OAP CurrentVehicleUnits",
+      "ExteriorTemperature": "s",
+      "UnitBN2020": "rs"
     }
   },
   "screens": [
