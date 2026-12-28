@@ -82,7 +82,19 @@ class Diag extends EventEmitter {
         this.parkedHeld = 0;
     }
 
-    async init() {
+    init() {
+        if (!this.guardsStarted) {
+            this.guardsStarted = true;
+            this._watchSleep();
+        }
+        if (this.p && !this.error) return Promise.resolve(this);
+        if (!this.initializing) {
+            this.initializing = this._connect().then(() => { this.initializing = null; return this; });
+        }
+        return this.initializing;
+    }
+
+    _watchSleep() {
         watchCondition(this.signals, this.log, (n) => {
             if (n === undefined) { this.ignitionUntil = Date.now() + INVALID_GRACE_MS; return; }
             if (!this.stateSeen) { this.stateSeen = true; this.log.info('diagnostics: sleep guard: the car\'s state ' + n); }
@@ -96,12 +108,29 @@ class Diag extends EventEmitter {
             if (!on && !this.offSince) this.offSince = Date.now();
             else if (on && this.offSince) { this.offSince = 0; if (!this.parkedSince) this._awake('the head unit is on again (' + raw + ')'); }
         });
+    }
+
+    async _connect() {
         try {
-            this.p = await this.signals.proxy(IFACE, INSTANCE);
-            await this.signals.on(this.p, 'sendTasuResponse', (v) => this._onResponse(v), this.log);
-            await this.signals.onAvailable(this.p, (a) => { this.available = a; this.emit('available', a); });
+            // Resume on the same proxy if availability setup failed after subscribing to replies.
+            if (!this.connectingProxy) this.connectingProxy = await this.signals.proxy(IFACE, INSTANCE);
+            if (!this.responseSubscribed) {
+                const sub = await this.signals.on(this.connectingProxy, 'sendTasuResponse', v => this._onResponse(v), this.log);
+                if (sub === false) throw new Error('TASU response subscription refused');
+                this.responseSubscribed = true;
+            }
+            let ready = false, initial;
+            const update = a => { this.available = a; this.emit('available', a); };
+            await this.signals.onAvailable(this.connectingProxy, a => {
+                if (ready) update(a); else initial = a;
+            });
+            this.p = this.connectingProxy;
+            this.error = null;
+            ready = true;
+            if (initial !== undefined) update(initial);
             this.log.info('TASU proxy ready (available=' + this.available + ')');
         } catch (e) {
+            this.available = false;
             this.error = String(e);
             this.log.warn('TASU: ' + e);
         }
@@ -131,16 +160,27 @@ class Diag extends EventEmitter {
         const retryBaseMs = opts && opts.retryBaseMs || this.busyMs;
         if (!this.quiet) this.log.info('UDS -> ' + hex(target) + ': ' + hex(sid) + ' ' + d.map((x) => hex(x)).join(' '));
         for (let attempt = 0; ; attempt++) {
-            const r = await this.signals.call(queue.endpoint(this, opts), 'sendTasuRequest', {
+            const deadline = opts && opts.sendDeadline;
+            const remaining = deadline ? deadline - Date.now() : callTimeoutMs;
+            if (remaining <= 0) throw new Error('TASU request deadline');
+            const proxy = queue.endpoint(this, opts);
+            // signals.call may dispatch on a later native tick, after the scan released the queue.
+            const endpoint = deadline ? {callMethod: (...args) => {
+                if (Date.now() >= deadline) throw new Error('TASU request deadline');
+                return proxy.callMethod(...args);
+            }} : proxy;
+            const r = await this.signals.call(endpoint, 'sendTasuRequest', {
                 sourceAddress: TESTER, targetAddress: target, serviceID: sid, subroutineID: 0,
                 udsDataLength: d.length, udsData: Buffer.from(d), deadlockTime: 0,
-            }, callTimeoutMs);
+            }, Math.min(callTimeoutMs, remaining));
             const v = r && typeof r === 'object' ? (r.TasuErrorEnum || Object.keys(r).map((k) => r[k]).find((x) => typeof x === 'string')) : r;
             const verdict = v === undefined ? 'NO_ERROR' : String(v);
             if (!/TEMPORARILY_NOT_ACCEPTED|BUSY/i.test(verdict) || attempt >= maxRetries) return verdict;
             this.busy++;
             if (this.busyLog) this.log.info('transport busy (' + verdict + '), retrying');
-            await new Promise((res) => setTimeout(res, retryBaseMs * (attempt + 1)));
+            const pause = retryBaseMs * (attempt + 1);
+            if (deadline && Date.now() + pause >= deadline) throw new Error('TASU request deadline');
+            await new Promise((res) => setTimeout(res, pause));
         }
     }
 
@@ -160,32 +200,53 @@ class Diag extends EventEmitter {
     async _functional(sid, data, opts) {
         if (this.parked() && this._held()) return new Map();
         const idleMs = (opts && opts.idleMs) || 4000, maxMs = (opts && opts.maxMs) || 25000;
-        const replies = new Map();
-        let idle, hard, onFrame, onErr, finish, kick;
-        const done = new Promise((resolve) => {
-            finish = () => { clearTimeout(idle); clearTimeout(hard); this.removeListener('frame', onFrame); this.removeListener('tasError', onErr); resolve(replies); };
-            kick = (ms) => { clearTimeout(idle); idle = setTimeout(finish, ms); };
-            onFrame = (f) => {
-                // every app gets every frame: only this service's answer (or refusal) is a reply
-                if (f.uds[0] !== sid + 0x40 && !(f.uds[0] === 0x7F && f.uds[1] === sid)) return;
-                if (sid === 0x19 && f.uds[0] === 0x59 && f.uds[1] !== (data || [])[0]) return;   // 0x19 echoes its sub-function
-                // 0x22 echoes its identifier: another app's read of the same unit (62 F4 70 ..) isn't this scan's answer,
-                // and a refusal, which names no identifier (maybe another app's), never replaces an answer
-                if (sid === 0x22 && f.uds[0] === 0x62 && (f.uds[1] !== (data || [])[0] || f.uds[2] !== (data || [])[1])) return;
-                if (sid === 0x22 && f.uds[0] === 0x7F && replies.has(f.ecu) && replies.get(f.ecu)[0] === 0x62) return;
-                const pending = f.uds[0] === 0x7F && f.uds[2] === 0x78;
-                if (!pending || !replies.has(f.ecu)) replies.set(f.ecu, f.uds);
-                if (opts && opts.onReply && !pending) opts.onReply(f.ecu, replies.size);
-                kick(pending ? 10000 : idleMs);
+        const request = data || [];
+        const replies = new Map(), pendingUntil = new Map();
+        const deadline = Date.now() + maxMs;
+        return new Promise((resolve, reject) => {
+            let idle, hard, finished = false, accepted = false, lastFrame = 0;
+            const finish = error => {
+                if (finished) return;
+                finished = true;
+                clearTimeout(idle); clearTimeout(hard);
+                this.removeListener('frame', onFrame); this.removeListener('tasError', onErr);
+                if (error) reject(error); else resolve(replies);
             };
-            onErr = (e) => this.log.warn('TASU error during scan: ' + e);
+            const waitForReplies = () => {
+                if (!accepted) return;
+                let end = lastFrame ? lastFrame + idleMs : Date.now() + idleMs + 2000;
+                pendingUntil.forEach(until => { end = Math.max(end, until); });
+                clearTimeout(idle);
+                idle = setTimeout(finish, Math.max(0, end - Date.now()));
+            };
+            const onFrame = f => {
+                const u = f.uds, positive = u[0] === sid + 0x40;
+                if (!positive && !(u.length === 3 && u[0] === 0x7F && u[1] === sid)) return;
+                if (positive && sid === 0x19 && (u[1] !== request[0] || (u[1] === 0x17 && u[2] !== request[2]))) return;
+                if (positive && sid === 0x22 && (u[1] !== request[0] || u[2] !== request[1])) return;
+                const prev = replies.get(f.ecu);
+                if (!positive && prev && prev[0] === sid + 0x40) return;
+                const pending = !positive && u[2] === 0x78;
+                if (!pending || !prev) replies.set(f.ecu, u);
+                lastFrame = Date.now();
+                if (pending) pendingUntil.set(f.ecu, lastFrame + 10000);
+                else {
+                    pendingUntil.delete(f.ecu);
+                    if (opts && opts.onReply) opts.onReply(f.ecu, replies.size);
+                }
+                waitForReplies();
+            };
+            const onErr = e => this.log.warn('TASU error during scan: ' + e);
             this.on('frame', onFrame); this.on('tasError', onErr);
+            hard = setTimeout(() => finish(accepted ? null : new Error('TASU request deadline')), maxMs);
+            const sendOpts = Object.assign({}, opts, {sendDeadline: deadline});
+            this.send(ALL, sid, data, sendOpts).then(verdict => {
+                if (finished) return;
+                this._check(verdict);
+                accepted = true;
+                waitForReplies();
+            }).catch(finish);
         });
-        try { this._check(await this.send(ALL, sid, data, opts)); } catch (e) { finish(); throw e; }
-        // timers from when the transport took the request (send() may have waited for it)
-        if (!idle) kick(idleMs + 2000);          // first replies can take a moment
-        hard = setTimeout(finish, maxMs);
-        return done;
     }
 
     /**
@@ -240,20 +301,31 @@ function replyTo(sid, data) {
     return (u) => (u[0] === sid + 0x40 && echo.every((b, i) => u[i + 1] === b)) || (u[0] === 0x7F && u[1] === sid);
 }
 
-/**
- * Parse a 0x19 reply. params = the request bytes after 0x19 (e.g. [0x02, 0x0C]).
- * The DTC records start after the echoed request bytes + availability mask,
- * i.e. at 1 + params.length (BMW: offset 10 + params/2 in the full frame).
- */
-function parseDtcReply(uds, params) {
-    if (!uds || !uds.length) return { ok: false, nrc: null, dtcs: [] };
-    if (uds[0] === 0x7F) return { ok: false, nrc: uds[2], dtcs: [] };
-    if (uds[0] !== 0x59 || uds[1] !== params[0]) return { ok: false, nrc: null, dtcs: [] };
-    const out = [];
-    for (let i = 1 + params.length; i + 4 <= uds.length; i += 4) {
-        out.push({ code: hex(((uds[i] << 16) | (uds[i + 1] << 8) | uds[i + 2]) >>> 0, 6), status: uds[i + 3] });
+function validBytes(bytes) {
+    if (!Array.isArray(bytes) && !(bytes instanceof Uint8Array)) return false;
+    for (let i = 0; i < bytes.length; i++) {
+        if (!Number.isInteger(bytes[i]) || bytes[i] < 0 || bytes[i] > 255) return false;
     }
-    return { ok: true, nrc: null, dtcs: out };
+    return true;
+}
+
+/** 59 02 <available> or 59 17 <memory> <available>, followed by four-byte records. */
+function parseDtcReply(uds, params) {
+    const result = { ok: false, nrc: null, available: null, dtcs: [] };
+    if (!validBytes(params) || !validBytes(uds)) return result;
+    const info = params[0] === 0x17;
+    if ((!info && params[0] !== 2) || params.length !== (info ? 3 : 2)) return result;
+    if (uds[0] === 0x7F && uds[1] === 0x19 && uds.length === 3) { result.nrc = uds[2]; return result; }
+    const header = info ? 4 : 3;
+    if (uds[0] !== 0x59 || uds[1] !== params[0] || (info && uds[2] !== params[2]) ||
+        uds.length < header || (uds.length - header) % 4 !== 0) return result;
+    result.available = uds[header - 1];
+    if (!(result.available & params[1])) return result;
+    result.ok = true;
+    for (let i = header; i < uds.length; i += 4) {
+        result.dtcs.push({ code: hex((uds[i] << 16) | (uds[i + 1] << 8) | uds[i + 2], 6), status: uds[i + 3] });
+    }
+    return result;
 }
 
 /** ISO 14229 DTC status byte -> the label we show + severity. */

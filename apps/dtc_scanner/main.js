@@ -18,7 +18,7 @@
  *           alone when it is opened. Read only; the bytes are shown as the unit sent them (no tables for their names).
  *   Bus page: how fast each unit answers our requests (NRC 78 waits counted) and how many we send a second.
  *   Developer report (Settings > Developer report as QR, devreport.js, #239): every unit of the last scan with its SGBD
- *           index and software version (22 F1 89), the engine unit's identifiers from Live Data's built-in catalog with
+ *           index and software version (22 F1 89), the matched B57 profile's four DIDs with
  *           their answer or NRC, and the faults, as JSON lines in the QR log's codes (kit/tools/qrlog_decode.py reads them
  *           back). Read once on request, only while the sheet shows, 22 alone; a VIN in an answer is masked.
  *   Plausibility (plausibility.js, three pages: Checks, History, How it works): values that have to agree, watched
@@ -115,6 +115,8 @@ function describe(addr, rawCode) {
     const own = text(key);
     if (own) return ascii(own);
     const v = variant(addr);
+    const variantOwn = v && OWN[hex(addr) + ':' + v + ':' + code];
+    if (variantOwn) return ascii(variantOwn);
     // exactly this unit type's text, else the one all unit types at this address agree on
     const iv = (v && DB.get('tables/variant/' + v.toLowerCase() + '.json', code)) || DB.get('tables/addr/' + hex(addr) + '.json', code);
     if (iv) return ascii(iv);
@@ -174,7 +176,30 @@ mgu.run({
         // another app), and a scan left half way stops after the request under way
         let diag = null, diagReady = null, away = true;
         const timing = new CTX.Timing();
-        const getDiag = () => diagReady || (diagReady = new Diag(ctx.signals, log).init().then((d) => { d.interactive = true; diag = timing.watch(d); changed(); return d; }));
+        // The proxy can be created before TASU publishes availability. Wait locally,
+        // without acquiring a queue grant or retrying any command.
+        async function waitForLink(link, wanted) {
+            for (let i=0; i<25 && !link.error && link.available === false && wanted(); i++)
+                await new Promise(resolve=>setTimeout(resolve,100));
+            return link;
+        }
+        function getDiag() {
+            if (!diag) diag = new Diag(ctx.signals,log);
+            if (!diagReady) diagReady = diag.init().then(d => {
+                if (d.error) { diagReady = null; throw Error(d.error); }
+                d.interactive = true;
+                timing.watch(d);
+                changed();
+                return d;
+            }, err => { diagReady = null; throw err; });
+            return diagReady.then(async d => {
+                if (d.p) {
+                    await waitForLink(d, () => !away && !useDemo());
+                    if (d.available === false) throw Error('TASU offline');
+                }
+                return d;
+            });
+        }
 
         /* ---------- state ---------- */
         const FILE = path.join(ctx.dataDir, 'last_scan.json');
@@ -198,8 +223,8 @@ mgu.run({
             const before = scan && scan.demo ? demoPrev : prev;
             if (!scan || !before || !!before.demo !== !!scan.demo || !Array.isArray(before.ecus) ||
                 (!scan.demo && (!before.mask || before.mask !== scan.mask))) return null;
-            const both = new Set(before.ecus.filter(coverage.read).map((e) => e.addr)
-                .filter((a) => scan.ecus.some((e) => e.addr === a && coverage.read(e))));
+            const both = new Set(before.ecus.filter(e => coverage.comparable(e,
+                scan.ecus.find(n => n.addr === e.addr), scan.mask || 255)).map(e => e.addr));
             if (!both.size) return null;
             const was = new Set(), now = new Set(), gone = [];
             before.ecus.forEach((e) => e.dtcs.forEach((d) => was.add(fkey(e.addr, d))));
@@ -242,7 +267,16 @@ mgu.run({
             }
         });
         // for the health report: the 12 V charge (%), oil and coolant (deg C), the service items { name, colour, way, date }
-        const health = { soc12: null, oil: null, coolant: null, service: null };
+        const health = {};
+        function sample(key,value) { health[key] = {value, at:Date.now()}; }
+        function currentHealth() {
+            const values = {}, now = Date.now();
+            for (const key of ['soc12','oil','coolant','service']) {
+                const s = health[key];
+                values[key] = s && now >= s.at && now - s.at <= 30000 ? s.value : null;
+            }
+            return values;
+        }
         const CBS_COLOURS = { DEFAULT: 0, RED: 1, YELLOW: 2, GREEN: 3, ORANGE: 4 };
         const findKey = (v, key) => {
             if (!v || typeof v !== 'object') return null;
@@ -253,18 +287,20 @@ mgu.run({
         const plain = (x) => String(x === undefined || x === null ? '' : x).replace(/[\x00-\x1f\x7f]/g, '').trim();
         const cbs = (v) => {
             const arr = Array.isArray(v) ? v : (v && (v.cbsDataServiceList || v.value)) || [];
-            health.service = arr.map((e) => {
+            if (!Array.isArray(arr)) return sample('service',null);
+            sample('service',arr.map((e) => {
                 const it = findKey(e, 'cBSIdentifier') || {}, c = it.cBSColor;
                 return { id: it.cBSIdentifier, name: plain(it.cBSServcieName || it.cBSServiceName), colour: typeof c === 'number' ? c : CBS_COLOURS[String(c)] || 0,
                     way: plain(it.cBSServiceWay), date: plain(it.cBSServiceDate) };
-            }).filter((e) => e.id !== undefined && e.name);
+            }).filter((e) => e.id !== undefined && e.name));
         };
         const cds = {
-            statusBattery2: (v) => { const c = v && v.conditionBatteryChargingCondition; if (typeof c === 'number' && c >= 0 && c <= 100) health.soc12 = c; },
+            statusBattery2: (v) => { const c = v && v.conditionBatteryChargingCondition; sample('soc12',Number.isFinite(c) && c >= 0 && c <= 100 ? c : null); },
             statusEngineTemperature: (v) => {
                 const o = v && v.temperatureEngineOilDrive, c = v && v.temperatureEngineDrive;
-                if (typeof o === 'number' && o !== 255) health.oil = o - 48;
-                if (typeof c === 'number' && c !== 255) health.coolant = c - 48;
+                const decode = n => Number.isInteger(n) && n >= 0 && n < 255 ? n - 48 : null;
+                sample('oil',decode(o));
+                sample('coolant',decode(c));
             },
         };
         /* ---------- Plausibility: values that have to agree (plausibility.js), checked while the app runs ---------- */
@@ -328,8 +364,25 @@ mgu.run({
                 ccSeen = false;
                 ccNames.clear();
                 cc.clear();                     // (what went out while away wasn't heard: the list is read afresh)
+                const watch = (iface, handlers, reset) => {
+                    let blocked = false;
+                    const guarded = {};
+                    Object.keys(handlers).forEach(key => {
+                        guarded[key] = value => {
+                            if (!blocked && generation === listenerId && !away) handlers[key](value);
+                        };
+                    });
+                    return ctx.signals.watch(iface,'1',guarded,log,{
+                        latestOnly:true, pollMs:15000,
+                        onService(state) {
+                            if (generation !== listenerId) return;
+                            if (state === 'online') blocked = false;
+                            if (state === 'offline' || state === 'error') { blocked = true; reset(); changed(); }
+                        }
+                    });
+                };
                 subs = Promise.all([
-                    ctx.signals.watch('de.bmw.infotainment.checkcontrol.CheckControlMaster', '1', {
+                    watch('de.bmw.infotainment.checkcontrol.CheckControlMaster', {
                         basicList: (v) => {
                             if (generation !== listenerId || !v || typeof v !== 'object') return;
                             if (Array.isArray(v) && !v.length) { ccSeen = true; cc.clear(); }
@@ -341,13 +394,16 @@ mgu.run({
                             });
                             changed();
                         },
-                    }, log),
-                    ctx.signals.watch('de.bmw.infotainment.KombiInterface_2', '1', { ccList: names, newCCMessage: names, cbsDataServiceList: cbs }, log),
-                    ctx.signals.watch('de.bmw.infotainment.vehicle.CDS', '1', cds, log),
+                    }, () => { ccSeen=false; cc.clear(); }),
+                    watch('de.bmw.infotainment.KombiInterface_2', { ccList:names, newCCMessage:names, cbsDataServiceList:cbs },
+                        () => { ccNames.clear(); delete health.service; }),
+                    watch('de.bmw.infotainment.vehicle.CDS',cds,
+                        () => { delete health.soc12; delete health.oil; delete health.coolant; }),
                 ]);
                 log.info('page shown: Check Control watched');
             } else if (!on && subs) {
-                listenerId++; ccSeen = false;
+                listenerId++; ccSeen = false; cc.clear(); ccNames.clear();
+                Object.keys(health).forEach(key=>delete health[key]);
                 const s = subs; subs = null;
                 s.then((l) => Promise.all(l.map((w) => w && w.shutdown && w.shutdown()))).catch(() => {});
                 log.info('page left: Check Control watches shut down');
@@ -357,6 +413,8 @@ mgu.run({
         /* ---------- scan / clear ---------- */
         async function doScan() {
             if (busy || away) return;
+            disarm();
+            dev.reset(null);
             const simulated = useDemo();
             detail = null; only = null; ctxCache.clear(); scroll.faults.y = scroll.ecus.y = 0;
             busy = true; phase = 'scanning'; replies = 0; msg = ''; changed();
@@ -380,22 +438,30 @@ mgu.run({
                             const p = parseDtcReply(uds, params);
                             const e = byEcu.get(addr) || { addr, dtcs: [], nrc: null, faultOK: false };
                             const ok = coverage.complete(uds, params, p);
-                            if (ok) p.dtcs.forEach((d) => e.dtcs.push({ code: d.code, status: d.status, mem }));
-                            if (mem === 'fault') { e.faultOK = ok; e.nrc = p.nrc; }
-                            else e.infoOK = ok;
+                            if (ok) p.dtcs.forEach(d => e.dtcs.push({code:d.code, status:d.status & p.available, mem, available:p.available}));
+                            if (mem === 'fault') {
+                                e.faultOK = ok; e.nrc = p.nrc; e.available = p.available;
+                                e.unsupported = p.available != null && !(p.available & mask);
+                            } else {
+                                e.infoOK = ok; e.infoNrc = p.nrc; e.infoAvailable = p.available;
+                            }
                             byEcu.set(addr, e);
                         });
                     };
                     await read([0x02, mask], 'fault');
                     if (!byEcu.size) throw Error('no replies');
                     // the info memory is extra: if it can't be read, keep the fault memory scan
+                    const infoRequested = !!settings.get('info');
                     let infoFailed = false;
-                    if (settings.get('info') && !away) {
+                    if (infoRequested && !away) {
                         msg = 'Reading info memory...'; changed();
                         try { await read([0x17, mask, 0x01], 'info'); } catch (e) { infoFailed = true; log.warn('info memory: ' + e); }
                     }
                     if (useDemo()) return;
-                    scan = { at: Date.now(), demo: false, mask, ecus: Array.from(byEcu.values()), infoFailed };
+                    const ecus = Array.from(byEcu.values());
+                    const expected = coverage.known(lastReal,ids);
+                    scan = {at:Date.now(), demo:false, mask, ecus, expected, infoRequested, infoFailed};
+                    if (infoRequested && coverage.units(scan).some(e=>!e.infoOK)) scan.infoFailed = true;
                     if (!scan.ecus.some(coverage.read)) throw Error('no readable fault memory');
                     if (lastReal) {
                         prev = lastReal;
@@ -410,8 +476,9 @@ mgu.run({
                 const n = scan.ecus.reduce((s, e) => s + e.dtcs.length, 0);
                 const c = diff();
                 log.info('scan: ' + scan.ecus.length + ' control units, ' + n + ' faults' + (c ? ', ' + c.fresh.size + ' new and ' + c.gone.length + ' gone since ' + when(c.at) : ''));
-                msg = scan.infoFailed ? 'Инфопамять недоступна' : '';
+                msg = scan.infoFailed ? 'Инфопамять прочитана не полностью' : '';
                 phase = 'done';
+                return scan;
             } catch (e) {
                 log.warn('scan failed: ' + e);
                 phase = 'error'; msg = '';
@@ -438,7 +505,7 @@ mgu.run({
                 msg = 'Identifying control units... ' + (++i) + '/' + todo.length; changed();
                 try {
                     const r = await diag.physical(a, 0x22, [0xF1, 0x50], 3000,
-                        (u) => (u[0] === 0x62 && u[1] === 0xF1 && u[2] === 0x50) || (u[0] === 0x7F && u[1] === 0x22));
+                        (u) => (u[0] === 0x62 && u[1] === 0xF1 && u[2] === 0x50) || (u[0] === 0x7F && u[1] === 0x22), {hardTimeoutMs:15000});
                     if (!r) { log.info('unit ' + hex(a) + ': no answer to 22 F1 50 (asked again next scan)'); continue; }
                     ids[hex(a)] = r[0] === 0x62 && r.length >= 6 ? hex(((r[3] << 16) | (r[4] << 8) | r[5]) >>> 0, 6) : '';
                     log.info('unit ' + hex(a) + ': SGBD index ' + (ids[hex(a)] || 'none') + (variant(a) ? ' -> ' + variant(a) : ''));
@@ -464,8 +531,8 @@ mgu.run({
                 const first = r;
                 const ext = await session(0x03);
                 if (ext && ext[0] === 0x50) {
-                    r = (await ask()) || first;
-                    await session(0x01);
+                    try { r = (await ask()) || first; }
+                    finally { await session(0x01); }
                 }
                 log.info('clear ' + hex(addr) + ': refused (' + (NRC[first[2]] || hex(first[2])) + ') - extended session: ' + (ext ? (ext[0] === 0x50 ? 'yes' : 'refused') : 'no answer') + ', then ' + (r[0] === 0x54 ? 'cleared' : 'still refused'));
             }
@@ -475,20 +542,36 @@ mgu.run({
             return { ok: false, why };
         }
 
-        let clearArmed = null;
+        let clearArmed = null, verificationText = '', verificationScan = null;
         const clearLabel = () => { changed(); return ui.text('BTN_CLEAR', clearArmed ? 'Yes, clear' : 'Clear all'); };
+        function disarm() {
+            if (!clearArmed) return;
+            clearTimeout(clearArmed); clearArmed = null;
+            ui.text('BTN_CLEAR','Clear all');
+        }
         async function doClear() {
-            if (busy) return;
-            const targets = scan ? scan.ecus.filter((e) => e.dtcs.some((d) => d.mem === 'fault')) : [];
+            if (busy || away) return;
+            if (!scan || phase !== 'done' || useDemo() !== !!scan.demo) {
+                disarm(); msg = 'Перед сбросом выполните новое сканирование'; changed(); return;
+            }
+            const before = scan;
+            const targets = before.ecus.filter(e => coverage.read(e) && e.dtcs.some(d=>d.mem==='fault'));
             if (!targets.length) { msg = scan ? 'Нет ошибок для сброса' : 'Сначала выполните сканирование'; changed(); return; }
             if (!clearArmed) {
-                clearArmed = setTimeout(() => { clearArmed = null; clearLabel(); }, 5000);
+                clearArmed = setTimeout(() => { clearArmed = null; msg = ''; clearLabel(); }, 5000);
                 msg = 'Сброс ошибок во всех блоках. Подтвердите в течение 5 с'; changed();
                 return clearLabel();
             }
             clearTimeout(clearArmed); clearArmed = null; clearLabel();
             busy = true; phase = 'clearing'; changed();
-            await getDiag();
+            dev.reset(null);
+            try {
+                if (!before.demo) await getDiag();
+                if (away || scan !== before || !!before.demo !== useDemo()) throw Error('clear cancelled');
+            } catch (e) {
+                busy = false; phase = 'error'; msg = 'Сброс не начат. Проверьте связь';
+                log.warn('clear: '+e); changed(); return;
+            }
             let ok = 0;
             const failed = [], cleared = [];
             // first to every unit at once (functional, as the workshop tester clears): the engine, e-motor and brake
@@ -504,6 +587,7 @@ mgu.run({
                 if (r && r[0] === 0x54) { ok++; cleared.push(e.addr); continue; }
                 msg = 'Сброс ошибок · ' + ecuName(e.addr) + '...'; changed();
                 if (scan.demo) { await new Promise((r) => setTimeout(r, 400)); ok++; cleared.push(e.addr); continue; }
+                if (away || useDemo()) { failed.push(hex(e.addr)); continue; }
                 try {
                     const res = await clearUnit(e.addr);
                     if (res.ok) { ok++; cleared.push(e.addr); } else failed.push(ecuName(e.addr) + ': ' + res.why);
@@ -511,21 +595,30 @@ mgu.run({
             }
             log.info('cleared ' + ok + '/' + targets.length + (failed.length ? ' - not: ' + failed.join('; ') : ''));
             if (scan.demo) DEMO.ecus.forEach((e) => { e.dtcs = e.dtcs.filter((d) => d.mem !== 'fault' || (d.status & 1)); });
+            // Keep the lock across the settling interval. Only the return value of THIS
+            // scan may establish a recurrence. An old cached page is never evidence.
+            await new Promise(resolve => setTimeout(resolve,1500));
             busy = false;
-            msg = 'Сброс выполнен в ' + ok + ' из ' + targets.length + ' блоков · повторное чтение';
-            changed();
-            await new Promise((r) => setTimeout(r, 1500));
-            const keep = msg;
-            if (away) { phase = 'idle'; changed(); }
-            await doScan();
-            // what the clear left: units that refused, and faults back at once (still present: the cause is still there)
-            const back = scan && !scan.demo ? scan.ecus.filter((e) => cleared.indexOf(e.addr) >= 0 && e.dtcs.some((d) => d.mem === 'fault')).map((e) => ecuName(e.addr)) : [];
-            if (back.length) log.info('faults back at once after the clear: ' + back.join(', '));
-            if (!msg) {
-                msg = failed.length ? 'Не удалось сбросить — ' + failed.join(';  ')
-                    : back.length ? 'Сразу после сброса коды вернулись — ' + back.join(', ')
-                        : keep.replace(' · повторное чтение', '');
+            if (away || before !== scan || !!before.demo !== useDemo()) {
+                phase='idle'; msg='Повторное чтение не выполнено'; changed(); return;
             }
+            const after = await doScan();
+            if (before.demo || useDemo()) return;
+            const result = (ok ? 'Сброс подтверждён в ' : 'Сброс не подтверждён · ') + ok + '/' + targets.length;
+            const parts = [];
+            if (failed.length) parts.push('Нет подтверждения сброса: ' + failed.join(', '));
+            if (!after) parts.unshift(result + ' · повторное чтение не удалось');
+            else {
+                const v = coverage.verification(before,after,cleared);
+                if (v.missing.length) parts.push('нет проверки блоков ' + v.missing.join(', '));
+                if (v.repeated.length) parts.push('повтор кодов ' + v.repeated.join(', '));
+                if (v.different.length) parts.push('другие коды ' + v.different.join(', '));
+                if (!parts.length) parts.push(result + ' · прежние коды не повторились');
+                if (after.infoFailed) parts.push('Инфопамять прочитана не полностью');
+            }
+            msg = parts.join(' · ');
+            verificationText = msg; verificationScan = scan;
+            log.info('clear verification: '+msg);
             changed();
         }
 
@@ -552,7 +645,21 @@ mgu.run({
             const out = russian() ? ['Проверка ' + date + (scan.demo ? ' (демо)' : ''), scanLabel(),
                 'Записей ' + all.length + ', блоков с кодами ' + units.length + '. Прочитано ' + s.read + ', без данных ' + s.unknown] : ['Scan ' + date + (scan.demo ? ' (demo data)' : ''), scanLabel(),
                 all.length + ' records in ' + units.length + ' units, fault memory read: ' + s.read + ', unknown: ' + s.unknown];
-            if (!scan.demo) out.push(coverage.units(scan).slice(0, 8).map((e) => hex(e.addr) + ' ' + coverage.state(e)).join(' / '));
+            if (!scan.demo) {
+                if (verificationText && verificationScan === scan) out.push(verificationText);
+                const rows = coverage.units(scan);
+                const missing = rows.filter(e=>!coverage.read(e));
+                if (missing.length) {
+                    out.push((russian()?'Нет ответа или чтения: ':'Unread: ')+missing.map(e=>hex(e.addr)).join(' '));
+                    missing.filter(e=>!e.missing).forEach(e=>out.push(hex(e.addr)+' '+coverage.state(e)));
+                }
+                if (scan.infoRequested) {
+                    const unseen = rows.filter(e=>!e.infoOK);
+                    out.push('Инфопамять · прочитано '+(rows.length-unseen.length)+'/'+rows.length);
+                    if (unseen.length) out.push('Нет данных: '+unseen.map(e=>hex(e.addr)).join(' '));
+                    unseen.filter(e=>e.infoNrc != null).forEach(e=>out.push(hex(e.addr)+' '+coverage.refusal(e.infoNrc)));
+                }
+            }
             units.forEach((e) => {
                 out.push('', ecuName(e.addr) + ' (0x' + hex(e.addr) + ')');
                 e.dtcs.forEach((f) => {
@@ -574,7 +681,7 @@ mgu.run({
         /** The health report's head: everything but the fault list, which follows it (faultText). */
         function healthText() {
             const demo = !!(scan && scan.demo), p = (n) => String(n).padStart(2, '0'), d = new Date();
-            const h = demo ? { soc12: 84, oil: 96, coolant: 91, service: [{ name: 'Engine oil', colour: 3, way: '12 300 km', date: '09/2027' }, { name: 'Brake fluid', colour: 2, way: '', date: '03/2027' }] } : health;
+            const h = demo ? { soc12: 84, oil: 96, coolant: 91, service: [{ name: 'Engine oil', colour: 3, way: '12 300 km', date: '09/2027' }, { name: 'Brake fluid', colour: 2, way: '', date: '03/2027' }] } : currentHealth();
             if (russian()) {
                 const ccl = ccList();
                 const lines = ['Состояние автомобиля · ' + when(d.getTime()) + (demo ? ' (демо)' : '')];
@@ -627,7 +734,10 @@ mgu.run({
         let devDrawn = 0;
         // its own read-only link (kit/readonly-diag.js: 22 alone, paced), opened the first time the report reads
         let devLink = null;
-        const getDevLink = () => devLink || (devLink = new ReadOnlyDiag(ctx.signals, log).init().catch((e) => { log.warn('developer report: ' + e); devLink = null; return null; }));
+        const getDevLink = () => {
+            if (!devLink) devLink = new ReadOnlyDiag(ctx.signals,log,{hardTimeoutMs:15000});
+            return devLink.init().then(d=>waitForLink(d,()=>Date.now()-devDrawn<3000));
+        };
         const dev = new DEV.DevReport({ getLink: getDevLink, ids, variant, name: ecuName, app: 'Fault Scanner',
             version: ctx.spec ? ctx.spec.version : '', open: () => Date.now() - devDrawn < 3000, log });
         if (ctx.settingsRow) {
@@ -636,13 +746,13 @@ mgu.run({
                 open: () => {
                     devDrawn = Date.now();
                     dev.o.ids = ids;
-                    dev.start(scan);
+                    dev.start(!busy && phase !== 'error' && demoMode === useDemo() ? scan : null);
                     syncMirrors();
                     // (qrlog reads opts.help on every frame: the first line follows the reading; Refresh shows what was read)
                     const opts = { title: russian() ? 'Технический отчёт' : 'Developer report', text: () => dev.lines().join('\n'), app: 'Fault Scanner', version: ctx.spec.version };
                     const help = () => russian() ? [
                         !dev.scan ? 'Сначала выполните сканирование' : dev.scan.demo ? 'Демонстрационные данные' :
-                            dev.stopped ? 'Чтение прервано' : dev.done ? 'Чтение завершено. Нажмите «Обновить»' : 'Идёт чтение, оставьте экран открытым',
+                            dev.stopped ? 'Чтение прервано' : dev.done && !dev.complete ? 'Часть данных недоступна. Нажмите «Обновить»' : dev.done ? 'Чтение завершено. Нажмите «Обновить»' : 'Идёт чтение, оставьте экран открытым',
                         'Сфотографируйте каждую страницу.', 'Для расшифровки нужен qrlog_decode.py.'] : [dev.progress(), 'A photo of every page, then', 'kit/tools/qrlog_decode.py.'];
                     opts.help = help();
                     const sheet = qrLogSheet(opts);
@@ -713,8 +823,8 @@ mgu.run({
         function tiles(cv, t) {
             const s = scan && coverage.summary(scan), ready = s && s.read;
             const tint = !ready || phase !== 'done' ? t.dim : s.unknown ? t.warn : GO;
-            tile(cv, t, 0, 'Блоки прочитаны', s ? String(s.read) : '--',
-                !s ? '' : s.unknown ? 'без данных ' + s.unknown : 'по ответам', s && s.unknown ? t.warn : t.text);
+            tile(cv, t, 0, phase === 'error' && scan && scan === lastReal ? 'Прошлый скан' : 'Блоки прочитаны', s ? String(s.read) : '--',
+                !s ? '' : s.unknown ? 'без данных ' + s.unknown : 'из ' + s.read, s && s.unknown ? t.warn : t.text);
             tile(cv, t, 1, 'Коды в памяти', ready ? String(s.stored) : '--', s && s.info ? '+ инфо ' + s.info : 'основная', ready && s.stored ? t.warn : tint);
             tile(cv, t, 2, 'Из них активны', ready ? String(s.active) : '--', 'при чтении', ready && s.active ? t.crit : tint);
             const c = ccList().length;
@@ -738,7 +848,7 @@ mgu.run({
                 if (x - bx > 120) cv.text(fit(cv, right, 21, x - bx - 24), x - 20, 212, 21, t.text, { align: 'right' });
             } else if (right) {
                 // (cut to the room the title and its buttons leave; the log has it whole)
-                if (1552 - bx > 120) cv.text(fit(cv, right, 21, 1552 - bx - 24), 1552, 212, 21, phase === 'error' || /^Не удалось сбросить/.test(right) ? t.crit : t.dim, { align: 'right' });
+                if (1552 - bx > 120) cv.text(fit(cv, right, 21, 1552 - bx - 24), 1552, 212, 21, phase === 'error' || /Нет подтверждения|нет проверки|повтор кодов/.test(msg) ? t.crit : t.dim, { align: 'right' });
             }
             return p;
         }
@@ -773,7 +883,7 @@ mgu.run({
             const busy = phase === 'scanning' || phase === 'clearing';
             const p = listPanel(cv, t, (only === null ? 'Ошибки' : 'Блок ' + hex(only)) + (pages > 1 ? '  ' + (page + 1) + '/' + pages : ''), [
                 { label: phase === 'scanning' ? 'Scanning...' : scan ? 'Scan again' : 'Scan now', run: () => doScan(), key: 'scan', busy },
-                { label: clearArmed ? 'Yes, clear' : 'Clear all', run: () => doClear(), key: 'clear', busy: busy || !faults().length, color: clearArmed ? t.crit : null },
+                { label: clearArmed ? 'Yes, clear' : 'Clear all', run: () => doClear(), key: 'clear', busy: busy || phase !== 'done' || !faults().some(d=>d.mem==='fault'), color: clearArmed ? t.crit : null },
                 only !== null && { label: 'All units', run: () => showOnly(null), key: 'all' },
             ].filter(Boolean));
             const mid = Math.round((p.y + p.h - G.BOTTOM) / 2);     // the messages stay centred in a taller panel
@@ -798,7 +908,7 @@ mgu.run({
                 const ty = Math.max(y - 4, from || y - 4), th = Math.min(y + 40, to || y + 40) - ty;
                 if (cv.own && th >= 20) cv.target(36, ty, 1528, th, () => openDetail(d), 'fault' + d.addr + d.code + d.mem, 6);
                 cv.roundRect(48, y, 170, 34, 6, withAlpha(col, 0.22));
-                cv.text(statusLabel(d), 133, y + 25, 20, col, { align: 'center', font: 'bold', spacing: 0.3 });
+                cv.text(phase === 'error' && scan === lastReal ? 'Прошлый скан' : statusLabel(d), 133, y + 25, 20, col, { align: 'center', font: 'bold', spacing: 0.3 });
                 cv.text(d.code, 246, y + 28, 32, t.text, { font: 'bold', spacing: 0.3 });
                 cv.text(fit(cv, ecuName(d.addr), 26, 680 - 420 - 16), 420, y + 27, 26, t.text);
                 const txt = explanation(d.addr, d.code);
@@ -829,10 +939,11 @@ mgu.run({
         function drawEcus(cv, t) {
             const p = listPanel(cv, t, 'Блоки · коды основной памяти'), dy = p.y + p.h - G.BOTTOM;
             const l = scan ? coverage.units(scan) : [];
+            if (!scrolls) l.sort((a,b)=>Number(coverage.read(a))-Number(coverage.read(b)));
             if (!l.length) { cv.text(scan ? 'No control unit answered' : 'Scan first', 800, 369 + Math.round(dy / 2), 30, t.dim, { align: 'center' }); return; }
-            const cols = 5, cw = 296, ch = 55;
+            const cols = 5, cw = 296, ch = !scrolls && l.length > 25 ? 39 : 55;
             // a taller panel: another row of units where one fits whole; the grid stays compact (scrolled: all of them)
-            const shown = scrolls ? l : l.slice(0, cols * (5 + Math.floor(dy / ch)));
+            const shown = l;
             scrolled(cv, t, p, scroll.ecus, 'ecus', 229, 233, Math.ceil(shown.length / cols) * ch - 6, (sy, from, to) => shown.forEach((e, i) => {
                 const x = 48 + (i % cols) * (cw + 8), y = 233 + Math.floor(i / cols) * ch - sy;
                 if (y + ch < from || y > to) return;
@@ -842,6 +953,13 @@ mgu.run({
                 cv.roundRect(x, y, cw, ch - 6, 6, withAlpha(col, 0.12));
                 cv.fillRect(x, y, 5, ch - 6, col);
                 const name = hex(e.addr) + '  ' + (russian() ? ecuName(e.addr) : e.label || ecuName(e.addr));
+                if (ch === 39) {
+                    const value = coverage.state(e);
+                    const width = Math.min(196,cv.textWidth(value,16,{font:'bold'}));
+                    cv.text(fit(cv,name,16,cw-width-42),x+12,y+23,16,t.text);
+                    cv.text(fit(cv,value,16,width+2,{font:'bold'}),x+cw-12,y+23,16,col,{align:'right',font:'bold'});
+                    return;
+                }
                 cv.text(fit(cv, name, 20, ok ? cw - 92 : cw - 36, {font: 'bold'}), x + 15, y + (ok ? 32 : 21), 20, t.text, {font: 'bold'});
                 cv.text(coverage.state(e), x + cw - 14, y + (ok ? 32 : 43), ok ? 21 : 18, col, {align: 'right', font: 'bold'});
                 // tapped (or pressed with the controller): the Faults page with this unit's faults alone
@@ -854,14 +972,17 @@ mgu.run({
         /* ---------- fault details (context.js) ---------- */
         let detail = null;               // { addr, code, mem, status, ctx: readContext result | null, reading, error }
         const ctxCache = new Map();      // fault key -> its context (read once a session; Read again asks anew)
-        const dkey = (d) => d.addr + ':' + d.code;
+        const dkey = d => fkey(d.addr,d);
         async function readDetail(d, again) {
             const k = dkey(d);
+            if (d.mem === 'info') {
+                detail.error = 'Для инфопамяти подробности недоступны'; changed(); return;
+            }
             if (!again && ctxCache.has(k)) { detail.ctx = ctxCache.get(k); changed(); return; }
             if (scan && scan.demo) { detail.ctx = CTX.demoContext(d.code); ctxCache.set(k, detail.ctx); changed(); return; }
             if (busy) { detail.error = 'Дождитесь окончания сканирования'; changed(); return; }
             busy = true;
-            detail.reading = true; detail.error = ''; changed();
+            detail.reading = true; detail.error = ''; detail.ctx = null; ctxCache.delete(k); changed();
             try {
                 await getDiag();
                 const c = await CTX.readContext(diag, d.addr, d.code);
@@ -878,7 +999,7 @@ mgu.run({
             changed();
         }
         function openDetail(d) {
-            detail = { addr: d.addr, code: d.code, mem: d.mem, status: d.status, ctx: null, reading: false, error: '' };
+            detail = { addr: d.addr, code: d.code, mem: d.mem, status: d.status, available:d.available, ctx: null, reading: false, error: '' };
             changed();
             readDetail(d, false);
         }
@@ -911,7 +1032,7 @@ mgu.run({
             cv.text(fit(cv, scanLabel(), 18, 477), 1552, 140, 18, phase === 'error' ? t.warn : t.dim, {align: 'right'});
             let bx = 1552;
             [{ label: 'Back', run: () => { detail = null; changed(); }, key: 'dback' },
-                { label: d.reading ? (russian() ? 'Чтение…' : 'Reading...') : 'Read again', run: () => readDetail(d, true), key: 'dagain', busy: d.reading || (scan && scan.demo) }]
+                { label: d.reading ? (russian() ? 'Чтение…' : 'Reading...') : 'Read again', run: () => readDetail(d, true), key: 'dagain', busy: d.reading || d.mem === 'info' || (scan && scan.demo) }]
                 .forEach((b) => { const w = cv.own ? Math.max(40 * 2.4, cv.textWidth(b.label, 40 * 0.36, { font: 'bold', spacing: 0.3 }) + 40 * 0.9) : 0; bx -= w; G.button(cv, t, bx, 60, w, 40, b.label, b.run, b); bx -= 12; });
             if (!cv.own) cv.text((russian() ? '«Подробнее» — следующая ошибка. «Дальше» — назад' : 'Fault details: the next fault.  Next page: back'), 1552, 92, 18, t.dim, { align: 'right' });
 
@@ -919,9 +1040,11 @@ mgu.run({
             G.panel(cv, t, 24, 176, 500, 336, (russian() ? 'Что зафиксировал блок' : 'Status, in words'));
             CTX.statusBits(d.status).forEach((b, i) => {
                 const y = 250 + i * 33;
+                const supported = d.available == null || !!(d.available & (1 << i));
+                if (!supported) b.on = false;
                 cv.circle(56, y - 7, 8, b.on ? (i === 0 || i === 7 ? t.crit : i === 3 || i === 2 ? t.warn : t.accent) : withAlpha(t.dim, 0.35));
                 cv.text(russian() ? RU.bits[i] : b.name, 74, y, 19, b.on ? t.text : t.dim, { font: b.on ? 'bold' : 'label' });
-                cv.text(russian() ? (b.on ? 'Да' : 'Нет') : fit(cv, b.words, 15, 210), 508, y, 15, t.dim, { align: 'right' });
+                cv.text(!supported ? '—' : russian() ? (b.on ? 'Да' : 'Нет') : fit(cv, b.words, 15, 210), 508, y, 15, t.dim, { align: 'right' });
             });
 
             // snapshot records: what was measured when the fault was stored
@@ -932,9 +1055,9 @@ mgu.run({
             } else {
                 const ids = c.ids, nrc = c.refused.snapshots;
                 const head = russian() ? (ids === null ? (nrc !== undefined ? coverage.refusal(nrc) : c.silent.length ? 'Блок не ответил на запрос данных' : 'Нет списка записей')
-                    : !ids.length ? 'Условия при появлении ошибки не записаны' : 'Записей ' + ids.length + (ids.length > CTX.MAX_RECORDS ? ' · прочитано ' + CTX.MAX_RECORDS : ''))
+                    : !ids.length ? 'Условия при появлении ошибки не записаны' : 'Записей ' + ids.length + ' · прочитано ' + c.snapshots.length)
                     : ids === null ? (nrc !== undefined ? 'The unit does not give snapshots (' + (NRC[nrc] || 'NRC ' + hex(nrc)) + ')' : c.silent.length ? 'No answer to the snapshot list' : 'No snapshot list')
-                    : !ids.length ? 'No snapshot stored for this fault' : ids.length + ' record' + (ids.length > 1 ? 's' : '') + (ids.length > CTX.MAX_RECORDS ? ' (the first ' + CTX.MAX_RECORDS + ' read)' : '');
+                    : !ids.length ? 'No snapshot stored for this fault' : ids.length + ' record' + (ids.length > 1 ? 's' : '') + ' (' + c.snapshots.length + ' read)';
                 cv.text(head, 564, 248, 19, t.text, { font: 'bold' });
                 const ch = CTX.chartable(c.snapshots), rowsEnd = ch ? 384 : 500;
                 c.snapshots.slice(0, Math.floor((rowsEnd - 274) / 30)).forEach((r, i) => {
@@ -1085,16 +1208,18 @@ mgu.run({
         // until the next change (e.g. Next page)
         const redraw = () => { changed(); setTimeout(changed, 600); };
         const shown = (on) => {
+            if (!on) disarm();
             away = !on; listen(on); plListen(plWanted());
             syncMirrors();
             if (!on) mirrors.history.flush();
             if (!on && phase === 'done') { phase = 'idle'; msg = ''; }
-            if (on) { getDiag(); maybeAuto(); redraw(); }
+            if (on) { getDiag().catch(err=>log.warn('diagnostics: '+err)); maybeAuto(); redraw(); }
         };
         ui.onVisible((name, on) => { if (name === 'MAIN') shown(on); });
         if (ui.onFocus) ui.onFocus((name, on) => { if (name === 'MAIN' && on) redraw(); });
         if (ui.isVisible('MAIN')) shown(true);
         function resetMode() {
+            dev.reset(null);
             if (clearArmed) { clearTimeout(clearArmed); clearArmed = null; ui.text('BTN_CLEAR', 'Clear all'); }
             demoMode = useDemo();
             scan = demoMode ? null : lastReal;

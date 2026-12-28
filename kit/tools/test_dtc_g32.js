@@ -105,7 +105,7 @@ async function scan(result) { reply = result; click(); await tick(); await show(
     settings.info = true;
     await scan(new Map([[0x53, [0x59, 2, 255, 1, 2, 3, 9, 2, 3, 4, 8]], [0x6E, [0x59, 2, 255]], [0x6D, [0x59, 2, 255, 1]]]));
     const s = cov.summary(JSON.parse(saved));
-    eq(s.read, 2); eq(s.unknown, 6); eq(s.info, 1); eq(s.active, 1); eq(s.stored, 2);
+    eq(s.read, 2); eq(s.unknown, 31); eq(s.info, 1); eq(s.active, 1); eq(s.stored, 2);
     eq(has('Активна'), true); eq(has('Сохранена'), true); eq(has('Фильтр 0C'), true);
     eq(frame.filter(r => r.str === 'Активна').length, s.active);
     eq(has('Инфо · активна'), true);

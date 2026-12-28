@@ -71,13 +71,16 @@ eq(entry('mgu-uplink').status,'Нет доступа');
 const transferHint=version=>suite.evaluate({'iteriodev-comfort':{version},
     'idrive7-renderd':{version:'2.1.20'},'mgu-inputgate':{version:'1.3.0'}})
     .find(x=>x.id==='g32_comfort').dependency;
-eq(transferHint('0.6.13'),'Импорт с 0.6.16');
-eq(transferHint('0.6.15'),'Импорт с 0.6.16');
-eq(transferHint('0.6.16'),'Минимум соблюдён');
+for(const old of ['0.6.13','0.6.15','0.6.16','0.7.2']) eq(transferHint(old),'Comfort от 0.7.3');
+eq(transferHint('0.7.3'),'Минимум соблюдён');
+const scanner = version=>suite.evaluate({'iteriodev-comfort':{version},
+    'idrive7-renderd':{version:'2.1.20'},'mgu-inputgate':{version:'1.3.0'}}).find(r=>r.id==='dtc_scanner');
+eq(scanner('0.6.16').low,'iteriodev-comfort');
+eq(scanner('0.7.0').dependency,'Минимум соблюдён');
 v.act('updates');assert.deepStrictEqual(v.list().map(r=>r.id),['bmrmodz-notification','dpf']);
 v.act('next');eq(v.state.page,0);
 assert(!JSON.stringify(v.state).includes('userId'));
-console.log('Lab 36/36 fixture, denied, malformed, freshness, version floors, no downgrade, cancellation OK');
+console.log('Lab catalog fixture, denied, malformed, freshness, version floors, no downgrade, cancellation OK');
 
 for(const id of ['live_data','jap_ridetube']){
     const uid=id==='live_data'?14000:14001;
@@ -89,5 +92,5 @@ v.act('reload');flush();
 eq(entry('live_data'),undefined);
 eq(entry('live_data2').diff,0);
 assert(entry('jap_ridetube') && entry('jap_ridetube2'));
-eq(v.state.rows.length,37);
+eq(v.state.rows.length,catalog.rows.length+1);
 console.log('G32 installed suffix 2 and two RideTube packages OK');

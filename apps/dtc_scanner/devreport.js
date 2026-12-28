@@ -4,14 +4,12 @@
  * support for it. One JSON object a line, packed into the QR log's codes (qrlog.js pages(), compressed), so
  * kit/tools/qrlog_decode.py turns the photos back into these lines.
  *
- *   {"t":"did","u":"12","id":"4035","ans":"0A1B..."} or {"t":"did","u":"12","id":"4205","nrc":"31"} or "none":true
- *                 the engine unit (0x12), each identifier Live Data's built-in catalog lists (dme_ids.js, the keys of
- *                 apps/live_data/builtin/DME8FF_R.json; kit/tools/test_dev_report.js keeps the two the same)
- *   {"t":"unit","a":"12","idx":"0F26E8","var":"DME8FF_R","name":"Engine","sw":"..."}
- *                 every unit that answered the last scan: its SGBD index and type (the scan's 22 F1 50) and, read here,
- *                 22 F1 89 (ISO 14229's ECU software version number: as hex, and as text when it is printable)
+ *   {"t":"did","u":"12","id":"44BE","ans":"0A1B"} or "nrc":"31", "none":true, "invalid":"..."
+ *                 the four Live Data B57 readouts for the confirmed DDE variant (dme_ids.js)
+ *   {"t":"unit","a":"12","idx":"0F1FE8","var":"D83BX7C0","name":"Engine","sw":"..."}
+ *                 every unit from the last scan: the SGBD index and type, plus 22 F1 89 when read
  *   {"t":"fault","a":"12","code":"123456","st":"2F","mem":"fault"}      the last scan's faults, as in Faults as QR
- *   {"t":"head","app":"Fault Scanner","ver":"2.15.0","at":"...","units":31,"dids":123,"faults":4,"demo":false}
+ *   {"t":"head","app":"Fault Scanner","ver":"2.16.0","at":"...","units":31,"dids":4,"faults":4,"demo":false}
  *                 last, so the codes always keep it (they keep the end of the text when it does not fit)
  *
  * Reads only, and only while the sheet is open (a sheet not drawn for 3 s stops the reading after the request under way):
@@ -23,10 +21,12 @@
  * scan). Every VIN in an answer is masked. Demo data: nothing is sent.
  */
 const { hex } = require('./kit/diag');
+const { ECU } = require('./kit/ecus');
+const coverage = require('./coverage');
+const b57 = require('./dme_ids');
 
-const DME = 0x12;
-let DME_IDS = [];
-try { DME_IDS = require('./dme_ids'); } catch (e) { DME_IDS = []; }
+const ENGINE = 0x12;
+const byte = (b) => Number.isInteger(b) && b >= 0 && b <= 255;
 
 const VIN = /[A-HJ-NPR-Z0-9]{17}/g;
 const toHex = (bytes) => Array.from(bytes || []).map((b) => (b < 16 ? '0' : '') + b.toString(16).toUpperCase()).join('');
@@ -44,14 +44,20 @@ function maskedHex(bytes) {
     return n ? { ans: toHex(copy), vin: 'masked' } : { ans: toHex(bytes) };
 }
 
-/** One 22 request through the read-only link: { ans } / { nrc } / { none: true } for that identifier, undefined when
+/** One 22 request through the read-only link: { ans }, { nrc }, { none } or { invalid }, undefined when
  * the link dropped it before sending (cancelled). */
-async function readDid(link, addr, id) {
+async function readDid(link, addr, id, bytes) {
     const r = await link.read(addr, id, 3000);
     if (r === undefined) return undefined;
     if (!r) return { none: true };
-    if (r[0] === 0x7F) return { nrc: hex(r[2] || 0) };
-    return maskedHex(r.slice(3));
+    if (r.length === 3 && r[0] === 0x7F && r[1] === 0x22 && byte(r[2])) return { nrc: hex(r[2]) };
+    if (r.length < 4 || (bytes && r.length !== 3 + bytes) ||
+        r[0] !== 0x62 || r[1] !== (id >> 8) || r[2] !== (id & 255))
+        return { invalid: 'format' };
+    const data = Array.from(r.slice(3));
+    if (!data.every(byte)) return { invalid: 'format' };
+    if (bytes && data.every((b) => b === 0xFF)) return { invalid: 'no value' };
+    return maskedHex(data);
 }
 
 /**
@@ -63,9 +69,21 @@ class DevReport {
     constructor(o) { this.o = o; this.token = 0; this.reset(null); }
 
     reset(scan) {
-        this.token++;                                                   // (a reading still running stops at its next step)
-        if (this.link) this.link.cancel();                              // and what it had queued is not sent
+        this.token++;
+        if (this.link) this.link.cancel();
         this.scan = scan; this.dids = []; this.sw = {}; this.done = false; this.busy = false; this.stopped = '';
+        this.units = scan ? scan.ecus.map((e) => ({
+            addr: e.addr, idx: scan.demo ? '' : this.o.ids[hex(e.addr)] || '',
+            var: scan.demo ? '' : this.o.variant(e.addr) || '',
+            name: scan.demo ? ECU[e.addr] || 'ECU 0x' + hex(e.addr) : this.o.name(e.addr),
+            read: coverage.read(e),
+        })) : [];
+        const engine = this.units.find((e) => e.addr === ENGINE);
+        this.engine = !engine ? 'absent' : !engine.read ? 'unread' :
+            b57.matches(engine.addr, engine.idx, engine.var) ? 'D83BX7C0' : 'unknown';
+        this.channels = this.engine === 'D83BX7C0' ? b57.channels : [];
+        this.skipped = !scan || scan.demo || !engine || this.channels.length ? 0 : 1;
+        this.expected = !scan || scan.demo ? 0 : this.units.length - this.skipped + this.channels.length;
         this.at = new Date().toISOString().slice(0, 16).replace('T', ' ');
     }
 
@@ -74,6 +92,7 @@ class DevReport {
         if (this.scan !== scan || this.stopped) this.reset(scan);
         if (this.busy || this.done || !scan) return;
         if (scan.demo) { this.done = true; return; }                  // demo data: nothing is sent
+        if (!this.expected) { this.done = true; return; }
         const token = this.token;
         this.busy = true;
         this.run(token).catch((e) => { if (token !== this.token) return; this.stopped = String(e && e.message || e); if (this.o.log) this.o.log.warn('developer report: ' + this.stopped); })
@@ -81,39 +100,62 @@ class DevReport {
     }
 
     async run(token) {
-        const link = this.link || (this.link = await this.o.getLink());
         const mine = () => token === this.token;
+        const link = await this.o.getLink();
         if (!mine()) return;
-        if (!link) { this.stopped = 'no diagnostic link'; return; }
+        if (!link || link.error) { this.stopped = link && link.error || 'no diagnostic link'; return; }
+        this.link = link;
+        if (link.wake) link.wake();
         const go = () => {
             if (!mine()) return false;
             if (!this.o.open()) { this.stopped = 'sheet closed before the end: open it again to read the rest'; return false; }
+            if (link.available === false) { this.stopped = 'diagnostic link unavailable'; return false; }
             return true;
         };
-        for (const e of this.scan.ecus) {
+        const read = async (addr, id, bytes) => {
+            const r = await readDid(link, addr, id, bytes);
+            if (!mine()) return undefined;
+            if (r === undefined) this.stopped = 'diagnostic request cancelled';
+            return r;
+        };
+        for (const e of this.units) {
+            if (e.addr === ENGINE && this.skipped) continue;
             if (!go()) return;
-            const r = await readDid(link, e.addr, 0xF189);
-            if (!mine() || r === undefined) return;
+            const r = await read(e.addr, 0xF189);
+            if (!mine() || !r) return;
             this.sw[e.addr] = r;
         }
-        if (!this.scan.ecus.some((e) => e.addr === DME)) { this.done = true; return; }
-        for (const id of DME_IDS) {
+        for (const { id, bytes } of this.channels) {
             if (!go()) return;
-            const r = await readDid(link, DME, parseInt(id, 16));
-            if (!mine() || r === undefined) return;
-            this.dids.push(Object.assign({ t: 'did', u: hex(DME), id }, r));
+            const r = await read(ENGINE, parseInt(id, 16), bytes);
+            if (!mine() || !r) return;
+            this.dids.push(Object.assign({ t: 'did', u: hex(ENGINE), id }, r));
         }
         this.done = true;
     }
+
+    counts() {
+        const counts = { ok: 0, refused: 0, missing: 0, invalid: 0 };
+        const replies = Object.keys(this.sw).map((a) => this.sw[a]).concat(this.dids);
+        replies.forEach((r) => {
+            if (r.ans !== undefined) counts.ok++;
+            else if (r.nrc !== undefined) counts.refused++;
+            else if (r.none) counts.missing++;
+            else if (r.invalid) counts.invalid++;
+        });
+        return counts;
+    }
+
+    get complete() { return this.done && this.expected > 0 && !this.skipped && this.counts().ok === this.expected; }
 
     progress() {
         if (!this.scan) return 'No scan yet: scan first, then open this again.';
         if (this.scan.demo) return 'Demo data: nothing was read from a car.';
         if (this.stopped) return 'Stopped: ' + this.stopped + '.';
-        const hasDme = this.scan.ecus.some((e) => e.addr === DME);
-        const total = this.scan.ecus.length + (hasDme ? DME_IDS.length : 0), got = Object.keys(this.sw).length + this.dids.length;
-        return this.done ? 'Read: ' + this.scan.ecus.length + ' units' + (hasDme ? ', ' + DME_IDS.length + ' engine identifiers' : ', no engine unit in the scan')
-            : 'Reading ' + got + ' of ' + total + ': keep this open, then Refresh.';
+        const got = Object.keys(this.sw).length + this.dids.length;
+        return this.done ? (this.complete ? 'Read complete' : 'Read incomplete') + ': ' + this.counts().ok + ' successful' +
+            (this.skipped ? ', engine unit skipped' : '') + '. Refresh to view.'
+            : 'Reading ' + got + ' of ' + this.expected + ': keep this open, then Refresh.';
     }
 
     /** The JSON lines, head last. */
@@ -121,21 +163,26 @@ class DevReport {
         const s = this.scan, out = [];
         if (!s) return [JSON.stringify({ t: 'head', app: this.o.app, ver: this.o.version, note: 'no scan yet' })];
         this.dids.forEach((d) => out.push(JSON.stringify(d)));
-        s.ecus.slice().sort((a, b) => a.addr - b.addr).forEach((e) => {
-            const a = hex(e.addr), sw = this.sw[e.addr], line = { t: 'unit', a, idx: this.o.ids[a] || '', var: this.o.variant(e.addr) || '', name: this.o.name(e.addr) };
+        this.units.slice().sort((a, b) => a.addr - b.addr).forEach((e) => {
+            const a = hex(e.addr), sw = this.sw[e.addr], line = { t: 'unit', a, idx: e.idx, var: e.var, name: e.name };
             if (sw && sw.ans !== undefined) {
                 line.sw = sw.ans;
                 const txt = printable(Buffer.from(sw.ans, 'hex'));
                 if (txt) line.swText = txt.trim();
-            } else if (sw && sw.nrc) line.swNrc = sw.nrc;
+            } else if (sw && sw.nrc !== undefined) line.swNrc = sw.nrc;
+            else if (sw && sw.none) line.swNone = true;
+            else if (sw && sw.invalid) line.swInvalid = sw.invalid;
+            else if (e.addr === ENGINE && this.skipped) line.swSkipped = this.engine;
             out.push(JSON.stringify(line));
         });
         let faults = 0;
         s.ecus.forEach((e) => e.dtcs.forEach((f) => { faults++; out.push(JSON.stringify({ t: 'fault', a: hex(e.addr), code: String(f.code).toUpperCase(), st: hex(f.status || 0), mem: f.mem || 'fault' })); }));
-        out.push(JSON.stringify({ t: 'head', app: this.o.app, ver: this.o.version, at: this.at, scan: new Date(s.at).toISOString().slice(0, 16).replace('T', ' '),
-            units: s.ecus.length, dids: this.dids.length, faults, done: this.done, demo: !!s.demo, note: this.stopped || undefined }));
+        out.push(JSON.stringify(Object.assign({ t: 'head', app: this.o.app, ver: this.o.version, at: this.at,
+            scan: new Date(s.at).toISOString().slice(0, 16).replace('T', ' '),
+            units: s.ecus.length, dids: this.dids.length, faults, done: this.done, complete: this.complete, demo: !!s.demo,
+            engine: s.demo ? undefined : this.engine, expected: this.expected, skipped: this.skipped, note: this.stopped || undefined }, this.counts())));
         return out;
     }
 }
 
-module.exports = { DevReport, maskedHex, readDid, DME_IDS };
+module.exports = { DevReport, maskedHex, readDid };

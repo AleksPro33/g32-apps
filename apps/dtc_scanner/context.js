@@ -34,7 +34,7 @@ const sameCode = (u, at, code) => { const b = codeBytes(code); return u[at] === 
 
 /** 59 03 [code(3) record(1)]...: this fault's snapshot record numbers. */
 function parseIds(uds, code) {
-    if (!uds || uds[0] !== 0x59 || uds[1] !== 0x03) return null;
+    if (!uds || uds[0] !== 0x59 || uds[1] !== 0x03 || (uds.length - 2) % 4) return null;
     const out = [];
     for (let i = 2; i + 4 <= uds.length; i += 4) if (sameCode(uds, i, code)) out.push(uds[i + 3]);
     return out;
@@ -95,11 +95,12 @@ async function readContext(diag, addr, code, opts) {
     else if (nrcOf(r3) !== null) out.refused.snapshots = nrcOf(r3);
     else out.ids = parseIds(r3, code);
     for (const rec of (out.ids || []).slice(0, MAX_RECORDS)) {
-        const r4 = await ask([0x04].concat(codeBytes(code), [rec]), (u) => (u[0] === 0x59 && u[1] === 0x04 && sameCode(u, 2, code)) || (u[0] === 0x7F && u[1] === SID));
+        const r4 = await ask([0x04].concat(codeBytes(code), [rec]), (u) => (u[0] === 0x59 && u[1] === 0x04 && sameCode(u, 2, code) && u[6] === rec) || (u[0] === 0x7F && u[1] === SID));
         if (!r4) { out.silent.push('snapshot ' + rec); continue; }
         if (nrcOf(r4) !== null) { out.refused['snapshot ' + rec] = nrcOf(r4); continue; }
         const s = parseSnapshot(r4, code);
-        if (s) out.snapshots.push(s);
+        if (s && s.record === rec && s.count && s.data.length) out.snapshots.push(s);
+        else out.silent.push('invalid snapshot ' + rec);
     }
     const r6 = await ask([0x06].concat(codeBytes(code), [0xFF]), (u) => (u[0] === 0x59 && u[1] === 0x06 && sameCode(u, 2, code)) || (u[0] === 0x7F && u[1] === SID));
     if (!r6) out.silent.push('extended data');

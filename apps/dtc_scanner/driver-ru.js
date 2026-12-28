@@ -39,6 +39,7 @@ function unit(addr, variant, shared) {
 // Hand-checked subjects require BOTH a matching source and the expected unit.
 // The source patterns also work with equivalent wording in other BMW tables.
 const familiar = {
+    '30:4822EF': [/EPS control unit: Program\/coding data match the delivery status/i, 'Программа и кодировка EPS соответствуют состоянию при поставке'],
     '60:E11598': [/M\s*Drive.*\b3\b/i, 'Нет данных о режиме M Drive (набор 3)'],
     '60:E114D0': [/M\s*Drive.*\b2\b/i, 'Нет данных о режиме M Drive (набор 2)'],
     '60:E115B9': [/M systems?.*status/i, 'Данные о системах M от блока стабилизации не прошли проверку'],
@@ -50,12 +51,16 @@ const familiar = {
     '12:030E06': [/power management.*consumer/i, 'Для экономии энергии ограничена работа части оборудования'],
     '12:2D7900': [/recirculation.*current/i, 'Слишком большой ток в цепи клапана EGR низкого давления'],
     '12:245600': [/filter.*regeneration/i, 'Из-за сильного загрязнения началась очистка сажевого фильтра'],
-    '40:8041A5': [/short.circuit.*cycles/i, 'Превышено допустимое число коротких замыканий в цепи'],
+    '40:8041A5': [/short.circuit.*cycles.*one or several outputs/i, 'На одном или нескольких выходах превышен предел счётчика коротких замыканий'],
+    '40:8042C4': [/(?:short circuit.*ground lights|ground light output.*short circuit)/i, 'Короткое замыкание в цепи наружной подсветки зоны у дверей'],
     '40:804343': [/washer jet heating.*short/i, 'Обогрев форсунок омывателя — обрыв или замыкание на плюс'],
     '0D:801767': [/backrest.*right button.*disconnected/i, 'Обрыв в цепи правой кнопки складывания задней спинки'],
     '61:03178A': [/mobile/i, 'Связь автомобиля с мобильной сетью ограничена'],
     '61:031786': [/last state call/i, 'Передача последних данных о состоянии автомобиля ограничена'],
-    '61:026172': [/ipsec/i, 'Сбой защищённого соединения автомобиля с сетью']
+    '61:026172': [/ipsec/i, 'Ошибка защищённого соединения IPsec'],
+    '37:B7F500': [/microphone driver is not calibrated/i, 'Калибровка микрофона не выполнена'],
+    '63:B7F87B': [/audio configuration.*between (?:the )?RAM and (?:the )?head unit/i, 'Настройки звука аудиомодуля RAM и головного устройства не совпадают'],
+    '78:E71449': [/(?:MSA function status|automatic engine start.stop function).*not valid/i, 'Блок климата получил недостоверный статус системы «Старт-стоп»']
 };
 // Additional context for the expanded card. Reuse the same source guards.
 const context = {

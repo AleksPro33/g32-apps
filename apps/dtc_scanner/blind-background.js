@@ -91,7 +91,7 @@ function create(bg, clock) {
                 } finally {
                     if (!link) {
                         handles.forEach(p => Promise.resolve(p).then(close, () => {}));
-                        close(d.p);
+                        close(d.p || d.connectingProxy);
                     }
                 }
             } catch (_) { retryAt = now() + 60000; }

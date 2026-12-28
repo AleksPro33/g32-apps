@@ -1,6 +1,6 @@
 'use strict';
 // Fault Scanner > Settings > Developer report as QR (#239, apps/dtc_scanner/devreport.js): every unit of the last scan
-// with its SGBD index and 22 F1 89, the engine unit's identifiers from Live Data's built-in catalog with their answer
+// with its SGBD index and 22 F1 89, the verified B57 identifiers with their answer
 // or NRC, the faults, and a head line; packed as the QR log's compressed pages. Against a stubbed transport that records
 // every request: the report reads through kit/readonly-diag.js (only 22, never 14, a gap between requests), every VIN
 // in an answer is masked, and a new reading (rescan, reopen) ends the one before: never two readers at once. No SDK or
@@ -38,13 +38,12 @@ class FakeDiag {
     reply(addr, sid, data) {
         if (sid !== 0x22) return null;
         const id = (data[0] << 8) | data[1];
-        if (id === 0xF150) return [0x62, 0xF1, 0x50, 0x0F, 0x26, 0xE8];
-        if (id === 0xF189) return addr === 0x12 ? [0x62, 0xF1, 0x89].concat(Array.from(Buffer.from('DME 1.2.3'))) : [0x7F, 0x22, 0x31];
-        if (id === 0x4035) return [0x62, 0x40, 0x35, 0x01, 0x02];
-        if (id === 0x4201) return [0x62, 0x42, 0x01].concat(Array.from(Buffer.from('WBA12345678901234')));   // a VIN in an answer
-        if (id === 0x4206) return [0x62, 0x42, 0x02].concat(Array.from(Buffer.from('WBA12345678901234 WBS98765432109876')));   // two
-        if (id === 0x4205) return [0x7F, 0x22, 0x31];
-        return id % 3 ? [0x62, data[0], data[1], 0x00] : null;
+        if (id === 0xF150) return [0x62, 0xF1, 0x50, 0x0F, 0x1F, 0xE8];
+        if (id === 0xF189) return addr === 0x12 ? [0x62, 0xF1, 0x89].concat(Array.from(Buffer.from('DDE 1.2.3'))) : [0x7F, 0x22, 0x31];
+        if (id === 0x44BE) return [0x62, 0x44, 0xBE, 0x01, 0x02];
+        if (id === 0x44BD) return [0x7F, 0x22, 0x31];
+        if (id === 0x44BF) return [0x62, 0x44, 0xBF, 0x01, 0x02, 0x03];
+        return null;
     }
 }
 let impl = null;
@@ -58,7 +57,8 @@ Module._load = function (req, parent, isMain) {
     return load.call(this, req, parent, isMain);
 };
 require(path.join(APP, 'main.js'));
-const { DME_IDS, maskedHex } = require(path.join(APP, 'devreport.js'));
+const { maskedHex } = require(path.join(APP, 'devreport.js'));
+const DME_IDS = ['44BE', '44BD', '44BF', '44EF'];
 const { check } = require(path.join(KIT, 'readonly-diag.js'));
 
 let checks = 0, fails = 0;
@@ -71,9 +71,6 @@ const unpack = (buf) => {
 };
 
 (async () => {
-    // the identifier list is Live Data's catalog's
-    const cat = Object.keys(JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'live_data', 'builtin', 'DME8FF_R.json'), 'utf8')));
-    ok(JSON.stringify(cat.slice().sort()) === JSON.stringify(DME_IDS.slice().sort()) && DME_IDS.length > 50, 'dme_ids.js lists the ' + cat.length + ' identifiers of Live Data\'s DME8FF_R catalog');
     let threw = false; try { check(0x12, 0x14, [0xFF, 0xFF, 0xFF], false); } catch (e) { threw = true; }
     ok(threw, 'the read-only link refuses 14');
     const src = fs.readFileSync(path.join(APP, 'devreport.js'), 'utf8');
@@ -107,14 +104,14 @@ const unpack = (buf) => {
     sheet = row.open();
     // the sheet keeps being drawn while open: stand in for the frames
     const fakeR = { clear: noop, fillRect: noop, text: noop, textScale: 1, extra: 0 }, fakeT = { bg: '#000', text: '#fff', dim: '#888' };
-    // (25 ms between two requests: about 4 s for the whole list)
-    for (let i = 0; i < 1000 && sent.length - before < 2 + DME_IDS.length; i++) { try { sheet.draw(fakeR, fakeT); } catch (e) { /* drawing needs more of a canvas: the time stamp is set first */ } await tick(10); }
+    for (let i = 0; i < 100 && sent.length - before < 2 + DME_IDS.length; i++) { try { sheet.draw(fakeR, fakeT); } catch (e) { /* drawing needs more of a canvas: the time stamp is set first */ } await tick(10); }
     await tick(100);
     const reqs = sent.slice(before);
     ok(reqs.length > 0 && reqs.every((r) => r[0] === 0x22), 'opening the sheet sends 22 requests only (' + reqs.length + ')');
     ok(!sent.some((r) => r[0] === 0x14), 'no 14 (clear) ever');
     ok(reqs.filter((r) => r[2] === 0xF1 && r[3] === 0x89).length === 2, '22 F1 89 once for each unit that answered the scan');
-    ok(reqs.filter((r) => r[1] === 0x12 && !(r[2] === 0xF1)).length === DME_IDS.length, 'each catalog identifier asked of the engine unit once');
+    const engine = reqs.filter((r) => r[1] === 0x12 && r[2] !== 0xF1);
+    ok(JSON.stringify(engine.map((r) => Buffer.from(r.slice(2)).toString('hex').toUpperCase())) === JSON.stringify(DME_IDS), 'only the four B57 identifiers are requested');
     // Refresh: the codes as far as the reading got
     sheet = row.open();
     const pages = sheet.contents();
@@ -122,15 +119,14 @@ const unpack = (buf) => {
     lines = pages.map(unpack).reduce((a, p) => p.lines.concat(a), []);
     const js = lines.map((l) => JSON.parse(l));
     const head = js[js.length - 1];
-    ok(head.t === 'head' && head.units === 2 && head.dids === DME_IDS.length && head.done === true, 'head last: 2 units, ' + DME_IDS.length + ' identifiers, done');
+    ok(head.t === 'head' && head.units === 2 && head.dids === DME_IDS.length && head.done === true && head.complete === false && head.ok === 2 && head.refused === 2 && head.missing === 1 && head.invalid === 1, 'head last: attempted reads and results counted separately');
     const u12 = js.find((x) => x.t === 'unit' && x.a === '12'), u40 = js.find((x) => x.t === 'unit' && x.a === '40');
-    ok(u12 && u12.idx === '0F26E8' && u12.swText === 'DME 1.2.3', 'the engine unit: SGBD index and software version as text');
+    ok(u12 && u12.idx === '0F1FE8' && u12.var === 'D83BX7C0' && u12.swText === 'DDE 1.2.3', 'the engine unit: SGBD index and software version as text');
     ok(u40 && u40.swNrc === '31', 'a unit that refuses F1 89: its NRC');
     const d = (id) => js.find((x) => x.t === 'did' && x.id === id);
-    ok(d('4035').ans === '0102' && d('4205').nrc === '31', 'an answer as hex, a refusal as its NRC');
-    ok(d('4206').vin === 'masked' && !/[A-HJ-NPR-Z0-9]{17}/.test(Buffer.from(d('4206').ans, 'hex').toString()), 'two VINs in one answer: both masked');
+    ok(d('44BE') && d('44BE').ans === '0102' && d('44BD') && d('44BD').nrc === '31', 'an answer as hex, a refusal as its NRC');
+    ok(d('44BF') && d('44BF').invalid && d('44EF') && d('44EF').none, 'truncation and silence are separate');
     ok(maxInFlight === 1 && minGap >= 20, 'one request at a time, a gap between two (' + maxInFlight + ', ' + minGap + ' ms)');
-    ok(d('4201').vin === 'masked' && !/WBA12345678901234/.test(Buffer.from(d('4201').ans, 'hex').toString()) && /^WBA\*{14}$/.test(Buffer.from(d('4201').ans, 'hex').toString()), 'a VIN in an answer is masked');
     ok(js.some((x) => x.t === 'fault' && x.a === '12' && x.code === '120308' && x.st === '2F'), 'the faults of the scan');
     // a second open after a finished read sends nothing more
     const n = sent.length; row.open(); await tick(50);

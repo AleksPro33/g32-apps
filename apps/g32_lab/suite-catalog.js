@@ -8,7 +8,18 @@ module.exports={
       "kind": "app",
       "name": "G32 Light",
       "source": "G32",
-      "version": "2.10.6",
+      "version": "3.0.3",
+      "requires": {
+        "idrive7-renderd": "2.1.18",
+        "mgu-inputgate": "1.1.0"
+      }
+    },
+    {
+      "id": "g32_chassis",
+      "kind": "app",
+      "name": "Шасси",
+      "source": "G32",
+      "version": "0.3.4",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"
@@ -19,10 +30,11 @@ module.exports={
       "kind": "app",
       "name": "Ошибки",
       "source": "G32",
-      "version": "2.15.19",
+      "version": "2.16.0",
       "requires": {
         "idrive7-renderd": "2.1.18",
-        "mgu-inputgate": "1.1.0"
+        "mgu-inputgate": "1.1.0",
+        "iteriodev-comfort": "0.7.0"
       }
     },
     {
@@ -94,7 +106,7 @@ module.exports={
       "kind": "app",
       "name": "Звук",
       "source": "G32",
-      "version": "1.0.2",
+      "version": "1.0.3",
       "requires": {}
     },
     {

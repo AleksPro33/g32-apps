@@ -1,18 +1,18 @@
 {
   "id": "dtc_scanner",
   "title": "Ошибки",
-  "description": "Диагностика на русском, сверка показаний и контроль слепых зон с историей индикаторов",
+  "description": "BMW G32 · 33 блока, проверка после сброса, отчёт B57 и история слепых зон",
   "texts": {
     "ru": {
       "title": "Ошибки",
-      "description": "Диагностика на русском, сверка показаний и контроль слепых зон с историей индикаторов"
+      "description": "BMW G32 · 33 блока, проверка после сброса, отчёт B57 и история слепых зон"
     },
     "ru-RU": {
       "title": "Ошибки",
-      "description": "Диагностика на русском, сверка показаний и контроль слепых зон с историей индикаторов"
+      "description": "BMW G32 · 33 блока, проверка после сброса, отчёт B57 и история слепых зон"
     }
   },
-  "version": "2.15.19",
+  "version": "2.16.0",
   "autostart": true,
   "vendor": "custom",
   "loggingId": "OA95",
@@ -23,7 +23,8 @@
   ],
   "requires": {
     "idrive7-renderd": "2.1.18",
-    "mgu-inputgate": "1.1.0"
+    "mgu-inputgate": "1.1.0",
+    "iteriodev-comfort": "0.7.0"
   },
   "signals": {
     "de.bmw.infrastructure.VehicleCondition": {

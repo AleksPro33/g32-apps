@@ -70,6 +70,7 @@ const s2 = CTX.parseSnapshot([0x59, 0x04, 0x10, 0x2A, 0x5A, 0x09, 0x02, 0x02, 0x
 ok(s2.count === 2 && s2.did === 0x4001 && s2.data.length === 6 && CTX.asNumber(s2.data) === null, 'two identifiers in a record: the first named, the rest kept raw, no number guessed');
 ok(CTX.parseSnapshot([0x59, 0x04, 0x99, 0x99, 0x99, 0x09], '102A5A') === null, 'another fault\'s reply is not this one\'s');
 ok(CTX.parseExtended([0x59, 0x06, 0x10, 0x2A, 0x5A, 0x09, 0x01, 0x05], '102A5A').data.join() === '1,5', '19 06: the extended data kept as sent');
+ok(CTX.parseIds([0x59,3,1,2,3], '010203') === null, 'truncated snapshot list is never an empty positive list');
 const bits = CTX.statusBits(0x09);
 ok(bits[0].on && bits[3].on && !bits[2].on && bits.length === 8, 'the status byte in words (09: failing now, confirmed)');
 let threw = 0;

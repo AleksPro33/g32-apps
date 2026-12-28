@@ -6,6 +6,7 @@ const eq=assert.deepStrictEqual, sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'g32q-'));
 const sock=process.env.G32_DIAG_SOCKET=path.join(dir,'q');
 const lab='../dist/g32_lab/source/javascript/', dpf='../dist/dpf/source/javascript/';
+const source = require('../mgu-repo.json').components;
 const {Diag}=require(lab+'kit/diag'), queue=require(lab+'kit/g32-queue');
 const {ReadOnlyDiag}=require(dpf+'kit/readonly-diag');
 const compat=require(lab+'compat'), catalog=require(lab+'suite-catalog');
@@ -45,9 +46,13 @@ function inventory(){
         return {isFile:()=>true,size:100};
     },readFileSync:p=>JSON.stringify(files[p])};
     const c='/var/opt/iteriodev-comfort/current/component.json',root='/var/opt/public/oap/oap_';
-    // The GSZFB1 comparison and scanner wording add no IPC changes. Keep the existing queue floor.
-    for(const id of Object.keys(compat.minimum))eq(catalog.rows.find(r=>r.id===id).version,
-        ({'iteriodev-comfort':'0.7.1',zf8hp:'1.8.2',dtc_scanner:'2.15.19',live_data:'1.2.38',warmup:'1.12.19',dpf:'0.1.83',ambient_config:'2.10.6'})[id] || compat.minimum[id]);
+    // The catalog tracks the actual packages; minimum is an independent protocol floor.
+    for(const id of Object.keys(compat.minimum)){
+        const row = catalog.rows.find(r=>r.id===id);
+        const entry = source.find(r=>r.id===id);
+        if (entry) eq(row.version,entry.version || require('../'+entry.path+'/component.json').version);
+        assert(require(lab+'suite').compare(row.version,compat.minimum[id])>=0);
+    }
     eq(compat.minimum.zf8hp,'1.5.24');
     assert(compat.check(io).includes('Lab'));
     files[root+'12201/data/apps/g32_lab.json']={userId:123};

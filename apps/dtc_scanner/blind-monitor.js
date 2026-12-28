@@ -69,7 +69,8 @@ function monitor(dir, enabled, now) {
             history.sample(u[3], u[4], at);
             if (previous !== history.rows[0]) history.flush();
         } catch (e) {
-            if (key === epoch) fail(/^G32_QUEUE_/.test(e && e.message) ? 'Очередь занята' : 'Нет связи с BDC');
+            if (key === epoch) fail(/^G32_QUEUE_(ENOENT|ECONNREFUSED|EACCES|CLOSED)/.test(e && e.message)
+                ? 'Нет связи с Comfort' : /^G32_QUEUE_/.test(e && e.message) ? 'Очередь занята' : 'Нет связи с BDC');
         } finally { inFlight = false; }
     }
     return state;

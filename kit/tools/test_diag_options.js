@@ -14,7 +14,7 @@ const log = { info() {}, warn() {} };
     assert.strictEqual(await retry.send(0x18, 0x22, [0x60, 0], { maxRetries: 2, retryBaseMs: 1, callTimeoutMs: 90 }), 'NO_ERROR');
     assert.strictEqual(calls.length, 3);
     assert(calls.every((c) => c.timeout === 90));
-    const d = new Diag(null, log);
+    const d = new Diag({}, log);
     d.send = async () => {
         d.emit('frame', { ecu: 0x18, uds: [0x62, 0x60, 0, 100] });
         return 'NO_ERROR';
@@ -51,11 +51,11 @@ const log = { info() {}, warn() {} };
     assert.deepStrictEqual(await d.physical(0x60, 0x2E, [0x10, 0x01], 100), [0x6E, 0x10, 0x01]);
     // functional 0x19: a 59 for another sub-function (zf8hp's physical 19 02) is not this scan's reply
     d.send = async () => {
-        [[0x12, [0x59, 0x17, 0xFF]], [0x12, [0x59, 0x02, 0xFF, 0x12, 0x34, 0x56, 0x09]]]
+        [[0x12, [0x59, 0x17, 1, 0xFF]], [0x12, [0x59, 0x02, 0xFF, 0x12, 0x34, 0x56, 0x09]]]
             .forEach(([ecu, uds], i) => setTimeout(() => d.emit('frame', { ecu, uds }), 2 + i * 2));
         return 'NO_ERROR';
     };
-    assert.deepStrictEqual([...await d.functional(0x19, [0x17, 0xFF], { idleMs: 40 })], [[0x12, [0x59, 0x17, 0xFF]]]);
+    assert.deepStrictEqual([...await d.functional(0x19, [0x17, 0xFF, 1], { idleMs: 40 })], [[0x12, [0x59, 0x17, 1, 0xFF]]]);
     // functional: another app's frame from the same ECU (car_vitals polls the DME) keeps the scan's reply
     d.send = async () => {
         [[0x12, [0x7F, 0x19, 0x78]], [0x12, [0x59, 0x02, 0xFF, 0x12, 0x34, 0x56, 0x09]], [0x12, [0x7F, 0x22, 0x31]],
