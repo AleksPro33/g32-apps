@@ -28,6 +28,33 @@
           "description": "ID7. Восстановление явно сохранённого окна G32 при совместимой раскладке HUD. Выключение окна отменяет восстановление. Экспериментальная замена «Карт на приборах»."
         }
       }
+    },
+    {
+      "id": "g32-clock-check",
+      "kind": "tool",
+      "title": "G32 Clock Check",
+      "description": "ID7 systemd 237. Once after boot, reload unit definitions only for an early clock jump while parked. Requires G32 Comfort parking signals. No clock changes.",
+      "version": "1.0.0",
+      "artifact": {
+        "name": "g32-clock-check@1.0.0.tgz",
+        "size": 9520,
+        "sha256": "2876c11b953f9acee6c34ef48e8593a20466f6c3f2d93cd19b321de0e80774d6",
+        "url": "g32-clock-check@1.0.0.tgz"
+      },
+      "requires": {
+        "mgu-deploy": "0.8.57"
+      },
+      "mguHmi": [
+        "ID7"
+      ],
+      "uninstallable": true,
+      "optional": true,
+      "texts": {
+        "ru": {
+          "title": "G32 Clock Check",
+          "description": "ID7, systemd 237 и «Комфорт G32». Один раз при загрузке проверяет предупреждения из-за ранней даты. Перечитывание конфигурации только при P и 0 км/ч. Часы не меняет."
+        }
+      }
     }
   ]
 }

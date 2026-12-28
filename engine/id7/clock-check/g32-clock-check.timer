@@ -1,0 +1,9 @@
+[Unit]
+Description=Check early ID7 clock transition once per boot
+
+[Timer]
+OnBootSec=60s
+AccuracySec=2s
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,51 @@
+{
+  "id": "g32-clock-check",
+  "kind": "tool",
+  "title": "G32 Clock Check",
+  "description": "ID7 systemd 237. Once after boot, reload unit definitions only for an early clock jump while parked. Requires G32 Comfort parking signals. No clock changes.",
+  "version": "1.0.0",
+  "mguHmi": [
+    "ID7"
+  ],
+  "requires": {
+    "mgu-deploy": "0.8.57"
+  },
+  "uninstallable": true,
+  "files": [
+    {
+      "path": "check.js",
+      "mode": "0644"
+    },
+    {
+      "path": "park.js",
+      "mode": "0644"
+    },
+    {
+      "path": "parking.js",
+      "mode": "0644"
+    },
+    {
+      "path": "signals.js",
+      "mode": "0644"
+    },
+    {
+      "path": "LICENSE",
+      "mode": "0644"
+    }
+  ],
+  "units": [
+    {
+      "name": "g32-clock-check.service"
+    },
+    {
+      "name": "g32-clock-check.timer"
+    }
+  ],
+  "enable": [
+    {
+      "unit": "g32-clock-check.timer",
+      "target": "timers.target"
+    }
+  ],
+  "restart": []
+}

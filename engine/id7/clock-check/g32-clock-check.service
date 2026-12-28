@@ -1,0 +1,18 @@
+[Unit]
+Description=Reconcile ID7 systemd drop-in timestamps after clock synchronization
+After=timemanager.service mgu-updater.service oapcontroller.service
+ConditionPathExists=!/run/g32-clock-check.once
+ConditionPathExists=!/var/opt/mgu-deploy/safe-mode
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/node /var/opt/g32-clock-check/current/check.js --boot
+TimeoutStartSec=35s
+Restart=no
+Nice=10
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=full
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+LimitCORE=0
