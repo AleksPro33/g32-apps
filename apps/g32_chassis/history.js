@@ -17,8 +17,15 @@ function damperSample(s) {
 }
 // A row is a time-aligned snapshot, not an assertion that all sensors replied
 // simultaneously. Keep only the selected readings, never a full bus trace.
+const aux={DB33:['actual','target'],DB57:['pinion','quality'],D7A4:['pressure','temperature']};
 function offroadSample(s) {
     const row={at:s.at};
+    if(Object.prototype.hasOwnProperty.call(aux,s.did)) {
+        row.did=s.did;
+        for(const k of aux[s.did]) row[k]=number(s[k]);
+        return row;
+    }
+    for(const k of ['waitMs','readMs']) if(Number.isFinite(s[k])) row[k]=s[k];
     ['DBE4At','DC6DAt','DC6EAt','modeAt','modeCode','speed','reference','spread'].forEach(k=>{ row[k]=number(s[k]); });
     const sizes={wheels:4,wheelQuality:4,direction:5,speedCounts:5,ascBytes:3,fdrBytes:3};
     Object.keys(sizes).forEach(k=>{
@@ -36,6 +43,7 @@ function offroadSample(s) {
 }
 function steeringSample(s) {
     const row={at:s.at,unit:s.unit==='EPS'?'EPS':'HSR',cut:!!s.cut};
+    if(Number.isFinite(s.waitMs)) row.waitMs=s.waitMs;
     if(row.unit==='HSR' && s.lagSame===true) row.lagSame=true;
     for(const k of ['run','ms','readMs','speed'].concat(row.unit==='EPS'?
         ['pinion','quality']:['actual','target','lagLow','lagHigh'])) row[k]=number(s[k]);
@@ -69,12 +77,14 @@ class Archive {
         if(general && last && s.at>=last.at && s.at-last.at<5000) return;
         const row=this.sample(s);
         if(general && !row.height.some(Number.isFinite) && !keys.slice(1).some(k=>Number.isFinite(row[k]))) return;
-        if(this.offroad) {
+        if(this.offroad && !row.did) {
             if(!row.DBE4At && !row.DC6DAt && !row.DC6EAt && !row.modeAt && !row.errors) return;
-            if(last && last.DBE4At===row.DBE4At && last.modeCode===row.modeCode &&
-                (!row.modeAt || row.modeAt-last.at<5000) &&
-                JSON.stringify(last.errors)===JSON.stringify(row.errors) &&
-                last.DC6DAt===row.DC6DAt && last.DC6EAt===row.DC6EAt) return;
+            const prev=this.lastFrame || last;
+            if(prev && prev.DBE4At===row.DBE4At && prev.modeCode===row.modeCode &&
+                (!row.modeAt || row.modeAt-prev.at<5000) &&
+                JSON.stringify(prev.errors)===JSON.stringify(row.errors) &&
+                prev.DC6DAt===row.DC6DAt && prev.DC6EAt===row.DC6EAt) return;
+            this.lastFrame=row;
         }
         this.rows.push(row);
         if(this.rows.length>this.limit) this.rows.shift();

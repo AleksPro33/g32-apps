@@ -18,7 +18,7 @@ function segment(rows,fast) {
     return rows.slice(Math.max(0,i));
 }
 function report(source,rows) {
-    const fast=source==='fast', data=segment(rows,fast);
+    const fast=source==='fast', data=segment(source==='wheels'?rows.filter(r=>!r.did):rows,fast);
     const out={source,count:data.length};
     if(!data.length) return out;
     out.from=data[0].at;
@@ -46,7 +46,7 @@ function report(source,rows) {
     out.pairs=pairs.length;
     out.moving=pairs.filter(r=>r.speed>0).length;
     out.stationary=pairs.filter(r=>r.speed===0).length;
-    out.intervals=median(rear.slice(1).map((r,i)=>fast?r.ms-rear[i].ms:r.at-rear[i].at));
+    out.intervals=median(rear.slice(1).map((r,i)=>fast?(r.cut?null:r.ms-rear[i].ms):r.at-rear[i].at).filter(finite));
     for(const r of pairs) {
         if(!out.peak || Math.abs(r.actual)>Math.abs(out.peak.actual)) out.peak=r;
         if(!finite(out.maxTarget) || Math.abs(r.target)>out.maxTarget) out.maxTarget=Math.abs(r.target);

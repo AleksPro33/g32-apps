@@ -9,6 +9,6 @@ function demo(at) {
         dscMode:'TRACTION',ascState:'Допуск выше',fdrState:'Доступна',
         current:[425,385,335,360].map((n,i)=>n+Math.round(Math.sin(t+i)*30)),set:[420,400,350,375],
         pinion:86*turn,raw:Math.round(32000+turn*750),quality:3,actual:-1.64*Math.sin((t-0.09)*0.68),target:-1.65*turn,
-        errors:{},scans:{VDP:{at,value:[]},HSR:{at,value:[]},EPS:{at,value:[{code:'DEMO01',status:40}]},DSC:{at,value:[]}}};
+        errors:{},scans:{VDP:{at,mask:12,value:[]},HSR:{at,mask:12,value:[]},EPS:{at,mask:12,value:[{code:'DEMO01',status:40}]},DSC:{at,mask:12,value:[]}}};
 }
 module.exports=demo;

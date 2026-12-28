@@ -20,6 +20,7 @@ mgu.run({
         reader.onWheel=row=>{
             if(!simulation() && settings.get('history')===true) offroad.add(row);
         };
+        reader.onAux=reader.onWheel;
         const newRun=()=>{
             v.run=new Run();
             v.origin=clock();
@@ -49,6 +50,7 @@ mgu.run({
         const pause=()=>{
             if(!reader.fast) return;
             v.frozen=clock();
+            if(reader.hold) v.demoEnd=v.frozen;
             reader.setFast(true,!reader.hold);
             steering.flush();
         };
@@ -103,7 +105,7 @@ mgu.run({
             older:()=>{ if(records()-v.offset>60) v.offset+=60; },
             newer:()=>{ v.offset=Math.max(0,v.offset-60); },
             scan:()=>{if(reader.scan()) v.codes=0;},
-            reset:()=>{ if(!simulation()) reader.reset(); }
+            reset:()=>{ if(!simulation()) reader.recheck(); }
         };
         ctx.onTab(i=>page(i));
         ui.onClick('BTN_PAGE',()=>page((v.page+1)%tabs.length));
@@ -118,7 +120,16 @@ mgu.run({
         ctx.hideButton('BTN_SELECT');ctx.hideButton('BTN_ACTION');
         settings.onChange(k=>{
             if(k==='simulation') { flush(); reader.setFast(false); reader.reset(); v.run=v.review=null; v.offset=v.codes=0; }
-            if(k==='history') { flush(); if(reader.fast) restart(); }
+            if(k==='history') {
+                flush();
+                if(reader.fast) {
+                    if(reader.hold) {
+                        v.runId=Date.now();
+                        v.origin=clock();
+                    }
+                    else restart();
+                }
+            }
         });
         reader.init();
         ui.onVisible((name,on)=>{ if(name==='MAIN' && !on) flush(); });
@@ -126,6 +137,7 @@ mgu.run({
         ctx.loop('MAIN',5,()=>{
             const now=Date.now(), sim=simulation(), t=ctx.theme();
             if(!sim && reader.pumping) {
+                reader.reconnect(now);
                 if(!reader.hold && !reader.reason()) pump.wake();
             } else if(!sim) reader.tick(now).catch(()=>ctx.log.warn('Опрос шасси прерван'));
             const s=sim?demo(now):reader.snapshot(now);

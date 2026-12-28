@@ -222,7 +222,7 @@ function draw(cv,t,s,v,rows,actions) {
         num(lag?(lag.low?lag.low+'–'+lag.high:'до '+lag.high)+' мс':'—',1140,151,38,aqua);
         label('От цели до факта  ·  порог ±0,2°',1140,185,21,muted);
         label(lag?(run.same?'Один ответ HSR':'Последний замер')+'  ·  '+Math.floor((now-lag.end)/1000)+' с назад':
-            run.pending && now-run.pending.latest<=1500?'Ждём отклик':
+            run.pending && run.last.HSR && now-run.last.HSR.end<=1250 && now-run.pending.latest<=1500?'Ждём отклик':
             run.gap || (run.last.HSR && now-run.last.HSR.end>1250)?'Разрыв опроса HSR':'Нет полного перехода',1140,217,20,muted);
         sep(1140,235,414);
         for(const [i,u] of ['EPS','HSR'].entries()) {
@@ -230,10 +230,8 @@ function draw(cv,t,s,v,rows,actions) {
             label('Интервал '+u,1140,y,22,muted);
             label(errors[u]||errors[u==='HSR'?'DB33':'DB57']||fmt(r && now-r.end<(u==='EPS'?3200:1250)?run.period[u]:null,0,' мс'),1556,y,21,white,'right');
         }
-        const hsr=run.lines.HSR.filter(r=>r.end>=left && r.end<=now && ok(r.actual) && ok(r.target));
-        const span=hsr.length>2?hsr[hsr.length-1].end-hsr[0].end:0;
         label('HSR за 12 с',1140,359,22,muted);
-        label(fmt(span>0 && now-hsr[hsr.length-1].end<1250?1000*(hsr.length-1)/span:null,2,' Гц'),1556,359,22,white,'right');
+        label(fmt(run.frequency(now),2,' Гц'),1556,359,22,white,'right');
         label(v.hold?'Пауза':s.reason||v.storage,1140,bottom-104,22,gold);
         label(run.count+' зам.',1556,bottom-104,21,white,'right');
         action(16,310,v.hold?'Продолжить':'Пауза',actions.pause);
@@ -357,6 +355,7 @@ function draw(cv,t,s,v,rows,actions) {
             num(fmt(s.wheelHz,1,' Гц'),1554,bottom-26,22,aqua,'right');
     } else {
         const all=[];
+        const complete=units.every(u=>s.scans[u] && s.scans[u].mask===12);
         units.forEach(u=>{ if(s.scans[u]) s.scans[u].value.forEach(d=>all.push([u,d])); });
         const pages=Math.max(1,Math.ceil(all.length/5)); v.codes%=pages;
         panel(16,54,857,bottom-142); panel(888,54,696,bottom-142);
@@ -366,15 +365,17 @@ function draw(cv,t,s,v,rows,actions) {
             sep(44,y-44,790);
             num(u,44,y,29,white);
             label(ids[u]||errors[u]||'—',234,y,24,errors[u]?gold:blue);
-            label(errors[u]&&ids[u]?errors[u]:errors['DTC'+u]||(scan?time(scan.at)+'    '+scan.value.length+' шт.':'Не читали'),837,y,24,scan?aqua:muted,'right');
+            const partial=scan && scan.mask!==12;
+            const result=scan && ((partial?'Только '+(scan.mask===4?'04':'08'):time(scan.at))+'    '+scan.value.length+' шт.');
+            label(errors[u]&&ids[u]?errors[u]:errors['DTC'+u]||result||'Не читали',837,y,24,partial?gold:scan?aqua:muted,'right');
         });
-        label('Коды  ·  '+(v.codes+1)+' / '+pages,920,102,24,white);
+        label((!complete && all.length?'Неполный скан':'Коды')+'  ·  '+(v.codes+1)+' / '+pages,920,102,24,white);
         label('Статус',1550,102,23,muted,'right');
         all.slice(5*v.codes,5*v.codes+5).forEach((row,i)=>{
             const y=156+i*49;label(row[0],920,y,23,muted);num(row[1].code,1040,y,25,gold);
             label('0x'+row[1].status.toString(16).toUpperCase(),1550,y,24,muted,'right');
         });
-        if(!all.length) label(units.every(u=>s.scans[u])?'По маске 0C кодов нет':'Нет полного скана',1236,cy-25,27,muted,'center');
+        if(!all.length) label(complete?'По маске 0C кодов нет':'Нет полного скана',1236,cy-25,27,complete?muted:gold,'center');
         action(16,300,s.scanning?'Читаем…':'Читать ошибки',actions.scan,s.demo||s.scanning||!s.stopped||s.reason);
         action(330,260,'Ещё коды',actions.select,pages===1);
         action(605,258,'Сверить блоки',actions.reset,s.demo||s.scanning);

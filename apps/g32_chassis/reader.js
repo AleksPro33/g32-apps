@@ -1,5 +1,6 @@
 'use strict';
-const { Diag, replyTo, parseDtcReply } = require('./kit/diag');
+const { replyTo, parseDtcReply } = require('./kit/diag');
+const Channel = require('./channel');
 const { watchCondition, watchPower } = require('./kit/condition');
 const decode = require('./decode');
 const queue = require('./kit/g32-queue');
@@ -15,10 +16,8 @@ const profiles = {
 const life = {DC05:6000,DC06:6000,D7A4:11000,DC75:5500,DB33:3500,DB57:3500,DBE4:2000,DC6D:6500,DC6E:6500};
 const OFFROAD = 6;
 const WHEEL_PERIOD = 200;
-// Leave space for the next wheel read. On a slow link, give an overdue
-// secondary read a turn after a wheel instead of starving it indefinitely.
-const offroadPeriods = {DC6D:3800,DC6E:3800,DC05:3400,DB33:2100,DB57:3000,DC75:3800,D7A4:8000};
-const offroadWithHistory = ['DC6D','DC6E','DC05','DB33','DC75'];
+// Every auxiliary source keeps a deadline even when wheel reads are slow.
+const offroadPeriods = {DC6D:5500,DC6E:5500,DC05:4500,DB33:2700,DB57:2750,DC75:4600,D7A4:9400};
 const modeField = 'statusDSCSwitchHMI';
 const modeNames = ['DSC ON','DSC OFF','Помощь при старте',null,'TRACTION'];
 const modeIds = { DSC_EIN:0, DSC_AUS:1, ANFAHRHILFE_AKTIV:2, TRAKTIONSMODUS_EIN:4 };
@@ -44,7 +43,9 @@ function parse(unit,key,bytes) {
     const b=Buffer.from(bytes);
     if (key==='DTC') {
         if (b[0]!==0x59 || b[1]!==2 || b.length<3 || (b.length-3)%4 || !(b[2]&12)) throw Error('Формат DTC');
-        return parseDtcReply(b,[2,12]).dtcs;
+        const rows=parseDtcReply(b,[2,12]).dtcs;
+        if(rows.some(row=>!(row.status & b[2] & 12))) throw Error('Формат статуса');
+        return rows;
     }
     if (b.length<3 || b[0]!==98 || b.readUInt16BE(1)!==parseInt(key,16)) throw Error('Чужой ответ');
     const data=b.slice(3);
@@ -63,7 +64,7 @@ function parse(unit,key,bytes) {
 class Reader {
     constructor(ctx,link) {
         this.ctx=ctx;
-        this.link=link || new Diag(ctx.signals,ctx.log);
+        this.link=link || new Channel(ctx.signals,ctx.log);
         this.link.quiet=true;
         this.epoch=0;
         this.visible=false;
@@ -90,7 +91,10 @@ class Reader {
     clearOffroad() {
         this.visit++;
         this.afterWheel=false;
-        this.spareTime=true;
+        this.waitingWheel=false;
+        this.extraWheel=false;
+        this.slotMs=0;
+        this.wheelTiming=null;
         this.wheelTimes=[];
         this.mode=null;
         this.modePending=null;
@@ -149,7 +153,16 @@ class Reader {
         this.watchSpeed().catch(()=>c.log.warn('Скорость недоступна'));
         this.watchMode().catch(()=>c.log.warn('Нет канала индикации DSC'));
         watch('de.bmw.chassis.SteeringAngle',{ActualSteeringAngleDriver:steer,actualSteeringAngleDriverNoCRC:steer});
-        this.link.init().catch(()=>c.log.warn('Нет канала диагностики'));
+        if(this.link.connect) this.link.connect(Date.now());
+        else this.link.init().catch(()=>c.log.warn('Нет канала диагностики'));
+    }
+    recheck() {
+        this.reset();
+        if(this.link.retry) this.link.retry();
+        this.reconnect(Date.now());
+    }
+    reconnect(now) {
+        if(!this.link.available && !this.hold && this.link.connect && !this.blocked()) this.link.connect(now);
     }
     acceptMode(v,at) {
         this.modePending=null;
@@ -230,14 +243,14 @@ class Reader {
         if(this.speedPending!==ticket || this.reason()) return;
         this.acceptSpeed(validTime(ticket,Date.now(),650)?value:null,now);
     }
-    reason() {
+    blocked() {
         if (this.ctx.settings.get('simulation')==='on') return 'ДЕМО';
         if (this.panic) return 'Остановлено';
         if (!this.visible || this.focus===false) return 'Пауза';
         if (!this.power || (this.condition!==7 && this.condition!==10)) return 'Ждём зажигание';
-        if (!this.link.available) return 'Нет связи';
         return '';
     }
+    reason() { return this.blocked() || (this.link.available?'':'Нет связи'); }
     stopped(now) { return validTime(this.speed,now,1200) && this.speed.value===0; }
     scan() {
         if (this.page!==5 || this.reason() || !this.stopped(Date.now()) || this.todo.length || /^DTC/.test(this.busy||'')) return false;
@@ -250,19 +263,25 @@ class Reader {
         const supported=this.ids.DSC===profiles.DSC[1];
         const wheels=supported && !this.errors.DBE4;
         const left=(due.DBE4||0)-now;
-        if(supported && left<=0 && (!this.afterWheel || !wheels)) return ['DSC','DBE4'];
+        if(supported && left<=0 && (!this.afterWheel || !wheels || this.waitingWheel))
+            return ['DSC','DBE4'];
         const id=units.find(u=>!this.ids[u] && !(now<due[u]));
-        // Keep the dedicated damper log, but defer pressure and EPS if a
-        // second transaction would consume the wheel slot.
-        const keys=wheels && !this.spareTime ? offroadWithHistory : Object.keys(offroadPeriods);
-        const key=keys
+        const key=Object.keys(offroadPeriods)
             .filter(k=>this.ids[owner[k]]===profiles[owner[k]][1] && !(now<due[k]))
             .sort((a,b)=>(due[a]||0)-(due[b]||0))[0];
         const aux=this.pair?['VDP','DC06']:id?[id,'F150']:key?[owner[key],key]:null;
         // A failed DBE4 keeps its normal backoff, including permanent NRCs.
         if(!wheels) return aux;
-        if(aux && this.afterWheel && (left>=75 || this.pair || id || now-(due[key]||0)>=500)) return aux;
+        if(aux && this.afterWheel) {
+            // Fill a free slot on a fast bus. Under saturation reserve an
+            // extra DBE4 after an auxiliary read. Never defer the second
+            // half of a height pair or identification.
+            if(this.pair || id || left>=this.slotMs) return aux;
+            if(!this.extraWheel) return aux;
+            this.extraWheel=false;
+        }
         if(left<=0) return ['DSC','DBE4'];
+        this.waitingWheel=true;
         this.next=due.DBE4;
     }
     plan(now) {
@@ -300,6 +319,7 @@ class Reader {
         return k ? [owner[k],k] : null;
     }
     async tick(now) {
+        this.reconnect(now);
         if (this.reason() || this.hold) return;
         if(!this.stopped(now) && (this.todo.length || /^DTC/.test(this.busy||''))) {
             this.todo=[];
@@ -318,21 +338,26 @@ class Reader {
             (k!=='DTC' || (stopId===this.stopId && this.page===5 && this.stopped(Date.now())));
         const interval=offroad?offroadPeriods:
             {DC05:2000,DB33:this.page===3?450:950,DB57:1100,D7A4:5000,DC75:this.page===2?750:2700};
-        if(offroad) this.afterWheel=k==='DBE4';
+        if(offroad) {
+            this.waitingWheel=false;
+            if(k!=='DBE4' && k!=='F150' && this.afterWheel && this.slotMs>WHEEL_PERIOD/2) this.extraWheel=true;
+            this.afterWheel=k==='DBE4';
+        }
         this.busy=key;
-        const fast=this.fast, start=clock();
+        const fast=this.fast, start=clock(), timing={};
         let delay=180;
         try {
             const b=await this.link.physical(addr,sid,bytes,1200,replyTo(sid,bytes),
-                {current,maxRetries:0,callTimeoutMs:1800,hardTimeoutMs:2600,pendingTimeoutMs:1700});
+                {current,timing,maxRetries:0,callTimeoutMs:1800,hardTimeoutMs:2600,pendingTimeoutMs:1700});
             if (!current()) return;
-            const value=parse(u,k,b), at=Date.now();
+            const value=parse(u,k,b), at=Date.now(), end=clock();
+            const waitMs=Number.isFinite(timing.granted)?Math.max(0,Math.round(timing.granted-start)):null;
             if((fast || offroad) && queue.required()) delay=25;
             delete this.errors[key];
             if (k==='F150') {
                 this.ids[u]=value;
                 if (profiles[u][1]!==value) this.errors[u]='Другой вариант';
-            } else if (k==='DTC') this.scans[u]={at,value};
+            } else if (k==='DTC') this.scans[u]={at,value,mask:b[2]&12};
             else {
                 if (k==='DC05') this.pair={at,value};
                 else {
@@ -345,15 +370,20 @@ class Reader {
                         const speed=validTime(this.speed,at,1200)?this.speed.value:null;
                         this.onDamper(Object.assign({at,speed},value));
                     }
+                    // The five-second snapshot can miss an entire fresh sample.
+                    if(offroad && this.onAux && (k==='DB33'||k==='DB57'||k==='D7A4')) {
+                        this.onAux(Object.assign({at,did:k},value));
+                    }
                 }
                 if(fast && this.onSteer) {
                     const speed=validTime(this.speed,at,1200)?this.speed.value:null;
-                    this.onSteer(Object.assign({at,start,end:clock(),speed,unit:u},value));
+                    this.onSteer(Object.assign({at,start,end,waitMs,speed,unit:u},value));
                 }
                 if(k==='DBE4') {
                     // Measure start to start, never catch up by issuing a burst.
                     this.due[k]=now+WHEEL_PERIOD;
-                    this.spareTime=2*(at-now+delay)<=WHEEL_PERIOD;
+                    this.slotMs=Math.max(delay,at-now+delay);
+                    this.wheelTiming={waitMs,readMs:Math.round(end-start)};
                     const times=this.wheelTimes;
                     if(times.length && (at<=times[times.length-1] || at-times[times.length-1]>life.DBE4)) times.length=0;
                     times.push(at);
@@ -400,6 +430,7 @@ class Reader {
             const span=times[times.length-1]-times[0];
             out.wheelHz=(times.length-1)*1000/span;
         }
+        if(out.DBE4At && this.wheelTiming) Object.assign(out,this.wheelTiming);
         if(this.page===OFFROAD && validTime(this.mode,now,2800)) {
             out.modeAt=this.mode.at;
             out.modeCode=this.mode.code;

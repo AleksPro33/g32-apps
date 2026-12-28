@@ -33,6 +33,14 @@ class Run {
             if(u==='HSR') { this.armed=false; this.pending=null; this.lag=null; this.same=false; }
         }
     }
+    frequency(now) {
+        const rows=this.lines.HSR, last=this.last.HSR;
+        if(!last || now-last.end>=1250 || now<last.end) return null;
+        let i=rows.length-1;
+        while(i>0 && !rows[i].cut && rows[i-1].end>=now-WINDOW) i--;
+        const intervals=rows.length-1-i;
+        return intervals>=2 ? intervals*1000/(last.end-rows[i].end) : null;
+    }
     add(r) {
         const u=r.unit, prev=this.last[u], list=this.lines[u];
         if(!list) return;
