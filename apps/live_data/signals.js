@@ -84,7 +84,6 @@ function programmeReader(loadConfig, report) {
         if (key !== secureKey && key !== backupKey) return;
         const member = key === secureKey ? 'dummy2' : 'displayProgramGearbox';
         const raw = v[member];
-        if (raw === undefined) return;
         let name = raw;
         if (typeof raw === 'number') {
             // Resolve wire values once per interface using this HU's enum.
@@ -100,9 +99,16 @@ function programmeReader(loadConfig, report) {
         }
         const pos = key === secureKey ? v.dummy4 : v.displayPositionGearbox;
         const drive = pos === undefined || pos === 'D' || pos === 4;
-        sample.program = drive && name === 'S_MINUS_PROGRAMM' ? 'S'
-            : drive && name === 'M_MINUS_PROGRAMM' ? 'M' : null;
-        if (report && remaining && seen[key] !== raw) {
+        // null explicitly cancels S/M. An invalid or unmapped programme in D
+        // leaves the secondary source eligible, never guess a wire code.
+        if (!drive || ['DUNKELSCHALTUNG','B_PROGRAMM','C_MINUS_PROGRAMM','L_MINUS_PROGRAMM'].includes(name)) {
+            sample.program = null;
+            if (key === secureKey && store[backupKey] && store[backupKey].t <= sample.t)
+                delete store[backupKey].program;
+        } else if (name === 'S_MINUS_PROGRAMM') sample.program = 'S';
+        else if (name === 'M_MINUS_PROGRAMM') sample.program = 'M';
+        else delete sample.program;
+        if (raw !== undefined && report && remaining && seen[key] !== raw) {
             seen[key] = raw;
             remaining--;
             report('gearbox programme: ' + short(i) + ' ' + String(name || raw).slice(0, 60) + ' -> ' + (sample.program || '-'));

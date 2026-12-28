@@ -6,6 +6,7 @@ const load = name => require(path.join(stage, 'source/javascript', name));
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const dataDir = fs.mkdtempSync(path.join(stage,'dashboard-test-'));
 const warnings = [], handlers = {}, timers = [], reads = [], fuelRows = [];
+const pids = [];
 const hu = require('../kit/tools/hu-stub').headUnit(stage, {fresh:true, dataDir,
     log:{info(s){if(/^fuel check /.test(s)) fuelRows.push(JSON.parse(s.slice(11)));},
         debug(){},warn:s=>warnings.push(String(s)),error:console.error}});
@@ -23,7 +24,9 @@ load('kit/readonly-diag').ReadOnlyDiag = class {
         return did === 0x6000 ? [0x62,0x60,0,126] : [0x62,0x44,0xbe,2,48];
     }
     async physical(addr,sid,args) {
-        const pid=args[0], mask=({0:[0,0,0,1],32:[0,0,0,1],64:[64,0,0,0]})[pid];
+        const pid=args[0], mask=({0:[0,0,0,1],32:[0,0,0,1],64:[64,0,0,1],96:[0,1,0,0],
+            112:[7,0x1f,0x40,0x12,0xc0,0,0,0,0,2],66:[52,8]})[pid];
+        pids.push(pid);
         assert(mask,'Unexpected PID '+pid);
         return [0x41,pid].concat(mask);
     }
@@ -191,7 +194,14 @@ async function run(){
     handlers.statusEngineSpeed2({actualValueRPMEngineCrankshaft:4000});
     await tick(100);
     assert.strictEqual(frame,sameWheels,'invisible rpm must not repaint wheel data');
-    hu.display.onTab(3); await tick(100);
+    assert(!pids.includes(0x70),'the main dashboard does not request boost');
+    hu.display.onTab(3);
+    for(let i=0;i<60&&!pids.includes(0x70);i++) await wait(10);
+    await tick(100);
+    assert.strictEqual(engineData.boostA.n,150);
+    assert.strictEqual(pids.filter(p=>p===0x70).length,1);
+    assert.strictEqual(engineData.fuelRate.why,'Нет поддержки');
+    assert(!pids.includes(0x5e));
     assert.deepStrictEqual([engineData.atf,engineData.rpm,engineData.rpmSource,engineData.coolantSource],[86,1000,'CDS','CDS']);
     save('engine');
     hu.display.onTab(0); await tick(100);
@@ -200,7 +210,10 @@ async function run(){
         handlers.statusActualValueTorque2({actualValueTorqueCrankshaft:2470});
         handlers.statusEngineSpeed2({actualValueRPMEngineCrankshaft:6764});
         handlers.DataPowerTrain2({statusGearSelectionDrive:'_8'});
-        await wait(140); await tick(200);
+        const expected=modeByte & 2 ? 0x467e : 0x44bb;
+        const start=reads.length;
+        for(let i=0;i<80&&!reads.slice(start).some(r=>r[1]===expected);i++) await wait(10);
+        await tick(200);
     }
     requestCode=4;
     await refresh();
@@ -209,6 +222,7 @@ async function run(){
     modeByte=3;
     await refresh();
     assert.strictEqual(last.regen,'active');
+    assert.strictEqual(pids.filter(p=>p===0x70).length,1,'no boost polling after leaving the engine overview');
     assert.strictEqual(reads.filter(r=>r[1]===0x44bb).length,2);
     save('active');
     hu.display.onTab(2); await tick(100);

@@ -58,6 +58,21 @@ function checkProgrammes() {
     store[k]={t:15000,v:{dummy2:201,dummy4:4}};
     unavailable(store,secure.i,secure.f);
     assert.strictEqual(display('D8',15001),'D8');
+    send(alt,{displayProgramGearbox:'S_MINUS_PROGRAMM'},15002);
+    assert.strictEqual(display('D3',15003),'S3','unavailable wire mapping must not suppress the backup');
+    for (const raw of [7,255,'SIGNAL_UNGUELTIG','UNKNOWN']) {
+        send(secure,{dummy4:4,dummy2:raw},15004);
+        assert.strictEqual(display('D3',15005),'S3');
+        assert.strictEqual(display('P',15005),'P');
+        assert.strictEqual(display('D3',20002),'D3','backup expires independently');
+    }
+    send(secure,{dummy4:4,dummy2:'DUNKELSCHALTUNG'},15006);
+    send(secure,{dummy4:4,dummy2:7},15007);
+    assert.strictEqual(display('D3',15008),'D3','no resurrection after an explicit return');
+    send(alt,{displayProgramGearbox:'M_MINUS_PROGRAMM'},15009);
+    assert.strictEqual(display('D3',15010),'M3');
+    send(secure,{dummy4:'R',dummy2:7},15011);
+    assert.strictEqual(display('D3',15012),'D3');
     assert.deepStrictEqual(S.gearLabel({bad:true},store,15001,5000),{bad:true});
 }
 checkProgrammes();

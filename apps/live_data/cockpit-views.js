@@ -12,7 +12,7 @@ const finite = Number.isFinite;
 const fmtDec = (n, d) => finite(n) ? n.toFixed(d).replace('.', ',') : '—';
 function readings(d) {
     const units = d.displayUnits;
-    const label = u => ({bar:'бар',kPa:'кПа',km:'км',l:'л','l/100 km':'л/100 км'})[u] || u;
+    const label = u => ({bar:'бар',kPa:'кПа',km:'км',l:'л','l/h':'л/ч','l/100 km':'л/100 км'})[u] || u;
     const unit = u => label(units ? units.unit(u) : u);
     const num = (n,u) => units && finite(n) ? units.shown({n,u}).n : n;
     const text = (n,u,decimals) => finite(n) ? fmtDec(num(n,u),decimals) + ' ' + unit(u) : '—';
@@ -146,11 +146,18 @@ function drawEngineHero(cv, t, G, d, onDetails, onEnergy) {
         { label: 'НАПРЯЖЕНИЕ DDE · OBD-II', val: finite(d.volt) ? (fmtDec(d.volt, 2) + ' В') : '—', col: C.white },
         { label: 'РАСХОД ВОЗДУХА · OBD-II', val: finite(d.maf) ? (fmtDec(d.maf, 2) + ' г/с') : '—', col: C.ice }
     ];
+    if (d.matched) {
+        const boost = d.boostA || {}, fuel = d.fuelRate || {};
+        leftRows.push(
+            {label:'НАДДУВ A · DDE 70', val:boost.why || show.text(boost.n / 100,'bar',show.unit('bar') === 'бар' ? 2 : 1), col:C.ice, note:boost.why},
+            {label:'РАСХОД ТОПЛИВА · DDE 5E', val:fuel.why || show.text(fuel.n,'l/h',2), col:C.white, note:fuel.why}
+        );
+    }
     leftRows.forEach((r, i) => {
-        const y = ly + 46 + i * (51 + Math.round(extra * 0.08));
+        const y = ly + 42 + i * ((d.matched ? 40 : 51) + Math.round(extra * 0.06));
         cv.text(r.label, lx, y, 14, C.dim, { font: 'bold', spacing: 0.4, literal: true });
-        cv.text(r.val, lx + lw, y + 6, 30, r.val === '—' ? C.muted : r.col, { align: 'right', font: 'num', literal: true });
-        if (i < leftRows.length - 1) K.hairline(cv, lx, y + 22, lw, false);
+        cv.text(r.val, lx + lw, y + 6, r.note ? 18 : d.matched ? 26 : 30, r.note || r.val === '—' ? C.muted : r.col, { align: 'right', font: r.note ? 'label' : 'num', literal: true });
+        if (i < leftRows.length - 1) K.hairline(cv, lx, y + 18, lw, false);
     });
 
     // Subtle navigation buttons below left column

@@ -9,7 +9,10 @@ const { decode } = require('../runtime/sgbd');
 const std = require('../../apps/live_data/std');
 const app = require('fs').readFileSync(require('path').join(__dirname, '../../apps/live_data/main.js'), 'utf8');
 
-assert.strictEqual(spec.version, '1.3.3');
+assert.strictEqual(spec.version, '1.3.4');
+const listing = require('../../mgu-repo.json').components.find(x => x.id === spec.id);
+assert.strictEqual(listing.version, spec.version);
+assert.deepStrictEqual(listing.requires, spec.requires);
 assert.strictEqual(spec.settings.find((s) => s.key === 'demo').default, 'off');
 ['auto', 'off', null, undefined].forEach((value) => assert.strictEqual(P.demoEnabled(value), false));
 assert.strictEqual(P.demoEnabled('on'), true);

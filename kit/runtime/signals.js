@@ -79,6 +79,8 @@ function report(fn, ...args) {
  * opts.onService(state, error?): unknown until the binding reports online/offline, or error.
  * opts.onSubscription(field, state, error?): skipped, pending, ok or failed. Returning
  * from subscribe is separate from delivery, which still goes only to handlers[field].
+ * opts.latestOnly: discard getters superseded by a notification, a newer read
+ * or a service change. Optional readEpoch(field) covers related context changes.
  * opts.pollMs: also re-read those fields that often while the provider is available - for
  * fields a car may not notify (BMW's x_call only ever reads TPMS, it never subscribes).
  */
@@ -108,15 +110,24 @@ async function watch(iface, instance, handlers, log, opts) {
         res.shutdown = () => { down = true; uncount(); if (poll) { clearInterval(poll); poll = null; } return Promise.resolve().then(() => p.shutdown && p.shutdown()).catch(() => {}); };
         const fields = Object.keys(handlers || {});
         const manual = opts && opts.manualRead;
-        const fetchAll = () => !manual && fields.forEach((f) => {
+        const latest = opts && opts.latestOnly, reads = Object.create(null);
+        const epoch = latest && opts.readEpoch;
+        let session = 0;
+        const fetchAll = () => !manual && !(latest && (down || !res.available)) && fields.forEach((f) => {
             if (cfg.fields && cfg.fields[f] && cfg.fields[f].getter) {
-                p.getValue(f, 3000).then((v) => handlers[f](v)).catch(() => {});
+                const token = latest && (reads[f] = {}), startedIn = session, context = epoch && epoch(f);
+                p.getValue(f, 3000).then((v) => {
+                    if (latest && (down || !res.available || session !== startedIn ||
+                        reads[f] !== token || (epoch && epoch(f) !== context))) return;
+                    handlers[f](v);
+                }).catch(() => {});
             }
         });
         await nativeTick(() => {
             if (!p.subscribeToAvailability) return null; // older binding
             try {
                 return p.subscribeToAvailability((a) => {
+                    if (latest && res.available !== !!a) session++;
                     res.available = !!a;
                     report(service, a == null ? 'unknown' : a ? 'online' : 'offline');
                     if (a) setImmediate(fetchAll);
@@ -134,7 +145,11 @@ async function watch(iface, instance, handlers, log, opts) {
             try {
                 const result = await nativeTick(() => {
                     report(subscription, f, 'pending');
-                    return p.subscribe({ name: f, onReceive: (v) => { try { handlers[f](v); } catch (e) { if (log) log.warn(iface + '.' + f + ': ' + e); } } });
+                    return p.subscribe({ name: f, onReceive: (v) => {
+                        if (latest && down) return;
+                        if (latest) delete reads[f];
+                        try { handlers[f](v); } catch (e) { if (log) log.warn(iface + '.' + f + ': ' + e); }
+                    } });
                 });
                 if (result === false) report(subscription, f, 'failed', 'subscribe returned false');
                 else report(subscription, f, 'ok');

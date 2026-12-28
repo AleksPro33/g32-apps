@@ -87,10 +87,16 @@ class Trips {
             return { started: true, ended };
         }
         const c = this.cur, dt = this.last === null ? 0 : now - this.last;
+        // A restart also skips integration. Do not lose that gap when end
+        // is advanced below. Missing speed alone doesn't invalidate litres.
+        const elapsed = this.last === null ? now - c.end : dt;
+        if (elapsed > MAX_DT || elapsed < 0) {
+            c.noFuelMs = (c.noFuelMs || 0) + Math.abs(elapsed);
+            this.ver++;
+        }
         // A missing speed is not an observation of a stationary car. Keep
         // the partial integral for the archive but flag it for live gauges.
-        if (!c.speedGap && ((!knownSpeed && x.running !== 'off') || dt > MAX_DT || dt < 0 ||
-            (this.last === null && now - c.end > MAX_DT))) {
+        if (!c.speedGap && ((!knownSpeed && x.running !== 'off') || elapsed > MAX_DT || elapsed < 0)) {
             c.speedGap = true;
             this.ver++;
         }

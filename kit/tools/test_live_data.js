@@ -647,13 +647,17 @@ assert.strictEqual(SCR.MAX_SLOTS, 6, 'a screen holds up to 6 gauges');
     // costs (no price from the start): a trip without a price takes the one set; one with a price keeps it
     assert.strictEqual(tq.total('today', tnow).cost, null, 'no price: no cost');
     tq.setPrice(60);
-    assert.ok(Math.abs(tq.cost(tq.trips[0]) - tq.trips[0].l * 60) < 1e-9, 'priced when the price is set');
+    assert.strictEqual(tq.cost(tq.trips[0]), null, 'five-minute restart gap: no complete cost');
+    assert.ok(Math.abs(tq.cost(tq.trips[1]) - tq.trips[1].l * 60) < 1e-9, 'complete trip priced when the price is set');
     drive(1, { running: 'running', speed: 0, lph: 0 }); drive(600, { running: 'running', speed: 60, lph: 6 }); drive(TR.END_MS / 1000 + 2, { running: 'off', speed: 0 });
     tq.setPrice(70);
     const lastTrip = tq.trips[tq.trips.length - 1];
     assert.ok(lastTrip.price === 60 && Math.abs(tq.cost(lastTrip) - lastTrip.l * 60) < 1e-9, 'a finished trip keeps its price');
     const tday = tq.total('today', tnow), tall = tq.total('all', tnow);
-    assert.ok(tday.n === 3 && Math.abs(tday.km - tall.km) < 1e-9 && Math.abs(tday.cost - (tq.trips[0].l + tq.trips[1].l) * 70 - lastTrip.l * 60) < 1e-6, 'today: every trip, each at its price');
+    assert.ok(tday.n === 3 && Math.abs(tday.km - tall.km) < 1e-9, 'today: every trip counted');
+    assert.deepStrictEqual([tday.cost,tday.l,tall.cost,tall.l],[null,null,null,null]);
+    const complete = new TR.Trips({v:2,price:70,trips:tq.trips.slice(1)},'RUB');
+    assert.ok(Math.abs(complete.total('last',tnow).cost - tq.trips[1].l * 70 - lastTrip.l * 60) < 1e-6, 'complete trips keep their individual prices');
     // kept: the last 5 trips, 31 days; the file stays small
     for (let k = 0; k < 120; k++) { tnow += 86400000 / 3; drive(1, { running: 'running', speed: 0 }); drive(120, { running: 'running', speed: 50, lph: 5 }); tnow += TR.END_MS + 1000; drive(1, { running: 'off', speed: 0 }); }
     assert.strictEqual(tq.trips.length, TR.KEEP, 'the last ' + TR.KEEP + ' trips');

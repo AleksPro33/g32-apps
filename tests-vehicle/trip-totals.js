@@ -97,4 +97,20 @@ delayed.feed(now,moving);
 delayed.feed(now+5001,moving);
 assert.strictEqual(delayed.cur.speedGap,true);
 assert.strictEqual(delayed.cur.km,0);
+for (const restartDuringGap of [false,true]) {
+    let trip=new Trips({v:2,price:92},'RUB');
+    for(const t of [0,500,1000,1500,6500]) trip.feed(now+t,moving);
+    assert(trip.cost(trip.cur)>0);
+    if(restartDuringGap) trip=new Trips(JSON.parse(JSON.stringify(trip)),'RUB');
+    trip.feed(now+14500,moving);
+    trip.feed(now+15000,moving);
+    assert.strictEqual(trip.cur.noFuelMs,8000);
+    assert.strictEqual(trip.cost(trip.cur),null);
+    assert.strictEqual(trip.total('today',now).l,null);
+    const saved=trip.finish();
+    assert.strictEqual(saved.noFuelMs,8000);
+    assert.strictEqual(trip.cost(saved),null);
+    assert.strictEqual(trip.total('last',now).l,null);
+    assert.strictEqual(trip.total('all',now).cost,null);
+}
 console.log('BMW totals: live vs saved, archive isolation, dates, duplicates, gaps, fuel and currencies OK');

@@ -580,9 +580,14 @@ mgu.run({
         function sigWatch(all, pick, into) {
             return Promise.all(Object.keys(all).map((i) => {
                 const h = {};
-                all[i].filter((f) => pick(i + ' ' + f)).forEach((f) => { h[f] = (v) => sigFeed(i, f, v, false); });
+                all[i].filter((f) => pick(i + ' ' + f)).forEach((f) => {
+                    h[f] = (v) => { if (!into.gone) sigFeed(i, f, v, false); };
+                });
                 if (!Object.keys(h).length) return null;
-                return ctx.signals.watch(i, '1', h, log, SIG.POLL[i] ? { pollMs: SIG.POLL[i] } : undefined).then((x) => {
+                const opts = { latestOnly: true, pollMs: SIG.POLL[i],
+                    readEpoch: f => f === 'statusBordcomputerTravelData' ? BOARD.departure((sigLast[BOARD.startKey] || {}).v || {})
+                        : /TyrePressure$/.test(f) ? SIG.units.press : null };
+                return ctx.signals.watch(i, '1', h, log, opts).then((x) => {
                     // let go while this watch was still being set up: it goes too
                     if (into.gone) Promise.resolve(x.shutdown && x.shutdown()).catch(() => {});
                     else into.push(x);
@@ -609,7 +614,7 @@ mgu.run({
                         SIG.units.press = p;
                         log.info('car units: pressure ' + (p || '?'));
                     },
-                }, log)).then((x) => { sigSubs.push(x); log.info('car signals: ' + sigSubs.map((y) => SIG.short(y.iface) + (y.error ? ' (error: ' + y.error + ')' : '')).join(' ')); });
+                }, log, {latestOnly:true})).then((x) => { sigSubs.push(x); log.info('car signals: ' + sigSubs.map((y) => SIG.short(y.iface) + (y.error ? ' (error: ' + y.error + ')' : '')).join(' ')); });
                 setTimeout(() => {
                     const names = (on) => sigSubs.concat(sigExtra || []).filter((y) => !!y.available === on).map((y) => SIG.short(y.iface)).join(' ') || 'none';
                     log.info('car signals after 15 s: offered ' + names(true) + '; not offered ' + names(false));
@@ -713,20 +718,15 @@ mgu.run({
             return rows;
         }
 
-        /**
-         * The engine unit's fuel consumption (l/h) just read - its own figure or the fuel mass - that the
-         * fuel signal learns its scaling from: { u, rows, got: { lph, t } | null }; rows = what to ask it for that
-         */
-        // Only the standard, explicitly supported OBD fuel rate in litres per hour.
+        // Only a validated PID 5E (l/h) can calibrate the injection counter.
         function dmeFuel() {
             const u = engineUnit();
             if (u.demo) return null;
             const row = rowsOf(u).find((r) => r.key === 'OBD 5E');
             if (!row || !maybe(u, row)) return null;
             const r = u.res[row.key];
-            const vals = G32.fresh(r, Date.now(), 1500) && valuesOf(u, row);
-            const v = vals && vals[0];
-            const got = v && !v.why && Number.isFinite(v.value) && v.value >= 0 ? { lph: v.value, t: r.t } : null;
+            const v = !u.silent && obdSupported(u, row) && G32.fresh(r, Date.now(), 1500) && r.direct;
+            const got = v && Number.isFinite(v.n) ? { lph: v.n, t: r.t } : null;
             return { u, rows: [row], got };
         }
         /** something that passes test(value) is shown: on the page on screen or on the home-screen widget */
@@ -788,6 +788,8 @@ mgu.run({
                 atf: dv.atf,
                 volt: obdNum('OBD 42'),
                 maf: obdNum('OBD 10'),
+                boostA: B57.reading(u, 0x70, now),
+                fuelRate: B57.reading(u, 0x5e, now),
                 soot: dv.soot,
                 ash: b57Num('44BD'),
                 sinceRegen: b57Num('44BF'),
@@ -899,9 +901,9 @@ mgu.run({
             return v && !v.bad ? v : null;
         }
         const engineOn = () => { const r = realValue('running'); return !!r && (r.text === 'running' || r.text === 'starting'); };
-        // the fuel signal's scaling not learned yet: the engine unit is asked for its fuel figure while the engine runs
+        // The DDE is a fallback if the counter is uncalibrated or goes silent.
         const tripsNeedDme = () => {
-            if (!tripsOn() || flow.k || useDemo()) return false;
+            if (!tripsOn() || flow.lph(Date.now()) !== null || useDemo()) return false;
             const u = engineUnit();
             if (u.demo || u.silent || (u.obd && u.obd.indexOf(0x5E) < 0 && !u.obdRetry)) return false;
             return engineOn();
@@ -1286,6 +1288,14 @@ mgu.run({
                 // how long this identifier's reply is: what lets it share a request with others
                 if (reply[0] === 0x62 && row.e.sid === 0x22) (u.len || (u.len = {}))[row.e.id] = reply.length - 3;
             }
+            if (!u.demo && (row.key === 'OBD 70' || row.key === 'OBD 5E')) {
+                r.direct = B57.direct(row.e.id, reply);
+                if (r.direct.why && r.ok) { delete r.ok; r.why = r.direct.why; }
+                if (row.key === 'OBD 70' && (!prev || !prev.direct || prev.direct.why !== r.direct.why)) {
+                    log.info('DDE 70 BP_A_ACT: ' + (r.direct.why || r.direct.n + ' kPa') +
+                        (reply && reply.length === 12 ? ', mask=' + hex(reply[2]) + ', status=' + hex(reply[11]) : ''));
+                }
+            }
             readCount++;
             if (state(prev) !== state(r)) u.ver++;
             u.res[row.key] = r;
@@ -1390,13 +1400,17 @@ mgu.run({
                     pair[1] = pair[1].filter(r => (r.key !== 'OBD 0C' || rpm) && (r.key !== 'OBD 05' || coolant));
                 });
             }
-            // Only request the OBD fuel rate if the PID map permits it.
-            if (!flow.k && !sigDemo()) {
-                const want = flow.last && fuelShown() ? -1 : tripsNeedDme() ? 1000 : 0;
-                if (want) {
+            // Only the identified B57 overview can request the compound PID.
+            // readRow checks the support bitmap again before transmission.
+            if (!sigDemo()) {
+                const u = engineUnit();
+                const direct = pg && pg.group === 'engine' && pg.hero && B57.matches(u) && dashActive();
+                if (direct && maybe(u, B57.boostRow) && !B57.reading(u,0x70,Date.now()).unsupported)
+                    shown.push([u, [B57.boostRow], 1500]);
+                const backup = flow.lph(Date.now()) === null && fuelShown() && (fg || widgetOn());
+                if (direct || backup || tripsNeedDme()) {
                     const d = dmeFuel();
-                    if (d && d.rows.length) shown.push([d.u, d.rows, want > 0 ? want : 0]);
-                    if (d && d.more) shown.push([d.more.u, d.more.rows, want > 0 ? want : 0]);
+                    if (d) shown.push([d.u, d.rows, 1000]);
                 }
             }
             const todo = [], seen = {}, age = fg ? 250 : 500;
