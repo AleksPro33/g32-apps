@@ -18,7 +18,7 @@ function fixture(reason,delay){
     }};
     global.setInterval=f=>{tick=f;return f;};
     global.clearInterval=f=>{if(tick===f)tick=null;};
-    attach({app,ui,signals,log:{info(){},warn(){}},onPanic(f){events.panic=f;}},()=>t);
+    const draw=attach({app,ui,signals,log:{info(){},warn(){}},onPanic(f){events.panic=f;}},()=>t);
     function gear(g){fields.DataPowerTrain2({statusGearSelectionDrive:g});}
     function speed(v){fields.statusCarSpeed2({speedVehicleCentreOfGravity:v});}
     function at(ms){t=ms;if(tick)tick();}
@@ -26,7 +26,7 @@ function fixture(reason,delay){
         await settle();gear('P');speed(0);at(500);speed(0);at(999);gear(3);speed(0);eq(calls.open,0);at(1000);await settle();
     }
     const remote=()=>events.changeVisibility({visible:true,reason:'OTHER_APP'});
-    return {calls,events,opts,fields,gear,speed,at,run,remote,release};
+    return {calls,events,opts,fields,gear,speed,at,run,remote,release,draw};
 }
 async function test(){
     for(const reason of ['CONFIG_STATE','ENTRY_POINT','BOOKMARK','LUM','AUTOSTART',undefined]){
@@ -59,6 +59,10 @@ async function test(){
     x.at(1500);x.gear('P');await settle();eq(x.calls.open,0);
     x.at(1520);x.speed(0);await settle();eq(x.calls.open,1);
     x.at(2200);x.speed(0);x.at(2500);x.gear('P');await settle();eq(x.calls.close,0);
+    x=fixture('OTHER_APP');await x.run();eq(x.draw(),true);
+    x.at(1480);eq(x.draw(),false);x.at(1560);x.speed(0);eq(x.draw(),false);
+    x.at(1960);x.speed(0);x.at(2000);x.gear('P');eq(x.draw(),true);eq(x.draw(),false);
+    x.events.entryPointExecute();eq(x.draw(),true);
     console.log('OK: remote, manual, configuration, stale/missing/conflicting signals, cancellation, delayed RHMI and shutdown');
 }
 const saved=[global.setInterval,global.clearInterval];

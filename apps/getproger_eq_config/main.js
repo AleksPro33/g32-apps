@@ -542,7 +542,9 @@ mgu.run({ completeConfigState:true, start(ctx) {
             refresh(false,true);
         }, directReady() ? 60 : 350);
     };
+    let remoteReady;
     async function render() {
+        if (remoteReady && !remoteReady()) return;
         if (stamp !== null && !fresh()) { invalidate(); note('Показания устарели', true); }
         if (last === null || Date.now() < last || Date.now() - last >= REFRESH) refresh(false);
         s.age = fresh() ? Math.floor(age()/1000) : null;
@@ -554,6 +556,6 @@ mgu.run({ completeConfigState:true, start(ctx) {
         await ui.image('MAIN_GFX',cv);
     }
     loop = ctx.loop('MAIN', 8, render);
-    if (ctx.app) require('./remote').attach(ctx);
+    if (ctx.app) remoteReady = require('./remote').attach(ctx);
     if (visible()) enter();
 }});
