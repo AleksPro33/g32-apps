@@ -90,7 +90,7 @@ function instruments(p) {
         const X=x=>mirror?1000-x:x;
         const arc=[[305,91],[211,100],[146,120],[99,151],[68,194],[61,223],[70,255],[109,325],[143,367],[178,382],[288,382]];
         const curve=arc.map(t=>[X(t[0]),t[1]]);
-        p.fill(curve.concat([[X(221),313],[X(181),237],[X(203),179]]),'#0c2047');
+        p.fill(curve.concat([[X(221),313],[X(181),237],[X(203),179]]),'#0a3ca8');
         p.path(curve,4,'#c7d7e9');
         p.path(curve.slice(0,mirror?3:2),6,mirror?'#fb344b':'#3e94ff');
         const nums=mirror?['7','6','5','4','3','2','1','0']:['260','220','180','140','100','60','30','0'];
@@ -142,8 +142,8 @@ function streets(p, r, panel, state) {
         }
     }
     const turn=[[x,y],[x,y-16*k],[x+2*k,y-21*k],[x+8*k,y-24*k],[r.x+r.w-4.5*k,y-24*k]];
-    p.path(turn,9*k,ink([6,22,32],route));
-    p.path(turn,5*k,ink(night&&!panel?[76,252,255]:[129,255,60],.35+.65*route));
+    p.path(turn,10*k,ink([10,60,168],route));
+    p.path(turn,5*k,ink(night?[139,212,255]:[32,120,255],.35+.65*route));
     const yellow=ink([255,213,50],.4+.6*car);
     if(panel) {
         p.fill([[x,y-16*k],[x+15*k,y+15*k],[x,y+10*k],[x-15*k,y+15*k]],yellow);
@@ -164,6 +164,7 @@ function guidance(p, r, panel, mode) {
         p.round(r.x,r.y,r.w,r.h,9*k,'#101722');
         p.frame(r.x,r.y,r.w,r.h,9*k,1.3*k,'#b7c8db');
     }
+    if(!panel)p.round(r.x,r.y,r.w,r.h,4*k,'#020409c9');
     const white='#f6fbff';
     p.path([[left,arrowY+16*k],[left,arrowY-5*k],[left+5*k,arrowY-10*k],[left+23*k,arrowY-10*k]],7*k,white);
     p.fill([[left+20*k,arrowY-20*k],[left+34*k,arrowY-10*k],[left+20*k,arrowY]],white);
@@ -189,9 +190,9 @@ function draw(cv,box,device,state,editing) {
     }
     if(areas.map) streets(p,areas.map,panel,state);
     const a=areas[editing];
-    if(a && editing==='map') p.frame(a.x-2,a.y-2,a.w+4,a.h+4,6,2,'#9ae3ff');
+    if(a && editing==='map') p.frame(a.x-2,a.y-2,a.w+4,a.h+4,6,2,'#8bd4ff');
     if(areas.cue) guidance(p,areas.cue,panel,state.mode);
-    if(a && editing==='cue') p.frame(a.x-2,a.y-2,a.w+4,a.h+4,6,2,'#ff967d');
+    if(a && editing==='cue') p.frame(a.x-2,a.y-2,a.w+4,a.h+4,6,2,'#dec08a');
     return {map:p.bounds(areas.map),cue:p.bounds(areas.cue)};
 }
 

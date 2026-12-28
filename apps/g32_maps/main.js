@@ -1,6 +1,6 @@
 'use strict';
 const mgu=require('./kit/mgu');
-const frame=require('./kit/gauges').frame;
+const cockpit=require('./cockpit');
 const screen=require('./screen');
 const live=require('./live');
 const studio=require('./studio');
@@ -12,7 +12,11 @@ mgu.run({
     localSdkNotices: true,
     async start(ctx){
         const ui=ctx.ui;
-        let page=0, shown=ui.isVisible('MAIN'), panic=false, link=false;
+        // Match native full-screen tabs and rotary focus on this display only.
+        ctx.display.theme=()=>Object.assign({},ctx.theme(),{
+            sel:cockpit.blue,accent:cockpit.ice,text:cockpit.ink,dim:cockpit.muted
+        });
+        let detail=null, page=0, shown=ui.isVisible('MAIN'), panic=false, link=false;
         let loop, dirty=true, last=0, revision=0, drag=null, touches=[], buttons=[], focus=-1;
         function now(){const t=process.hrtime();return t[0]*1000+Math.floor(t[1]/1e6);}
         function active(){return shown && ui.isVisible('MAIN') && (!ui.hasFocus||ui.hasFocus('MAIN'));}
@@ -36,14 +40,23 @@ mgu.run({
         function action(id){
             if(!active())return;
             if(/^tab-[0-3]$/.test(id)){
-                page=+id.slice(-1);
+                detail=null;page=+id.slice(-1);
                 edit.reset();car.reset();sync();
+            }else if(id==='back'){
+                detail=null;
+            }else if(id==='engine'&&page===0){
+                detail='engine';
+            }else if(id==='compare'&&page===3){
+                detail='compare';
             }else if(!page){
                 if(!link||panic)return;
                 car.action(id);
             }else if(/^(cluster|hud)-mode-[0-2]$/.test(id)){
                 edit.choose(id.split('-')[0],id.slice(-6));
-            }else if(page===2||page===3)edit.choose(page===2?'cluster':'hud',id);
+            }else if(page===2||page===3){
+                detail=null;
+                edit.choose(page===2?'cluster':'hud',id);
+            }
             invalidate();
         }
         ctx.onTouch((phase,x,y)=>{
@@ -92,20 +105,20 @@ mgu.run({
             dirty=false;last=t;
             const r=ctx.canvas(1600,520);
             const rev=revision;
-            touches=screen.draw(r,page,car,edit,id=>{if(rev===revision)action(id);});
+            touches=screen.draw(r,page,car,edit,id=>{if(rev===revision)action(id);},detail);
             buttons=r.own?[]:r.targets;
             const b=buttons[focus];
-            if(b)r.strokeRoundRect(b.x,b.y,b.w,b.h,8,3,'#68e0ff');
+            if(b)r.strokeRoundRect(b.x,b.y,b.w,b.h,2,3,cockpit.ice);
             const state=service.read();
             const badges=[{
                 text:page?'Предпросмотр':panic?'Стоп':state.checking?'Сверка HUD':state.ready?'Служба на связи':'Нет связи',
-                color:page?'#ffc383':state.ready?'#71e0c3':'#ff9877'
+                color:page?cockpit.gold:!panic&&state.ready?cockpit.green:cockpit.amber
             }];
             if(!page&&state.ready&&!panic)badges.push({
-                text:state.patchReady?'Настройки на связи':'Настройки недоступны',
-                color:state.patchReady?'#71e0c3':'#ff9877'
+                text:state.patchReady?'Канал настроек активен':'Нет канала настроек',
+                color:state.patchReady?cockpit.green:cockpit.amber
             });
-            frame(r,ctx.theme(),screen.menu,page,badges);
+            cockpit.header(r,screen.menu,page,badges);
             return ui.image('MAIN_GFX',r);
         });
     }
