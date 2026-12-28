@@ -187,6 +187,8 @@ async function run(){
     await press('turn-right');await press('turn-rhythm');
     assert.strictEqual(ctrl.sync.reader.open,false);
     assert(!ctrl.sync.rhythm && !ctrl._turn);
+    await press('rhythm-probe');assert(key('probe-back'));
+    await press('probe-back');assert(key('rhythm-back'));
     await press('rhythm-back');assert(key('turn-save'));
     await press('turn-slower');await press('turn-earlier');await press('turn-cancel');
     assert.strictEqual(s.get('turnPeriod'),periodBefore);

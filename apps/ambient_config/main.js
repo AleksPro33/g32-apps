@@ -230,6 +230,7 @@ async function background(bg) {
     // Both sequence editors require a fresh standstill at every step, including
     // after waiting for the diagnostic channel. The lever's driving option is unrelated.
     const gate = (what) => {
+        if (lights._holds && lights._holds.has('turn-probe')) return 'Идёт замер фар';
         if (panicked) return 'Stopped by Stop all';
         if (strobe.restoreWarning) return strobe.restoreWarning;
         return gateWhy(checks(), what);
@@ -341,7 +342,11 @@ async function background(bg) {
         });
     }
     // (the car locked and left mid-flash: the gate says no at the next step and the strobe stops)
-    return { ambient, lights, control, active, others, strobe, checks, leverStatus, lookAgain: () => lights.find({ force: true }).then(counted) };
+    const measurement={diag,signals,lights,log,clock:control.sync.clock,parking:control.parking,side:()=>control.sync.side,
+        allowed:()=>!panicked && !headUnitOff && !control._away && !others.comfort &&
+            !strobe.running && !strobe.restoreWarning && !lights._stopped &&
+            (!lights.held || (lights._holds.size===1 && lights._holds.has('turn-probe')))};
+    return { ambient, lights, control, active, others, strobe, checks, leverStatus, measurement, lookAgain: () => lights.find({ force: true }).then(counted) };
 }
 
 const nearest = (rgb) => {
@@ -358,7 +363,7 @@ mgu.run({
     background,
     async start(ctx) {
         const { ui, settings, log } = ctx;
-        const { ambient, lights, control, active, others, strobe, checks, leverStatus, lookAgain } = ctx.background || await background(ctx);
+        const { ambient, lights, control, active, others, strobe, checks, leverStatus, measurement, lookAgain } = ctx.background || await background(ctx);
         const conflict = () => others.comfort && (others.status ? comfortDescription(others.status) : 'Светом управляет Comfort');
         const unknownSpeed = () => control.cabinUntilMoving() && control.parking && control.parking.uncertain();
         const cabinNote = () => unknownSpeed() ? 'Скорость неизвестна · цвет салона сохранён' : 'Цвет салона до начала движения';
@@ -401,7 +406,12 @@ mgu.run({
         // Signal changes stay in a separate draft until saved.
         let turnDraft = null, frontDraft = false, syncDraft = true, shiftDraft = 0, periodDraft = 0, lastTiming;
         let diagnostic=null, lightDetails=false;
+        const probe=measurement && require('./turn-probe').probe(Object.assign({},measurement,{render:()=>render()}));
+        if(probe && ui.onVisible)ui.onVisible((name,on)=>{
+            if(name==='MAIN' && !on && probe.page)probe.leave();
+        });
         const leaveDiagnostic=()=>{
+            if(probe)probe.leave();
             if(diagnostic && diagnostic.report)diagnostic.report.cancel();
             if(diagnostic)control.sync.reader.diagnostic(false);
             diagnostic=null;
@@ -575,7 +585,7 @@ mgu.run({
                 if(diagnostic!==state)return;
                 leaveDiagnostic();
                 return render();
-            });
+            },probe);
             const job=state.report;
             const update=change=>()=>{
                 if(diagnostic!==state || state.report!==job)return;

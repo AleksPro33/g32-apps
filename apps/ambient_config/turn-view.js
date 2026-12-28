@@ -143,8 +143,53 @@ function draw(cv, t, v) {
     Studio.rotary(cv, 'turn-save', 1340, 444, 212, 48, 'Сохранить', v.save, true, amber);
 }
 
-// This view only consumes the session trace. No probes or light writes.
-function rhythm(cv,sync,back){
+// Display only. The caller owns the sampling session and its interlocks.
+function probeScreen(cv,probe){
+    const s=probe.state(), ice=Studio.ice, muted='#9fb5cf';
+    const stages=['Фон','Левый','Пауза','Правый','Пауза','Аварийка','Выкл.'];
+    const accent=s.error?amber:s.done?Studio.emerald:ice;
+    Studio.backdrop(cv,{accent,split:1000});
+    Studio.blade(cv,40,80,26,accent,4);
+    cv.text('ЗАМЕР ФАР',62,102,24,text,label);
+    const status=s.running?'ШАГ '+s.step+' ИЗ 7':s.done?'ЗАМЕР ЗАВЕРШЁН':s.error?'УСЛОВИЯ ЗАМЕРА':'ПОДГОТОВКА';
+    cv.text(status,950,101,17,accent,right);
+    const title=s.running?s.title:s.error?'Выключите поворотники и аварийку':
+        s.done?'Возможных каналов найдено  '+s.candidates:s.ready?'Можно начинать замер':'Остановитесь и выберите P';
+    Studio.fitLabel(cv,title,60,182,s.running?718:890,42,text,label);
+    if(s.running)cv.text(Math.ceil(s.seconds)+' с',950,182,45,ice,right);
+    const hint=s.running?'Следуйте подсказкам до конца замера':
+        s.done?'Для подтверждения ритма нужно сверить запись со вспышками BMW':
+        'Выключите поворотники и аварийку. Следуйте подсказкам 70 секунд.';
+    Studio.fitLabel(cv,s.error||hint,60,228,890,23,s.error?amber:muted,label);
+    stages.forEach((name,i)=>{
+        const x=60+i*129, selected=s.running && s.step===i+1;
+        const completed=s.done || (s.running && s.step>i+1);
+        cv.roundRect(x,280,116,selected?7:4,2,selected?ice:completed?Studio.emerald:'#263f58');
+        cv.text(name,x+58,324,20,selected?text:completed?Studio.emerald:muted,mid);
+    });
+    Studio.hairline(cv,60,350,890,false);
+    cv.text('Во время замера подсветка салона не обновляется.',60,391,21,muted,label);
+    cv.text('Тест только считывает данные. Фарами управляете вы.',60,425,21,muted,label);
+
+    cv.text('ПОЛУЧЕНО ЗНАЧЕНИЙ',1040,102,19,ice,label);
+    [['bdc','Блок кузова'],['fl','Левая фара'],['fr','Правая фара'],
+        ['trailer','Сигнал прицепа'],['phase','Спецрежимы фар'],['button','Кнопка аварийки']].forEach((row,i)=>{
+        const y=154+51*i, count=s.counts[row[0]]||0;
+        Studio.hairline(cv,1040,y-33,505,true);
+        cv.text(row[1],1040,y,21,muted,label);
+        cv.text(String(count),1540,y,24,count?text:dim,right);
+    });
+    Studio.fitLabel(cv,s.running?'Оставайтесь в P до конца замера':
+        s.ready?'Готово к замеру':'Для старта нужны стоянка и подтверждение P',60,482,890,19,
+        s.running||s.ready?muted:amber,label);
+    if(s.running)Studio.rotary(cv,'probe-stop',1040,448,278,48,'Остановить',()=>probe.stop(),true,amber);
+    else Studio.rotary(cv,'probe-start',1040,448,278,48,s.done?'Повторить':'Начать замер',
+        s.ready?()=>probe.start():null,s.ready,ice);
+    Studio.rotary(cv,'probe-back',1332,448,216,48,'Назад',()=>probe.close(),false,ice);
+}
+
+function rhythm(cv,sync,back,probe){
+    if(probe && probe.page)return probeScreen(cv,probe);
     const r=sync.rhythm, active=!!sync.side;
     const source=r && r.source;
     const repeat=source==='repeat';
@@ -207,7 +252,8 @@ function rhythm(cv,sync,back){
         Studio.fitLabel(cv,delta.join('   /   ')||'—',1540,y,258,17,muted,right);
     });
     Studio.hairline(cv,54,444,1488,false);
-    Studio.fitLabel(cv,note,60,483,1220,20,muted,label);
+    Studio.fitLabel(cv,note,60,483,probe?972:1220,20,muted,label);
+    if(probe)Studio.rotary(cv,'rhythm-probe',1060,452,258,44,'Замер фар',()=>probe.open(),false,ice);
     Studio.rotary(cv,'rhythm-back',1332,452,216,44,'Назад',back,false,ice);
 }
 

@@ -12,7 +12,7 @@
       "description": "Подсветка салона, поворотники, стробоскоп и шесть сценариев фар с предпросмотром"
     }
   },
-  "version": "3.0.2",
+  "version": "3.0.3",
   "vendor": "custom",
   "loggingId": "OAA4",
   "iconGlyph": "ambient",
@@ -36,7 +36,12 @@
     },
     "de.bmw.infotainment.misc.MDrive": {
       "_optional": "an M car's M Setup engine mode: colours by mode",
-      "controlDisplayMSystems": "rs"
+      "controlDisplayMSystems": "rs",
+      "operationModeButtons": "s"
+    },
+    "de.bmw.infotainment.controlelements.MyCarButton": {
+      "_optional": "hazard button events during a stationary measurement only",
+      "operationModeButtons": "s"
     },
     "com.harman.infotainment.systemfunctions.tasu.tasu.InternalTasu": {
       "_instances": "SystemFunctionsInternalTasuInst1",
@@ -67,7 +72,8 @@
       "StatusFunctionsIndicators2": "rs",
       "Indicators": "rs",
       "IndicatorSteeringColumn": "s",
-      "IndicatorSteeringColumnComplete": "s"
+      "IndicatorSteeringColumnComplete": "s",
+      "LampExterior2": "s"
     },
     "de.bmw.infotainment.vehicle.CDS2": {
       "_optional": "turn signal timing on cars without lamp messages",
@@ -80,7 +86,8 @@
     "de.bmw.infotainment.vehicle.Vehicle2": {
       "_optional": "the car's speed: driven (for a car that does not say it is locked and left), and the light show only standing still",
       "statusCarSpeed2": "rs",
-      "statusLightStatus": "rs"
+      "statusLightStatus": "rs",
+      "statusTrailer": "rs"
     }
   },
   "screens": [
