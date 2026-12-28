@@ -197,7 +197,7 @@ class Control {
         const doors = enabled && this.settings.get('doorRed') === true && !this._away ? this._doors.filter((d) => !this._carDoors[d]) : [];
         if (doors.join() + (both ? '+2' : '') !== this._red) {
             this._red = doors.join() + (both ? '+2' : '');
-            this.lights.overlay('doors', doors.length ? linesOf(all, (l) => doors.indexOf(doorOf(l)) >= 0, both) : null, blink(RED));
+            this.lights.overlay('doors', doors.length ? linesOf(all, (l) => doors.indexOf(doorOf(l)) >= 0, both, true) : null, blink(RED));
         }
     }
 

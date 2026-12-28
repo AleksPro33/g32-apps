@@ -215,6 +215,45 @@ async function run(){
     events.h[f](7); events.cd.statusIndicate(1);await events.advance(300);
     events.cd.statusIndicate(0);eq(events.c._turnPhase,false);
     eq(events.calls,[]);events.s.stop();
+    for(const description of [both,{getter:{id:39},event:{id:32807}}]){
+        const silent=await rig({statusIndicate:description});
+        silent.h.IndicatorSteeringColumn(8);
+        for(let i=0;i<7;i++){
+            silent.values.statusIndicate=1;await silent.advance(320);
+            silent.values.statusIndicate=0;await silent.advance(380);
+        }
+        eq(silent.s.learned,700);eq(silent.s.source,'CDS2');
+        eq(silent.s.fromRead,true);
+        silent.cd.statusIndicate(1);eq(silent.s.fromRead,false);
+        const n=silent.calls.length;
+        await silent.advance(310);silent.cd.statusIndicate(0);
+        await silent.advance(390);silent.cd.statusIndicate(1);
+        eq(silent.calls.length,n);
+        silent.h.IndicatorSteeringColumn(0);eq(silent.pending.size,0);
+    }
+    // Sampled ON edges alternate between 650 and 700 ms. The combined
+    // interval is a better estimate than either single sample.
+    const sampled=await rig({statusIndicate:get});
+    sampled.h.IndicatorSteeringColumn(8);
+    for(const period of [650,700,650,650,700,650,650]){
+        sampled.values.statusIndicate=1;await sampled.advance(300);
+        sampled.values.statusIndicate=0;await sampled.advance(period-300);
+    }
+    eq(sampled.s.learned,667);
+    sampled.s.stop();
+    const late=await rig({statusIndicate:both});
+    late.h.IndicatorSteeringColumn(8);
+    late.values.statusIndicate=1;await late.advance(300);
+    late.values.statusIndicate=0;await late.advance(338);
+    eq(late.c._turnPhase,false);
+    late.cd.statusIndicate(1);
+    eq(late.c._turnPhase,true);eq(late.s.periodKnown,false);
+    // The following OFF comes from a backup read alone. The second ON
+    // notification must not be discarded as a duplicate of the first.
+    await late.advance(580);eq(late.c._turnPhase,false);
+    await late.advance(58);late.cd.statusIndicate(1);
+    eq(late.c._turnPhase,true);eq(late.s.period,638);eq(late.s.fromRead,false);
+    late.s.stop();
     console.log('PASS direct turn reader: '+checks+' checks');
 }
 run().catch(e=>{console.error(e);process.exitCode=1;});

@@ -75,6 +75,7 @@ function report(fn, ...args) {
  * Also does an initial getValue() for fields that have a getter, so values
  * show up without waiting for the next change.
  * opts.manualRead: caller uses res.proxy for reads and needs notification-only callbacks.
+ * opts.fieldEvents: also accept ID7 field.event as a notification descriptor in manual mode.
  * opts.onService(state, error?): unknown until the binding reports online/offline, or error.
  * opts.onSubscription(field, state, error?): skipped, pending, ok or failed. Returning
  * from subscribe is separate from delivery, which still goes only to handlers[field].
@@ -125,7 +126,8 @@ async function watch(iface, instance, handlers, log, opts) {
         started = true;
         for (const f of fields) {
             const def = cfg.fields && cfg.fields[f];
-            if (manual && cfg.fields && !Array.isArray(cfg.fields) && (!def || (def.getter && !def.notifier))) {
+            if (manual && cfg.fields && !Array.isArray(cfg.fields) &&
+                (!def || (def.getter && !def.notifier && !(opts.fieldEvents && def.event)))) {
                 report(subscription, f, 'skipped');
                 continue;
             }

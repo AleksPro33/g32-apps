@@ -405,6 +405,55 @@ for(const before of [true,false]){
     check(warning===x.lights._overs.get('doors') && x.at(0).bright===100,'door warning survives cancellation');
     x.control.stop();
 }
+// The measured fallback survives a restart. A manual selection is never
+// overwritten and hazard calibration is separate from ordinary turns.
+{
+    const x=rig({turnPeriod:800,turnFrontOnly:true});
+    const logLines=[];
+    x.sync.trace.log={info:m=>logLines.push(m)};
+    x.body.IndicatorSteeringColumn(8);
+    check(x.lights._turnAt===400,'timer deadline before first lamp');
+    for(let i=0;i<8;i++){
+        x.cds.statusIndicate({statusIndicateDirection:1});
+        x.advance(312);x.cds.statusIndicate({statusIndicateDirection:0});
+        if(i>0)check(x.lights._turnAt===(i+1)*674,'reserve for next live rise');
+        x.advance(362);
+    }
+    x.body.IndicatorSteeringColumn(0);
+    check(x.prefs._turnMeasuredMs===674 && x.prefs.turnPeriod===800 && !x.prefs._hazardMeasuredMs,'save calibrated cycle separately');
+    check(x.lights._turnAt===null,'release writer deadline');
+    const trace=logLines.join(' ');
+    check(trace.includes('0/event3=left') && trace.includes('312/event3=off') && trace.includes('674/phase=1') &&
+        trace.includes('end=CDS2/674/stop') && logLines.every(l=>l.length<300),'compact input and phase trace in milliseconds');
+    const y=rig(Object.assign({},x.prefs,{turnPeriod:0}));
+    y.body.IndicatorSteeringColumn(2);
+    check(y.sync.period===674 && y.sync.rhythm.saved && !y.sync.source,'restored estimate explicitly separate from live');
+    y.body.IndicatorSteeringColumn(0);
+    y.direction(1);
+    for(let i=0;i<6;i++){y.lamp(3);y.advance(296);y.lamp(0);y.advance(396);}
+    y.direction(0);
+    check(y.prefs._hazardMeasuredMs===692 && y.prefs._turnMeasuredMs===674,'independent hazard calibration');
+    y.control.stop();
+    const z=rig({_turnMeasuredMs:42});
+    z.body.IndicatorSteeringColumn(8);
+    check(z.sync.period===638 && !z.sync.rhythm.saved,'invalid persisted period ignored');
+    z.advance(3100);z.body.IndicatorSteeringColumn(0);
+    check(z.prefs._turnMeasuredMs===42,'free running timer is not an input');
+    z.direction(7);
+    for(let i=0;i<6;i++){z.lamp(1);z.advance(300);z.lamp(0);z.advance(350);}
+    z.advance(1500);
+    check(z.sync.rhythm.lost && z.prefs._turnMeasuredMs===42,'lost series does not replace stored value');
+}
+{
+    const x=rig({doorRed:true,blinkBoth:true});
+    const pocket={name:'Driver front door pocket',bus:0,nad:16};
+    x.lights.lights.push(pocket);
+    x.control.doors(['driver front']);
+    const warning=x.lights._overs.get('doors');
+    check(warning.test(x.lights.lights[0]) && warning.test(x.lights.lights[1]) &&
+        !warning.test(pocket),'G11 door warning excludes pocket when strips exist');
+    x.control.stop();
+}
 // Arrival timestamps and light output are checked separately.
 {
     const x=rig(),emit=x.body.StatusFunctionsIndicators2;

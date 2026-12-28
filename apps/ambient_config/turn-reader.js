@@ -15,8 +15,8 @@ class TurnReader {
         return !this.closed && !s.control._away &&
             (s.settings.get('turnGlow')===true || s.settings.get('hazardRed')===true);
     }
-    // Some MGU profiles expose a lamp getter without a notifier. Read
-    // only during a recognised turn. Diagnostics never drive the lights.
+    // A configured event can stay silent. Keep its getter as a backup
+    // only during a recognised turn, never for starting a gesture.
     trackLamp(){
         const s=this.sync;
         const enabled=s.side==='both' || (s.settings.get('turnSync')!==false && s.settings.get('turnGlow')===true);
@@ -39,7 +39,7 @@ class TurnReader {
             const sub=row.group && row.group.result;
             if(!sub || !sub.proxy || typeof sub.proxy.getValue!=='function')return false;
             const def=this.monitor.definition(row);
-            return def && def.getter && (!def.notifier || row.failed);
+            return def && def.getter;
         });
         if(this.lampRows.length)this.lampTimer=s.clock.set(()=>this.readLamp(),1);
     }
@@ -47,12 +47,18 @@ class TurnReader {
         this.lampTimer=null;
         const s=this.sync, start=s.clock.now(), epoch=this.lampEpoch;
         if(!this.lampSide || !this.active())return;
-        const live=s.lastLampEvent!=null && start-s.lastLampEvent<.75*s.period;
+        const live=s.lastLampEvent!=null && start-s.lastLampEvent<.8*s.period;
         const ready=r=>!r.pending && r.group.result.available!==false &&
             r.group.service!=='offline' && r.group.service!=='error' && (r.lampRetry||0)<=start;
         // Keep the existing request budget. Alternate candidates until a
         // working channel is found, then give that channel the full rate.
-        const candidates=live?[]:this.lampRows.filter(ready);
+        const candidates=live?[]:this.lampRows.filter(r=>{
+            const def=this.monitor.definition(r);
+            // Give an event subscription a head start. Never infer a
+            // transition from a getter sample taken before a live event.
+            if((def.notifier || def.event) && !r.failed && start-s.rhythm.start<100)return false;
+            return ready(r);
+        });
         const locked=s.fromRead && start-s.rise<1.15*s.period &&
             candidates.find(r=>(r.i===2?'Indicators':'CDS2')===s.source);
         const row=locked || (candidates.length && candidates[this.lampCursor++%candidates.length]);
@@ -74,6 +80,7 @@ class TurnReader {
             }catch(e){
                 if(valid()){
                     row.readError=errorText(e);
+                    s.trace.add('readError',row.i);
                     row.lampRetry=s.clock.now()+3000;
                     if(s.rhythm)delete s.rhythm.levels[row.i===2?'Indicators/read':'CDS2/read'];
                 }

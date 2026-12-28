@@ -30,6 +30,7 @@ const LIGHT = 'de.bmw.body.Light', CDS = 'de.bmw.infotainment.vehicle.CDS2';
 const {TurnRhythm}=require('./turn-rhythm');
 const {TurnMonitor}=require('./turn-monitor');
 const {TurnReader}=require('./turn-reader');
+const {TurnTrace}=require('./turn-trace');
 const Stalk=require('./turn-stalk');
 const LAMP = { BLINKER_LINKS_EIN: 1, BLINKER_RECHTS_EIN: 2, BEIDE_BLINKER_EIN: 3, BEIDE_BLINKER_AUS: 0 };
 const mono = () => { const t = process.hrtime(); return t[0] * 1000 + t[1] / 1e6; };
@@ -43,6 +44,10 @@ class TurnSync {
         this.control = control;
         this.settings = control.settings;
         this.clock = clock || { now: mono, set: setTimeout, clear: clearTimeout };
+        this.trace=new TurnTrace(this.clock,control.log);
+        if(control.lights)control.lights.turnTrace=this.trace;
+        this.learned=periodOf(this.settings.get('_turnMeasuredMs')) || undefined;
+        this.hazardPeriod=periodOf(this.settings.get('_hazardMeasuredMs')) || undefined;
         this.normal = DEFAULT_MS;
         this.monitor = new TurnMonitor();
         this.reader = new TurnReader(this);
@@ -74,6 +79,28 @@ class TurnSync {
         subscribe(CDS, { statusIndicate: (v) => this.lamp(v, 'CDS2') });
     }
 
+    // Persist only sustained, paired lamp transitions, after the last phase.
+    // A direction repeat, a timer and a BDC response are never calibration.
+    finishSeries(){
+        const r=this.rhythm;
+        if(!this.side || !r)return;
+        r.end=this.clock.now();
+        this.trace.end((r.source || 'timer')+'/'+(r.stable?r.ms:'?')+'/'+(r.lost?'lost':'stop'));
+        const hazard=this.side==='both';
+        if(!r.stable || r.lost || this.fast || !periodOf(r.ms) || r.intervals.length<4 || r.falls<4 ||
+            (r.source!=='CDS2' && r.source!=='Indicators') || (!hazard && this.settings.get('turnSync')===false))return;
+        const key=hazard?'_hazardMeasuredMs':'_turnMeasuredMs';
+        if(typeof this.settings.set==='function' && Math.abs(periodOf(this.settings.get(key))-r.ms)>=10){
+            try{this.settings.set(key,r.ms,'app');}catch(e){ /* session estimate remains usable */ }
+        }
+    }
+
+    deadline(at){
+        const lights=this.control.lights;
+        if(lights && lights.turnDeadline)
+            lights.turnDeadline(Number.isFinite(at)?lights.now()+(at-this.clock.now()):null);
+    }
+
     stop(explicitOff) {
         // Only a completed directional gesture has an echo. Polling idle
         // values must not keep extending the guard or disable the fallback.
@@ -89,7 +116,8 @@ class TurnSync {
         this.owner=null;
         this.clock.clear(this.timer);
         this.timer = null;
-        if(this.side && this.rhythm)this.rhythm.end=this.clock.now();
+        this.deadline(null);
+        this.finishSeries();
         this.side = this.source = null;
         this.fromRead = false;
         this.reader.trackLamp();
@@ -100,6 +128,7 @@ class TurnSync {
     // channel owns the gesture through release. Never infer hazards here.
     stalk(value,index){
         const signal=Stalk.decode(value);
+        this.trace.add('stalk'+index,signal?signal.side?(signal.side+(signal.latched?'-hold':'-tap')):'off':'invalid');
         this.monitor.stalkValue(index,signal);
         if(this.control._away || this.reader.closed || this.side==='both' ||
             this.settings.get('turnGlow')!==true)return;
@@ -130,11 +159,14 @@ class TurnSync {
             return this.refresh();
         }
         if(this.stalkIndex==null || this.side!==signal.side || this.released){
+            this.finishSeries();
             this.eventSerial++;
             this.stalkIndex=index;
             this.gesture++;
             this.side=signal.side;
+            this.trace.begin(this.gesture,this.side,now,'stalk'+index+(signal.latched?'-hold':'-tap'));
             this.rhythm=new TurnRhythm(this.side,now);
+            this.width=null;
             this.rhythm.stalk=true;
             this.owner=this.readField=this.source=this.fall=null;
             this.keys={};
@@ -159,7 +191,9 @@ class TurnSync {
             const side=dir?turnOf(v):n===1?'left':n===2?'right':n===3?'both':null;
             const reason=raw==null?'empty':(!dir && n===0 || dir && (raw===0||raw==='BLINKEN_AUS'))?'off':
                 !side?'unknown':this.control._away?'away':!dir && !this.side?'lampOnly':'ok';
-            this.monitor.record(i,v,key,raw,side,reason,this.clock.now(),read);
+            const at=this.clock.now();
+            this.trace.add((read?'read':'event')+i,side || reason);
+            this.monitor.record(i,v,key,raw,side,reason,at,read);
         }catch(e){ /* keep signal handling independent of the display */ }
     }
 
@@ -194,9 +228,12 @@ class TurnSync {
         if (!side) return this.stop(true);
         const key = JSON.stringify([v.controlIndicateDirection, typeof v==='object'?v.activeFunctionIndicateDirection:v]);
         if (side !== this.side) {
+            this.finishSeries();
             this.gesture++;
             this.side = side;
+            this.trace.begin(this.gesture,side,now,(read?'read':'event')+(field-1));
             this.rhythm=new TurnRhythm(side,now);
+            this.width=null;
             this.source = null;
             this.fromRead = false;
             this.period = this.fallback(false,this.settings.get('turnPeriod'));
@@ -255,7 +292,10 @@ class TurnSync {
         const marker=flag===1 || flag===2 || flag==='SYNCHRONISATION' || flag==='NEUEN_BLINKTAKT_STARTEN';
         const r=this.rhythm, channel=source+(read?'/read':'/event');
         const prev=r.levels[channel];
-        r.levels[channel]={n,marker,at:prev && prev.n===n?prev.at:now,received:now};
+        if(!read)delete r.levels[source+'/read'];
+        const sameLevel=prev && prev.n===n;
+        r.levels[channel]={n,marker,at:sameLevel?prev.at:now,received:now,
+            partial:sameLevel?prev.partial:!prev && read && now-r.start>80};
         // Direction may stay constant through a complete cycle. A marker
         // returning to idle ends the marker, not necessarily the light.
         const pulse=!!(n && marker && prev && prev.n===n && !prev.marker);
@@ -270,6 +310,9 @@ class TurnSync {
                 if(!n){
                     if(!prev || !prev.n || now-prev.at<100 || now-prev.at>.75*this.period)return;
                     this.edge(source,prev.at,false);
+                    // The getter may have joined halfway through ON. Honour
+                    // the observed OFF, but do not time the truncated cycle.
+                    r.partial=prev.partial;
                     this.fromRead=true;
                 }
             }
@@ -297,6 +340,10 @@ class TurnSync {
             this.toggles = true;
         } else {
             const fast = v.frequencyIndicateDirection === 2 || v.frequencyIndicateDirection === 'DEFEKT_MINUS_BLINKTAKT';
+            if(r.partial && source===this.source && this.fall!==null){
+                if(now-this.fall<100)return;
+                this.source=null;
+            }
             if (source === this.source && fast === this.fast) {
                 const gap = now - this.rise;
                 if(gap<(fast?230:480)){
@@ -311,7 +358,12 @@ class TurnSync {
             this.fromRead=!!read;
         }
         r.read=this.fromRead;
+        // A polled edge can be the only OFF between two identical ON
+        // notifications (or vice versa). Allow a resumed event to win.
+        if(read && r.levels[source+'/event'] && r.levels[source+'/event'].n!==n)
+            delete r.levels[source+'/event'];
         if(!read)this.lastLampEvent=now;
+        this.trace.add('lamp',n?'on':'off');
         this.refresh();
     }
 
@@ -321,8 +373,17 @@ class TurnSync {
         const valid=dt>=(fast?230:480) && dt<=(fast?550:1100);
         const r=this.rhythm;
         r.rise(reset,dt,valid);
+        // Getter sampling quantises rising edges. Average the elapsed
+        // time across complete, consistent cycles instead of rounding
+        // the saved period to a multiple of the polling interval.
+        if(r.stable && this.fromRead && r.intervals.length>=4){
+            const series=r.intervals.slice(-8);
+            if(series.every(t=>Math.abs(t-r.ms)<=Math.max(55,r.ms*.09)))
+                r.ms=Math.round(series.reduce((a,b)=>a+b,0)/series.length);
+        }
         r.source=source;
         if(reset) {
+            r.partial=false;
             r.marker=false;
             r.read=false;
             this.count = 0;
@@ -344,6 +405,7 @@ class TurnSync {
             this.count=0;
         }
         this.count++;
+        this.trace.add(source,r.stable?r.ms:'?');
         this.source = source;
         this.fast = fast;
         this.rise = now;
@@ -385,7 +447,12 @@ class TurnSync {
         this.timer = null;
         if (!this.side) return;
         const s = this.settings, now = this.clock.now();
-        if (!this.source) this.period=this.fallback(this.stalkIndex!=null,s.get('turnPeriod'));
+        if (!this.source) {
+            this.period=this.fallback(this.stalkIndex!=null,s.get('turnPeriod'));
+            this.rhythm.estimate=this.period;
+            this.rhythm.saved=this.side==='both'?!!(this.hazardPeriod||this.learned):
+                !periodOf(s.get('turnPeriod')) && !!this.learned;
+        }
         const p = this.period;
         const enabled = s.get('turnGlow') === true || (this.side === 'both' && s.get('hazardRed') === true);
         const hazard=this.side==='both';
@@ -405,7 +472,18 @@ class TurnSync {
         const state = sync && enabled ? this.phaseAt(now,hazard?0:s.get('turnShift')) : null;
         const phase = state ? state.lit : undefined;
         const next = state ? state.next : expires;
-        if (this.control._turn !== this.side || this.control._turnPhase !== phase) this.control.turn(this.side, phase);
+        // The writer uses wall time, BMW arrivals use a monotonic clock.
+        // Reserve capacity for a plausible next edge without generating it.
+        let due=next;
+        if(state && this.source){
+            const predicted=this.rise+(phase?(this.width || p/2):p);
+            if(predicted>now)due=Math.min(due,predicted);
+        }
+        this.deadline(state?Math.min(due,expires):null);
+        if (this.control._turn !== this.side || this.control._turnPhase !== phase) {
+            this.trace.add('phase',phase===undefined?'free':+phase);
+            this.control.turn(this.side, phase);
+        }
         this.timer = this.clock.set(() => this.refresh(), Math.max(1, Math.ceil(Math.min(next, expires) - this.clock.now())));
         this.reader.trackLamp();
     }

@@ -56,7 +56,7 @@ class TurnFields {
                 !/light|lamp|blink|indicat(eDirection|ors?$)|turnSignal/i.test(name)))continue;
             walk(path,def.schema||def,0);
             const r=this.items.get(path);
-            if(r)r.access=[def.getter?'чтение':'',def.notifier?'подписка':'',def.setter?'запись':''].filter(Boolean).join(' · ')||'по схеме';
+            if(r)r.access=[def.getter?'чтение':'',def.notifier||def.event?'подписка':'',def.setter?'запись':''].filter(Boolean).join(' · ')||'по схеме';
         }
     }
     reset(){

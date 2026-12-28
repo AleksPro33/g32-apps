@@ -77,7 +77,7 @@ class TurnMonitor {
             log.warn('turn '+iface+': '+e);
         };
         try {
-            const options={manualRead:true,onSubscription,
+            const options={manualRead:true,fieldEvents:true,onSubscription,
                 onService(state,e){
                     group.service=state;
                     group.serviceError=state==='error' && e!=null?errorText(e):null;
@@ -162,7 +162,8 @@ class TurnMonitor {
         if(!row.count && g.fields && !own(g.fields,row.field))return 'missing';
         if(row.subscription==='pending')return 'pending';
         if(row.subscription==='ok')return 'waiting';
-        if(!row.count && g.fields && g.fields[row.field] && !own(g.fields[row.field],'notifier') && !g.fields[row.field].getter)return 'notifier';
+        const def=g.fields && g.fields[row.field];
+        if(!row.count && def && !def.notifier && !def.event && !def.getter)return 'notifier';
         if(g.error)return 'error';
         if(row.count)return 'data';
         return g.waiting?'pending':'waiting';
@@ -170,7 +171,7 @@ class TurnMonitor {
     access(r){
         const f=this.definition(r), g=r.group||{};
         const service=serviceState(g);
-        return {getter:!!(f&&f.getter),notifier:!!(f&&f.notifier),service,
+        return {getter:!!(f&&f.getter),notifier:!!(f&&(f.notifier || f.event)),service,
             available:service==='online'?true:service==='offline'?false:undefined,
             subscription:r.failed?'failed':r.subscription||'unknown',
             firstEvent:r.firstEvent && Object.assign({},r.firstEvent),

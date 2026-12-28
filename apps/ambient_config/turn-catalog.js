@@ -18,7 +18,7 @@ function find(table,name){
 }
 function flags(d){
     const yes=x=>object(x)||x===true||(Number.isInteger(x)&&x>0);
-    return !object(d)?0:1+(yes(d.getter)?2:0)+(yes(d.notifier)?4:0);
+    return !object(d)?0:1+(yes(d.getter)?2:0)+(yes(d.notifier)||yes(d.event)?4:0);
 }
 function profile(signals){
     const cache=new Map();

@@ -69,6 +69,7 @@ class Lights extends EventEmitter {
         this._gave = [];               // the buses last given back (given back once more)
         this._checkAt = 0; this._checks = 0; this._checkOff = false;
         this._running = false; this._timer = null; this._stopped = false;
+        this._turnAt = null; this._writeMs = null;
         this._fails = 0; this._pauseTill = 0; this._frame = null; this._frames = [];
         this.writes = 0; this._times = [];
         this._holds = new Set(); this._idle = [];
@@ -332,6 +333,7 @@ class Lights extends EventEmitter {
         if (stopAll) {
             this._flash = null;
             this._frame = null;
+            this.turnDeadline(null);
             if (this._overs) this._overs.clear();
         }
         this.scene = null;
@@ -353,6 +355,27 @@ class Lights extends EventEmitter {
         }, (ms || 600) + 20);
     }
 
+    // Absolute time in this.now() units. A prediction only reserves a slot
+    // on the serial writer. It never advances the phase or teaches a period.
+    turnDeadline(at) { this._turnAt = Number.isFinite(at) ? at : null; }
+
+    _reserveTurn(it, now) {
+        const turn = this._overs && this._overs.get('turn');
+        if (!turn || !turn.synced || this._turnAt === null) return false;
+        const left = this._turnAt - now;
+        // A missed prediction must not block other lights indefinitely.
+        if (left < -15 || left > (this._writeMs || 200) + 15) return false;
+        if (it.lights.some(turn.test) || !this.lights.some(turn.test) || (this._flash && now < this._flash.until)) return false;
+        const doors = this._overs.get('doors');
+        return !it.each.some(e => {
+            // Keep the main door warning, a return to the underlying colour
+            // and a renewal about to expire ahead of optional animation.
+            if (doors && doors.test(e.light) && / door (top|line)$/i.test(e.light.name)) return true;
+            const last = this._last.get(e.light);
+            return last && !e.temporary && (last.temporary || now - last.at >= last.hold * 1000 - 500);
+        });
+    }
+
     // Keep only the second strip of a door already being written. The next
     // plan samples the latest phase. A side/selection change, stop or warning
     // still invalidates the entire frame via overlay() or carOwn().
@@ -365,6 +388,7 @@ class Lights extends EventEmitter {
     overlay(key, test, at, synced, individual, hazard) {
         if (!this._overs) this._overs = new Map();
         if (!test) {
+            if (key === 'turn') this.turnDeadline(null);
             const previous = this._overs.get(key);
             if (!this._overs.delete(key)) return;
             // with no colour of ours on, those lights go back to the car's
@@ -478,6 +502,9 @@ class Lights extends EventEmitter {
                     it.each.forEach(e => { this._last.get(e.light).temporary = e.temporary; });
                     continue;
                 }
+                // Skip low-priority work, never enqueue it for a later phase.
+                // The next edge replans from the latest scene and warnings.
+                if (this._reserveTurn(it, now)) continue;
                 this._frame.mate = it.mate;
                 this._frame.wrote = true;
                 const bus = it.lights[0].bus;
@@ -664,12 +691,44 @@ class Lights extends EventEmitter {
                 }
                 let reply = null;
                 const sent = this.now();
+                const trace=this.turnTrace;
+                const series=trace && trace.tag;
+                if(series)trace.add('queue',w.frame[2]+'/'+(w.off?'release':w.frame[4]));
                 // one write at a time (the gateway takes no second); a busy gateway is asked again soon, not after 1 s
                 // Retry a busy colour at the queue boundary, where an intervening
                 // change of colour, turn phase or cancellation can replace it.
-                let failure = null;
-                try { reply = await this.diag.physical(this.bdc, 0x2e, w.frame, 1500, echo(0x2e, w.frame), { current: () => !this._stopped && !this._holds.size && releases === this._release, maxRetries: 0 }); }
+                let failure = null, cancelled = false, answered = false;
+                const frame = this._frame, match = echo(0x2e, w.frame), timeout = 1500;
+                const timed = this._turnAt !== null;
+                // The arbiter checks current() at dispatch AND after a reply.
+                // Keep a late acknowledgement so the next phase knows what
+                // to undo. A cancelled queued colour is not a BDC failure.
+                const accept = u => { if (!match(u)) return false; answered = true; return true; };
+                const current = () => {
+                    if (this._stopped || this._holds.size) return false;
+                    // Leave ordinary animation/profile changes and release
+                    // tickets alone. Only a timed turn expires queued colours.
+                    if (w.off || (!timed && this._turnAt === null)) return releases === this._release;
+                    if (answered) return true;
+                    if (this._frame !== frame || this._reserveTurn(w, this.now())) {
+                        // current() also runs after a timeout with no matching
+                        // frame. Keep the existing failure backoff in that case.
+                        cancelled = this.now() - sent < timeout;
+                        return false;
+                    }
+                    return releases === this._release;
+                };
+                try { reply = await this.diag.physical(this.bdc, 0x2e, w.frame, timeout, accept, { current, maxRetries: 0 }); }
                 catch (e) { failure = String(e && e.message || e); }
+                if(series && trace.tag===series)
+                    trace.add('bdc',cancelled && !reply?'cancel':reply && reply[0]===0x6e?'ack':'failed');
+                if (cancelled && !reply) continue;
+                const elapsed = this.now() - sent;
+                if (reply && reply[0] === 0x6e && elapsed > 0) {
+                    // Track slow replies immediately, then decay toward faster
+                    // timings. A single stalled transaction cannot lock it up.
+                    this._writeMs = Math.min(500, Math.max(elapsed, (this._writeMs || 0) * 0.9));
+                }
                 if (this._trace > 0) {
                     this._trace--;
                     const f = w.frame, what = w.off ? 'off' : (w.keep ? 'brightness ' + f[4] + ', colour kept' : f.slice(5, 8).join(',') + ' at ' + f[4]) + ' for ' + f[8] + ' s';

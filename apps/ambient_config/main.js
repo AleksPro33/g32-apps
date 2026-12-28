@@ -189,7 +189,7 @@ async function background(bg) {
         control.sync.monitor.vehicle.group={signals,iface:vehicle,result,error:result && result.error};
         control.sync.reader.update();
         const monitor=control.sync.monitor, def=monitor.definition(monitor.vehicle);
-        if(def && def.notifier && result && result.proxy && signals.on){
+        if(def && (def.notifier || def.event) && result && result.proxy && signals.on){
             Promise.resolve(signals.on(result.proxy,'statusLightStatus',value=>{
                 if(!control._away && !control.sync.reader.closed)
                     monitor.vehicleValue(value,control.sync.clock.now(),false);

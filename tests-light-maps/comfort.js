@@ -8,7 +8,9 @@ const { Parking }=load('parking');
 const { Recorder,play }=load('kit/record'),{Canvas}=load('kit/canvas');
 const colour=load('colour');
 const eq=assert.strictEqual;
-eq(load('kit/app-spec.json').version,'3.0.0');
+const version=require('../apps/ambient_config/app.json').version;
+eq(load('kit/app-spec.json').version,version);
+eq(require('../mgu-repo.json').components.find(c=>c.id==='ambient_config').version,version);
 let ms=0, events=0;
 const parking=new Parking(()=>{events++;},()=>ms);
 const speed=n=>parking.speed({speedVehicleCentreOfGravity:n});
@@ -69,4 +71,4 @@ for(const state of ['seats','unreadable','colours','socket','absent']){
 }
 for(const message of ['цвета выключены','Не прочитаны цвета','В Comfort включены цвета','Статус Comfort недоступен','Сокет Comfort не найден'])
     assert(labels.some(label=>label.includes(message)),message);
-console.log('Light 3.0.0: passive conflict guard, five status frames, zero socket calls, stale speed and recovery OK');
+console.log('Light '+version+': passive conflict guard, five status frames, zero socket calls, stale speed and recovery OK');

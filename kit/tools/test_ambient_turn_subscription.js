@@ -14,7 +14,7 @@ Module._load=function(name){
 const signals=require('../runtime/signals');
 Module._load=load;
 fs.readFileSync=function(file){
-    if(/de_bmw_body_Light\.json$/.test(String(file)))return JSON.stringify({fields});
+    if(/de_bmw_(body_Light|infotainment_vehicle_CDS2)\.json$/.test(String(file)))return JSON.stringify({fields});
     return readFile.apply(this,arguments);
 };
 async function run(){
@@ -115,6 +115,33 @@ async function run(){
         change(false);eq(test.side,null);
         await sub.shutdown();
     }
+    // The G32 generator uses event instead of notifier alongside a getter.
+    // Exercise the real manual-read filtering and the normalised delivery status.
+    const cds='de.bmw.infotainment.vehicle.CDS2';
+    fields={statusIndicate:{getter:{id:39},event:{id:32807,groups:[1]}}};
+    let receive;
+    proxy.subscribe=({name,onReceive})=>{eq(name,'statusIndicate');receive=onReceive;};
+    const base=await signals.watch(cds,'1',{statusIndicate(){}},log,{manualRead:true});
+    eq(receive,undefined);
+    await base.shutdown();
+    const active=new TurnSync({settings:{get:k=>k==='turnGlow'||k==='turnSync'},log,turn(side,phase){
+        this._turn=side;this._turnPhase=phase;
+    }},{now:()=>ms,set(){},clear(){}});
+    await active.monitor.watch(signals,log,cds,{statusIndicate:v=>active.lamp(v,'CDS2')});
+    const row=active.monitor.rows[3];
+    eq(active.monitor.access(row).notifier,true);
+    eq(row.subscription,'ok');
+    receive({statusIndicateDirection:1});eq(active.side,null);
+    active.stalk({operationColumnStalks:8},0);
+    for(let i=0;i<8;i++){
+        receive({statusIndicateDirection:1});eq(active.control._turnPhase,true);
+        ms+=274;receive({statusIndicateDirection:0});eq(active.control._turnPhase,false);
+        ms+=402;
+    }
+    eq(active.learned,676);
+    eq(active.monitor.access(row).events,17);
+    active.stop();
+    await row.group.result.shutdown();
     proxy.init=async()=>{throw Error('init failed');};
     await watch();
     eq(states()[0],['error','skipped','error']);

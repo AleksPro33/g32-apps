@@ -59,6 +59,7 @@ const signals={loadConfig(iface){
 }};
 eq(cat.profile(signals),[1,3,0,null,5]);eq(loads,3);
 eq(cat.flags({getter:false,notifier:0}),1);
+eq(cat.flags({getter:{id:39},event:{id:32807}}),7);
 const io=(text,err,size)=>({
     stat(file,cb){
         assert.strictEqual(file,'/etc/oap/someip/someip-interfaces.json');
