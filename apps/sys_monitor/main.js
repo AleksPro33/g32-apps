@@ -88,6 +88,11 @@ function kindText(r) {
 }
 
 mgu.run({
+    localStatusOnly: true,
+    localSdkNotices: true,
+    waitForActive: true,
+    completeConfigState: true,
+    deferHiddenRhmi: true,
     async start(ctx) {
         const { ui, settings, log, dataDir } = ctx;
 
@@ -576,7 +581,11 @@ mgu.run({
             if (elapsed >= 0 && elapsed < 1000 && frameSig() === lastSig) return Promise.resolve();
             return render();
         }
+        // A remote start can finish before MAIN has any RHMI models.
+        // The offline image preview has neither a BMW app nor RHMI.
+        const preview = !ctx.app && !ui.rhmi && !(ctx.signals && ctx.signals.hasNative);
         async function render() {
+            if (!preview && !ui.isVisible('MAIN')) return;
             lastSig = frameSig();
             lastDrawAt = Date.now();
             const t = ctx.theme();

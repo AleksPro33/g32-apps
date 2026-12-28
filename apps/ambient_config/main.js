@@ -365,6 +365,9 @@ const nearest = (rgb) => {
 
 
 mgu.run({
+    localStatusOnly: true,
+    localSdkNotices: true,
+    waitForActive: true,
     background,
     async start(ctx) {
         const { ui, settings, log } = ctx;

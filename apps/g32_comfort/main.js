@@ -11,6 +11,10 @@ const cockpitAssets=require('./cockpit-assets');
 const cockpitRender=require('./cockpit-render');
 
 mgu.run({
+    localStatusOnly: true,
+    localSdkNotices: true,
+    waitForActive: true,
+    completeConfigState: true,
     async start(ctx){
         let dirty=true, last=0, loop, shown=ctx.ui.isVisible('MAIN');
         const opening=require('./opening').create(ctx,parking.time);

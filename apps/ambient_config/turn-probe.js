@@ -206,7 +206,7 @@ function probe(o){
         counts=empty();done=false;candidates=0;
         const r=active={auto:!!trigger,tag:null,since:0,epoch:0,begin:now(),rows:[],index:0,subs:[],last:{},misses:0,confirm:{left:0,right:0},errors:{bdc:0,fl:0,fr:0}};
         seen=now();
-        info('start v3.0.5 '+(trigger?'auto '+trigger:'manual'));
+        info('start v3.0.6 '+(trigger?'auto '+trigger:'manual'));
         check(r);
         if(active!==r)return;
         lights.hold('turn-probe',true).then(()=>{

@@ -12,7 +12,7 @@
       "description": "Подсветка салона, поворотники, стробоскоп и шесть сценариев фар с предпросмотром"
     }
   },
-  "version": "3.0.5",
+  "version": "3.0.6",
   "vendor": "custom",
   "loggingId": "OAA4",
   "iconGlyph": "ambient",
@@ -54,7 +54,8 @@
     },
     "de.bmw.infotainment.vehicle.Vehicle": {
       "_optional": "day or night: dimmer at night",
-      "statusDayNightChangeOver": "rs"
+      "statusDayNightChangeOver": "rs",
+      "statusNewCurrentUnitsStatusExt": "rs"
     },
     "de.bmw.infrastructure.VehicleInformation": {
       "_optional": "Use the cabin colour from confirmed P until the car moves",

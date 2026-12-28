@@ -7,6 +7,10 @@ const demo=require('./demo');
 const {Run,Pump,clock,WINDOW}=require('./steering');
 const {report}=require('./review');
 mgu.run({
+    localStatusOnly: true,
+    localSdkNotices: true,
+    waitForActive: true,
+    completeConfigState: true,
     async start(ctx) {
         const {ui,settings}=ctx;
         const reader=new Reader(ctx), archive=new Archive(ctx.dataDir);

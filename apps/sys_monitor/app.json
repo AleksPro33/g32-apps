@@ -2,7 +2,7 @@
   "id": "sys_monitor",
   "title": "Сила ГУ",
   "description": "Нагрузка процессора, память и запущенные процессы головного устройства",
-  "version": "1.0.14",
+  "version": "1.0.15",
   "vendor": "custom",
   "loggingId": "OASM",
   "mguHmi": [
@@ -11,6 +11,7 @@
   "screens": [
     {
       "name": "MAIN",
+      "deferBarUntilVisible": true,
       "kind": "canvas",
       "title": "Сила ГУ",
       "buttons": [

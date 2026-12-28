@@ -7,7 +7,12 @@ const lights=require(path.join(js,'button-light')),scanner=require(path.join(js,
 const {channels,decode}=lights;
 const proxies=require(path.join(stage,'source/manifest.json')).proxies;
 const eq=assert.deepStrictEqual;
-for(const [iface,key] of channels)eq(proxies[iface].attributes,{[key]:'rs'});
+for(const [iface,key] of channels){
+    const expected={[key]:'rs'};
+    if(iface==='de.bmw.infotainment.vehicle.Vehicle')expected.statusNewCurrentUnitsStatusExt='rs';
+    eq(proxies[iface].attributes,expected);
+}
+eq(proxies['de.bmw.infrastructure.EnvironmentalInformation'].attributes,{ExteriorTemperature:'s',UnitBN2020:'rs'});
 const fixture={interfaces:{
     'demo.Switch':{fields:{status:{dataRef:'Base',notifier:true},buttonBacklight:{setter:{},dataRef:'Tint'}},
         methods:{setButtonColour:{},adjust:{inArgs:[{name:'keypadBrightness'}]}},
@@ -109,7 +114,7 @@ async function run(){
     await hu.ctx.background.ready;hu.start();await draw();eq(opens,0);
     const {header}=require(path.join(js,'kit/gauges'));
     const tabs=require(path.join(js,'screen')).menu;
-    header(cv,hu.ctx.theme(),0,0,1256,76,'G32 Lab',tabs,6,[{text:'G32 Lab  0.8.12'},{text:'Запись включена'}],true,true);
+    header(cv,hu.ctx.theme(),0,0,1256,76,'G32 Lab',tabs,6,[{text:'G32 Lab  0.8.13'},{text:'Запись включена'}],true,true);
     eq(cv.tabRects.map(r=>r.i),[0,1,2,3,4,5,6]);
     await press('BTN_LIGHTS');
     eq(opens,3);

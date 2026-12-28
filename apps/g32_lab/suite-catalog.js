@@ -8,7 +8,7 @@ module.exports={
       "kind": "app",
       "name": "G32 Light",
       "source": "G32",
-      "version": "3.0.5",
+      "version": "3.0.6",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"
@@ -19,7 +19,7 @@ module.exports={
       "kind": "app",
       "name": "Шасси",
       "source": "G32",
-      "version": "0.3.6",
+      "version": "0.3.7",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"
@@ -75,7 +75,7 @@ module.exports={
       "kind": "app",
       "name": "АКПП",
       "source": "G32",
-      "version": "1.8.3",
+      "version": "1.8.4",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"
@@ -99,7 +99,7 @@ module.exports={
       "kind": "app",
       "name": "Сила ГУ",
       "source": "G32",
-      "version": "1.0.14",
+      "version": "1.0.15",
       "requires": {}
     },
     {
@@ -157,7 +157,7 @@ module.exports={
       "kind": "app",
       "name": "G32 Lab",
       "source": "G32",
-      "version": "0.8.12",
+      "version": "0.8.13",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"
@@ -168,7 +168,7 @@ module.exports={
       "kind": "app",
       "name": "Комфорт G32",
       "source": "G32",
-      "version": "1.0.12",
+      "version": "1.0.13",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "iteriodev-comfort": "0.7.3",

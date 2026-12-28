@@ -35,6 +35,10 @@ function fit(cv, s, max, size) {
 }
 
 mgu.run({
+    localStatusOnly: true,
+    localSdkNotices: true,
+    waitForActive: true,
+    completeConfigState: true,
     async start(ctx) {
         const { ui, settings, log } = ctx;
         const reader = new Reader(ctx);
