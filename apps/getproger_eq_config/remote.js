@@ -35,7 +35,7 @@ function attach(ctx, now=clock){
             if(t<s.start || (!s.accepted && t-s.start>4000) ||
                s.last.some((at,i)=>t<at || t-at>(i===0?1150:800)) ||
                s.subs.some(sub=>sub.error || (s.since!==null && sub.available!==true))){
-                finish('parking confirmation expired',true);
+                finish('parking confirmation expired, age ms '+s.last.map(at=>t-at).join('/'),true);
                 return false;
             }
             return true;
@@ -48,10 +48,16 @@ function attach(ctx, now=clock){
             if(i<2){s.last[i]=now();s.count[i]++;}
             check();
         }
+        // The first software frame may occupy the event loop for several
+        // hundred ms. Begin with two recent samples, never extend the expiry.
+        function aligned(){
+            const t=now();
+            return t-s.last[0]<=160 && t-s.last[1]<=90;
+        }
         function check(){
             if(!current()||s.sent||s.subs.length!==2||s.subs.some(sub=>sub.available!==true)||!s.count[0]||!s.count[1])return;
             if(s.since===null)s.since=now();
-            if(now()-s.since<1000||s.count[0]<2||s.count[1]<2||s.preparing)return;
+            if(now()-s.since<1000||s.count[0]<2||s.count[1]<2||s.preparing||!aligned())return;
             if(ui.isVisible('MAIN'))return finish('already visible',false);
             s.preparing=true;
             open().catch(()=>{if(active===s)finish('MAIN rejected',s.sent);});
@@ -60,6 +66,7 @@ function attach(ctx, now=clock){
             const main=ui.comp('MAIN');
             if(main && main.updateResources)await main.updateResources();
             if(!current())return;
+            if(!aligned()){s.preparing=false;return;}
             if(ui.isVisible('MAIN'))return finish('already visible',false);
             pending=s;
             s.sent=true;
@@ -79,10 +86,10 @@ function attach(ctx, now=clock){
         async function watch(iface,handlers){
             let online=false;
             const sub=await signals.watch(iface,'1',handlers,null,{
-                latestOnly:true,pollMs:280,
+                latestOnly:true,pollMs:handlers.statusCarSpeed2?120:0,
                 // Discard getter replies that cross a polling window, even
                 // if the JS event loop stalled before issuing the next read.
-                readEpoch:()=>Math.floor(now()/300),
+                readEpoch:()=>Math.floor(now()/150),
                 onService(status){
                     if(active!==s)return;
                     if(status==='online')online=true;
@@ -110,6 +117,7 @@ function attach(ctx, now=clock){
     });
     app.on('shutdown',()=>{stopped=true;finish('shutdown',false);});
     app.on('changeVisibility',e=>{
+        log.info('remote: visibility event, OTHER_APP='+!!(e && e.reason==='OTHER_APP'));
         if(e && e.visible===true && e.reason==='OTHER_APP')request();
         else if(e && e.visible===false)finish('hidden by HMI',false);
     });

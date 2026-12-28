@@ -23,7 +23,7 @@ function fixture(reason,delay){
     function speed(v){fields.statusCarSpeed2({speedVehicleCentreOfGravity:v});}
     function at(ms){t=ms;if(tick)tick();}
     async function run(){
-        await settle();gear('P');speed(0);at(500);speed(0);at(999);gear(3);eq(calls.open,0);at(1000);await settle();
+        await settle();gear('P');speed(0);at(500);speed(0);at(999);gear(3);speed(0);eq(calls.open,0);at(1000);await settle();
     }
     const remote=()=>events.changeVisibility({visible:true,reason:'OTHER_APP'});
     return {calls,events,opts,fields,gear,speed,at,run,remote,release};
@@ -53,7 +53,12 @@ async function test(){
     x=fixture('OTHER_APP','prep');await x.run();x.speed(3);x.release();await settle();eq(x.calls.open,0);
     x=fixture('OTHER_APP','open');await x.run();x.speed(3);x.release();await settle();eq(x.calls.seen,0);eq(x.calls.close,1);
     x=fixture('OTHER_APP','error');await x.run();x.at(2200);eq(x.calls.seen,0);eq(x.calls.open,1);
-    x=fixture('OTHER_APP');await x.run();x.at(1301);await settle();eq(x.calls.close,1);
+    x=fixture('OTHER_APP');await x.run();x.at(1800);await settle();eq(x.calls.close,1);
+    x=fixture('OTHER_APP');await settle();x.gear('P');x.speed(0);x.at(500);x.speed(0);x.gear('P');
+    x.at(1000);x.speed(0);await settle();eq(x.calls.open,0);
+    x.at(1500);x.gear('P');await settle();eq(x.calls.open,0);
+    x.at(1520);x.speed(0);await settle();eq(x.calls.open,1);
+    x.at(2200);x.speed(0);x.at(2500);x.gear('P');await settle();eq(x.calls.close,0);
     console.log('OK: remote, manual, configuration, stale/missing/conflicting signals, cancellation, delayed RHMI and shutdown');
 }
 const saved=[global.setInterval,global.clearInterval];
