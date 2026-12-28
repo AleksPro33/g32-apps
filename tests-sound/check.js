@@ -6,7 +6,7 @@ let storageFault=false;
 const app = process.env.SOUND_STAGE || path.resolve(__dirname, '../dist/getproger_eq_config/source/javascript');
 const runtime = path.join(app, 'kit');
 const out = process.env.G32_PREVIEW;
-assert.strictEqual(require(path.join(runtime, 'app-spec.json')).version,'1.0.6');
+assert.strictEqual(require(path.join(runtime, 'app-spec.json')).version,'1.0.7');
 const files = {}, fake = {
     readFileSync(name) { if (files[name]) return files[name]; throw Object.assign(Error(), {code:'ENOENT'}); },
     openSync(name){return name;}, writeFileSync(name,data){files[name]=data;},
@@ -116,6 +116,21 @@ async function tab(i){
 }
 async function tap(id){await run(id);await draw();}
 (async()=>{
+    // The proxy exists before Audio Manager is available. Don't read early,
+    // including across a focus loss during the first readiness wait.
+    const rawProxy=signals.proxy, rawCall=signals.call;
+    let available=false, reads=0, probes=0;
+    signals.proxy=async()=>({isAvailable(){probes++;return available;}});
+    signals.call=async(p,k,v)=>{reads++;return rawCall(p,k,v);};
+    impl.start(ctx);await draw();eq(probes>0,true);eq(reads,0);
+    focus=false;onFocus('MAIN',false);
+    await new Promise(resolve=>setTimeout(resolve,20));eq(reads,0);eq(writes.length,0);
+    focus=true;onFocus('MAIN',true);await draw();eq(reads,0);
+    available=true;
+    await new Promise(resolve=>setTimeout(resolve,25));await draw();
+    eq(has('13 из 13'),true);eq(reads,3);eq(writes.length,0);
+    const done=probes;await tap('refresh');eq(probes,done);
+    signals.proxy=rawProxy;signals.call=rawCall;
     impl.start(ctx);await draw();eq(has('13 из 13'),true);eq(writes.length,0);png('start');
     eq(S.genres.length,12);eq(S.scenes.length,6);eq(S.seats.length,5);
     for(const g of S.genres)for(const p of S.scenes)for(const b of S.seats){

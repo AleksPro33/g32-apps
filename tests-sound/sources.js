@@ -36,6 +36,15 @@ const signals={
     }
 };
 (async()=>{
+    const warnings=[];
+    let online=false;
+    const slow=new Audio({proxy:async()=>({isAvailable:()=>online})},{warn:s=>warnings.push(s)});
+    await slow.connect();
+    const elapsed=await slow.waitForPrimary(()=>true);
+    assert(elapsed>=300&&elapsed<1500);
+    eq(warnings.length,1);eq(slow.pendingPrimary,true);
+    online=true;
+    eq(await slow.waitForPrimary(()=>true),0);eq(slow.pendingPrimary,false);
     const log={warn(){}},audio=new Audio(signals,log),complete=index=>!!index['sink:1:2'];
     await audio.connect();eq(opens,0);
     const normal=audio.snapshot(complete),repeat=audio.snapshot(complete),diagnostic=audio.snapshot();

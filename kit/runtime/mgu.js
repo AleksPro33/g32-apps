@@ -687,7 +687,7 @@ class Widget {
 /* ---------------- generic settings screen ---------------- */
 // the app's own rows at the bottom of the settings where the kit draws them (ctx.settingsRow)
 const settingsRows = [];
-function wireSettings(ctx, deferredState) {
+function wireSettings(ctx, deferredState, optionalButton) {
     const { ui, settings } = ctx;
     // hidden settings (kept by the app itself, never on a screen) have no component to look up
     const schema = settings.schema.filter((s) => !s.hidden);
@@ -742,7 +742,9 @@ function wireSettings(ctx, deferredState) {
     // Settings: drawn over the page by the renderer (sheet.js) where the kit runs the screen,
     // else the HMI's settings screen. The HMI's screen shows the values chosen in either.
     settings.onChange(() => { if (!ctx.display.sheet) refresh(); });
-    if (ui.comp('BTN_SETTINGS')) {
+    const optional = optionalButton && !(SPEC.screens || []).some(s =>
+        (s.buttons || []).some(b => b[0] === 'BTN_SETTINGS'));
+    if (optional ? ui.rhmi.getByName('BTN_SETTINGS') : ui.comp('BTN_SETTINGS')) {
         ui.onClick('BTN_SETTINGS', () => {
             const d = ctx.display;
             if (d.sheet && d.sheet.settings) { d.closeSheet(); return null; }
@@ -821,7 +823,7 @@ async function runInner(impl) {
     // SDK 26.23.1 initialized() unconditionally starts analytics and its USSO
     // client, even for local apps without login. Publish the existing status
     // directly only for an opted-in local package on that exact SDK.
-    async function finishStartup() {
+    async function finishStartup(activation) {
         if (!impl || impl.localStatusOnly !== true) return app.initialized();
         const pkg = app.packageJson;
         if (app.sdkVersion !== '26.23.1' || !pkg || pkg.name !== SPEC.id ||
@@ -829,6 +831,12 @@ async function runInner(impl) {
             pkg.oapAnalytics || typeof app.sendStatus !== 'function' || typeof app.getActiveState !== 'function') {
             log.warn('local status unsupported for this SDK or package, using SDK initialization');
             return app.initialized();
+        }
+        if (impl.waitForActive && activation && app.getActiveState() !== 'ACTIVE' && !app.shuttingDown) {
+            // Never publish INITIALIZING or wait indefinitely for a late registration.
+            let timer;
+            try { await Promise.race([activation, new Promise(done => { timer = setTimeout(done, 300); })]); }
+            finally { clearTimeout(timer); }
         }
         if (!app.started || app.shuttingDown || app.isInitialized || app.getActiveState() !== 'ACTIVE') {
             throw new Error('local startup requires an active app awaiting initialization');
@@ -858,7 +866,7 @@ async function runInner(impl) {
         }
         return;
     }
-    active();
+    const activation = active();
     // safe boot (safeboot.js): two failed starts in a row and this one is safe mode: no background work, the
     // settings' defaults in memory only, a page saying what failed
     safeBoot = new SafeBoot(DATA_DIR);
@@ -1167,7 +1175,7 @@ async function runInner(impl) {
         .filter(s => s.name !== deferredSettings)
         .map((s) => ui.comp(s.name)).filter((st) => st && st.updateResources)
         .map((st) => st.updateResources())), 4000);
-    await step('settings screen', wireSettings(ctx, deferredSettings), 3000);
+    await step('settings screen', wireSettings(ctx, deferredSettings, impl && impl.optionalSettingsButton), 3000);
     if (followsHmi && !boot.safe) {
         const { followDisplayLanguage } = require('./hmi-language');
         Promise.resolve().then(() => followDisplayLanguage(require('oap-sdk').someipBuilders, ui, log))
@@ -1186,7 +1194,7 @@ async function runInner(impl) {
     };
     if (boot.safe) startSafe();
     else { await startApp(); startedOk(); }
-    await finishStartup();
+    await finishStartup(activation);
     log.info('initialized (start reason ' + app.startReason + ', ' + upMs() + ' ms)');
     // launched by a tile tap / bookmark: the execute event came before we
     // listened, so open the screen ourselves (M Laptimer does the same)

@@ -113,13 +113,20 @@ class RenderClient extends EventEmitter {
         });
         s.on('data', (d) => this._data(d));
         s.on('error', (e) => {
+            if (this.controllerRetry === s) this.controllerRetry = null;
             if (!this.connected) this.at = (this.at || 0) + 1;      // the next socket at the next try
             if (!this.errLogged) { this.errLogged = true; this.log.warn('renderd: ' + e.message); }
         });
-        s.on('close', () => {
+        s.on('close', (hadError) => {
             const was = this.ready;
+            const planned = this.controllerRetry === s && !this.closed && hadError === false;
+            this.controllerRetry = null;
             this.connected = this.ready = this.native = false; this.sock = null; this.waiting = false; this.onScreen = null;
-            if (was) { this.log.warn('renderd: connection closed'); this.emit('close'); }
+            if (was) {
+                if (planned) this.log.info('renderd: reconnecting for controller');
+                else this.log.warn('renderd: connection closed');
+                this.emit('close');
+            }
             if (!this.closed) this.retry = setTimeout(() => { this.retry = null; this.connect(); }, this.soon ? 0 : 3000);
             this.soon = false;
         });
@@ -127,8 +134,9 @@ class RenderClient extends EventEmitter {
     }
     /** A fresh connection at once: the renderer's READY again, with what it offers now (its capabilities are
      * those of the moment it answered HELLO). */
-    reconnect() {
+    reconnect(controllerRetry) {
         if (this.closed || !this.sock || !this.ready) return false;
+        if (controllerRetry === true && !this.sock.destroyed && !this.errLogged) this.controllerRetry = this.sock;
         this.soon = true;
         this.sock.destroy();
         return true;

@@ -231,7 +231,7 @@ class Display {
         if (geometryFor(gpu.screen) !== HMI7) return;
         if (!gpu.native || !gpu.info || gpu.info.controller || !this.ownable() || (this.ctlTries || 0) >= CTL_RETRIES || now - (this.ctlTryT || 0) < CTL_RETRY_MS) return;
         this.ctlTries = (this.ctlTries || 0) + 1; this.ctlTryT = now;
-        if (gpu.reconnect()) this.log.info('display: in front without the controller, connecting to the renderer again (' + this.ctlTries + '/' + CTL_RETRIES + ')');
+        if (gpu.reconnect(this.controllerReconnectInfo === true)) this.log.info('display: in front without the controller, connecting to the renderer again (' + this.ctlTries + '/' + CTL_RETRIES + ')');
     }
 
     /**

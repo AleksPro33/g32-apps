@@ -45,6 +45,7 @@ class Audio {
         if (!this.command) {
             try {
                 this.command = await this.signals.proxy(COMMAND, '1');
+                this.pendingPrimary = typeof this.command.isAvailable === 'function';
                 for (const name of ['mainSinkSoundPropertyChanged', 'systemPropertyChanged']) {
                     if (this.signals.on) await this.signals.on(this.command, name,
                         event => this.changed(name==='mainSinkSoundPropertyChanged' ? event : null),
@@ -53,6 +54,26 @@ class Audio {
             } catch (e) { this.commandError=e; this.note(e); }
         }
         this.ready = true;
+    }
+    // Proxy construction can finish before the service is announced. Only gate
+    // the initial read, never the writes or their confirmation/rollback paths.
+    async waitForPrimary(active) {
+        if (!this.pendingPrimary || !active()) return 0;
+        const start=process.hrtime();
+        let elapsed=0;
+        while (!this.command.isAvailable()) {
+            if (elapsed>=300) {
+                this.log.warn('audio: primary service unavailable after 300 ms');
+                // Preserve the full snapshot path for separately bound controls.
+                return elapsed;
+            }
+            await new Promise(resolve=>setTimeout(resolve,5));
+            if (!active()) return elapsed;
+            const d=process.hrtime(start);
+            elapsed=Math.round(d[0]*1000+d[1]/1e6);
+        }
+        this.pendingPrimary=false;
+        return elapsed;
     }
     changed(event) {
         const active=this.feedback, point=event && event.soundProperty;

@@ -17,13 +17,15 @@ const REFRESH = 5000, EXPIRE = 15000;
 const mode = (v) => v === 'stereo' ? 'stereo' : 'extended';
 
 let remote;
-const startup=mgu.run({ completeConfigState:true,
+const startup=mgu.run({ completeConfigState:true, localStatusOnly:true, localSdkNotices:true,
+    optionalSettingsButton:true, waitForActive:true,
     beforeSdkStart(base) {
         remote=require('./remote').prepare(base,process.argv);
     },
     start(ctx) {
     const {ui, settings, log} = ctx;
     if (ctx.display) {
+        ctx.display.controllerReconnectInfo=true;
         ctx.display.theme=()=>view.palette(ctx.theme());
         Pictures.quietPress(ctx.display);
     }
@@ -60,7 +62,7 @@ const startup=mgu.run({ completeConfigState:true,
     const profileId = () => s.bmw ? s.bmw.id : null;
     const undoMatches = u => u && profileId() === u.profile &&
         Object.keys(u.after).every(id => s.current[id] === u.after[id]);
-    const visible = () => ui.isVisible('MAIN') && (!ui.hasFocus || ui.hasFocus('MAIN')) &&
+    const visible = () => !(ctx.app && ctx.app.shuttingDown) && ui.isVisible('MAIN') && (!ui.hasFocus || ui.hasFocus('MAIN')) &&
         !panic && !(ctx.display && ctx.display.sheet);
     const kick = () => { if (loop) loop.kick(); };
     const note = (text, error, confirmed) => {
@@ -145,28 +147,40 @@ const startup=mgu.run({ completeConfigState:true,
         refreshing = refreshNow(manual,signal && directReady());
         return refreshing;
     }
+    let firstRead=true, firstFrame=true;
     async function refreshNow(manual,direct) {
         s.reading = true;
         if (!direct) last = Date.now();
         if (manual) kick();
-        const epoch = serial;
+        const epoch = serial, active=()=>epoch===serial && !s.diag && visible();
+        const measure=firstRead && typeof log.info==='function' && typeof process!=='undefined' && process.hrtime;
+        const begin=measure && process.hrtime();
         try {
             await audio.connect();
-            if (epoch !== serial || !visible()) return;
+            if (!active()) return;
+            const waited=audio.pendingPrimary ? await audio.waitForPrimary(active) : 0;
+            if (!active()) return;
             const started = Date.now();
+            const readAt=measure && process.hrtime();
             const shot = direct ? await BMW.snapshot(audio) : await audio.snapshot(primaryComplete);
-            if (epoch !== serial || !visible()) return;
+            if (!active()) return;
             accept(shot, started);
+            if (measure) {
+                const ms=t=>{const d=process.hrtime(t);return (d[0]*1000+d[1]/1e6).toFixed(2);};
+                log.info('audio: first accepted, wait='+waited+' ms, read='+ms(readAt)+' ms, total='+ms(begin)+
+                    ' ms, controls='+Object.keys(s.ticks).length+', profile='+!!s.bmw);
+            }
+            firstRead=false;
             if (Object.keys(s.base).some((k) => s.current[k] !== s.base[k])) {
                 discard(); note('Настройки BMW изменились. Выбор отменён', true);
             } else if (manual || s.note === 'Нет свежих данных аудиосистемы' || s.note === 'Показания устарели') note('');
         } catch (e) {
-            if (epoch === serial) {
+            if (active()) {
                 if (direct) last=null;
                 invalidate(); s.surroundReason = e.surroundReason || '';
                 note('Нет свежих данных аудиосистемы', true);
+                log.warn(String(e));
             }
-            log.warn(String(e));
         } finally { s.reading = false; kick(); }
     }
     function setValue(id, value) {
@@ -403,6 +417,8 @@ const startup=mgu.run({ completeConfigState:true,
         try {
             await audio.connect();
             if (!active()) return;
+            if(audio.pendingPrimary) await audio.waitForPrimary(active);
+            if (!active()) return;
             const shot=await audio.snapshot();
             if (!active()) return;
             if (Date.now()<start || Date.now()-start>=EXPIRE) throw Error('Stale output');
@@ -559,7 +575,12 @@ const startup=mgu.run({ completeConfigState:true,
         const cv = ctx.canvas(1600,520);
         s.photos=frameMode!=='preview' && Pictures.prepare(ctx.display);
         view.draw(cv,ctx.theme(),s,actions);
+        const full=firstFrame && s.bmw && s.bmw.guard && fresh() && Object.keys(s.ticks).length===12;
         await ui.image('MAIN_GFX',cv);
+        if(full && firstFrame && visible()){
+            firstFrame=false;
+            if(log.info)log.info('audio: 13/13 frame submitted');
+        }
     }
     loop = ctx.loop('MAIN', 8, render);
     if (remote) remoteReady = remote.bind(ctx);
