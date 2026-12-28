@@ -93,13 +93,43 @@ function fileLog(level, msg) {
         fs.appendFileSync(LOG_FILE, new Date().toISOString() + ' ' + level + ' ' + msg + '\n');
     } catch (e) { /* data dir not writable (host preview) */ }
 }
+// Only the app's copy of the log is classified. Always forward the original
+// level and arguments to the SDK. Keep one startup notice until MainApp replies.
+let localNotices = null;
+function finishNotices(ready) {
+    const n = localNotices;
+    if (!n || n.finished) return;
+    n.finished = true;
+    n.ready = ready && !n.failed;
+    if (n.pending) fileLog(n.ready ? 'SDK_INFO' : 'SDK_WARN', n.pending);
+    n.pending = null;
+}
+function recordSdkMessage(level, message) {
+    const n = localNotices;
+    if (n) {
+        if (level === 'error') n.failed = true;
+        if (level === 'warn' && !n.finished && !n.pending &&
+            message === 'ProvisioningNotifier::provisioningHandler Provisioning data missing for ' + SPEC.id + '.') {
+            n.pending = message;
+            return;
+        }
+        if (level === 'warn' && n.ready && n.normalExit && !n.failed && !n.addonSeen &&
+            message === 'personalizationAddon::unload() - personalization addon already unloaded') {
+            n.addonSeen = true;
+            fileLog('SDK_INFO', message);
+            return;
+        }
+        if (message.indexOf('personalizationAddon::') === 0) n.addonSeen = true;
+    }
+    fileLog('SDK_' + level.toUpperCase(), message);
+}
 // The SDK can swallow the first RHMI resource error and fail later with a misleading
 // null entry-point factory. Preserve the original warnings/errors in the app log.
 ['warn', 'error'].forEach((level) => {
     const original = sdkLog[level];
     sdkLog[level] = (...args) => {
         const message = args.map((x) => x && x.stack || String(x)).join(' ');
-        if (message.indexOf(SPEC.id + ': ') !== 0) fileLog('SDK_' + level.toUpperCase(), message);
+        if (message.indexOf(SPEC.id + ': ') !== 0) recordSdkMessage(level, message);
         return original.apply(sdkLog, args);
     };
 });
@@ -110,7 +140,8 @@ function fileLog(level, msg) {
     sdkLog.info = (...args) => {
         const message = args.map((x) => x && x.stack || String(x)).join(' ');
         if (message.indexOf(SPEC.id + ': ') !== 0) {
-            if (/Can't get resources due to|Not creating RHMI App/i.test(message)) fileLog('SDK_ERROR', message);
+            if (localNotices && message.indexOf('personalizationAddon::') === 0) localNotices.addonSeen = true;
+            if (/Can't get resources due to|Not creating RHMI App/i.test(message)) recordSdkMessage('error', message);
             else if (/conditionalLoading|_createRhmiApplication|Skipping creation of RHMI Application/i.test(message)) fileLog('SDK_INFO', message);
         }
         return original.apply(sdkLog, args);
@@ -128,7 +159,11 @@ const log = {};
 // crashes otherwise only reach DLT; keep the reason next to the app's log (and with the start marker: safeboot.js)
 let safeBoot = null;
 process.on('uncaughtException', (e) => { fileLog('FATAL', 'uncaught: ' + (e && e.stack || e)); if (safeBoot) safeBoot.fail(e); process.exit(1); });
-process.on('exit', (code) => fileLog(code ? 'FATAL' : 'INFO', 'exit code ' + code + ' rss=' + Math.round(process.memoryUsage().rss / 1048576) + 'MB'));
+process.on('exit', (code) => {
+    finishNotices(false);
+    if (localNotices) localNotices.normalExit = code === 0 && localNotices.stopRequested;
+    fileLog(code ? 'FATAL' : 'INFO', 'exit code ' + code + ' rss=' + Math.round(process.memoryUsage().rss / 1048576) + 'MB');
+});
 
 /* ---------------- settings (persisted in data/settings.json) ---------------- */
 class Settings {
@@ -712,11 +747,16 @@ async function run(impl) {
         // wipe the app's data, and a second one uninstalls a custom app.
         fileLog('FATAL', 'start failed: ' + (e && e.stack || e));
         throw e;
+    } finally {
+        finishNotices(false);
     }
 }
 async function runInner(impl) {
     carclock.start(require('./signals'), log);
     const app = new OnlineApp();
+    if (impl && impl.localStatusOnly === true && impl.localSdkNotices === true && app.sdkVersion === '26.23.1') {
+        localNotices = {};
+    }
     // start-up timing (#240): ms since Node started, on the lines that say where a start spends its time
     const upMs = () => Math.round(process.uptime() * 1000);
     log.info('starting ' + SPEC.id + ' ' + SPEC.version + ' (node up ' + upMs() + ' ms)');
@@ -735,6 +775,7 @@ async function runInner(impl) {
     // (its reason, as MainApp gives it: STOP_REQUEST, MEMORY_LIMIT_REACHED, CPU_LIMIT_REACHED or UNKNOWN, #331)
     app.on('shutdown', (p) => {
         const r = p && p.reason, why = r && typeof r === 'object' ? (r.name || JSON.stringify(r)) : r;
+        if (localNotices) localNotices.stopRequested = why === 'STOP_REQUEST';
         log.info('shutdown requested by MainApp' + (why ? ' (' + why + (p.gracePeriod !== undefined ? ', grace ' + p.gracePeriod : '') + ')' : ''));
         if (safeBoot) safeBoot.stopped();
         setTimeout(() => process.exit(0), 200);
@@ -764,6 +805,7 @@ async function runInner(impl) {
         await app.sendStatus('appStatus');
         // Subsequent registerActive/registerInactive calls must publish changes too.
         app.isInitialized = true;
+        finishNotices(true);
         log.info('local startup: appStatus sent without SDK analytics');
         if (typeof global.gc === 'function') {
             const timer = setTimeout(() => global.gc(), 1000);

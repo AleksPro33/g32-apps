@@ -64,7 +64,7 @@ function draw(cv,page,model,edit,action){
         const hudHint=!s.hud?'Включите карту в разделе «Проекция».':
             s.hudState!=='showing'?'Дождитесь карты на HUD для настройки.':
             !profile.direct(s)?'Для настройки нужен прямой вывод на HUD.':'';
-        banner('Maps 0.2.7   /   Пакет '+(s.packageVersion||'—')+'   /   '+capability,!s.ready?'Служба карт':
+        banner('Maps 0.2.8   /   Пакет '+(s.packageVersion||'—')+'   /   '+capability,!s.ready?'Служба карт':
             stream+'    Приборка · '+(cluster||'—')+'     HUD · '+(status[s.hudState]||'—'));
         if(!s.ready){
             cv.roundRect(30,115,1540,275,14,'#121f2e');

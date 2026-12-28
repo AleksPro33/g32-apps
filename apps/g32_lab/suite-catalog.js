@@ -180,7 +180,7 @@ module.exports={
       "kind": "app",
       "name": "G32 Maps",
       "source": "G32",
-      "version": "0.2.7",
+      "version": "0.2.8",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"

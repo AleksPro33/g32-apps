@@ -12,6 +12,9 @@ require.cache[kit]={loaded:true,exports:{run(impl){maps=impl;}}};
 require(path.join(stage,'app.js'));
 assert.strictEqual(maps.completeConfigState,true);
 assert.strictEqual(maps.localStatusOnly,true);
+assert.strictEqual(maps.localSdkNotices,true);
+const provisioning='ProvisioningNotifier::provisioningHandler Provisioning data missing for '+spec.id+'.';
+const unloaded='personalizationAddon::unload() - personalization addon already unloaded';
 async function test(reason,options={}){
     const h=harness(spec);
     const marker=path.join(h.dataDir,'safeboot.json');
@@ -19,6 +22,9 @@ async function test(reason,options={}){
     fs.writeFileSync(marker,before);
     let app,calls=0,starts=0,opens=0,background=0,analytics=0,status=0;
     const impl=Object.assign({},maps,{start(){starts++;}});
+    const originalWarnings=[];
+    let logger;
+    if(options.otherClient)delete impl.localSdkNotices;
     if(options.background)impl.background=()=>{background++;};
     if(options.legacy)delete impl.completeConfigState;
     if(options.otherApp)delete impl.localStatusOnly;
@@ -26,9 +32,11 @@ async function test(reason,options={}){
     const existing=events.map(name=>process.listeners(name));
     const ctx=await h.start(impl,sdk=>{
         const proto=sdk.OnlineApp.prototype;
+        proto.sdkVersion=options.otherSDK?'27.0.0':'26.23.1';
+        logger=sdk.logging.getSDKLogger();
+        logger.warn=msg=>originalWarnings.push(msg);
         proto.start=async function(){
             app=this;
-            this.sdkVersion=options.otherSDK?'27.0.0':'26.23.1';
             this.packageJson={name:spec.id,mguLocalOnly:!options.nonlocal,
                 oapAppSettings:{userLoginRequired:!!options.login}};
             if(options.configured)this.packageJson.oapAnalytics={};
@@ -37,6 +45,9 @@ async function test(reason,options={}){
             this.appStatus='INITIALIZING';
             this.startReason=reason;
             this.emit('appStatusProxyReady');
+            logger.warn(provisioning);
+            logger.warn(provisioning.replace(spec.id,'other_app'));
+            if(options.loaded)logger.info('personalizationAddon::load() - personalization addon loaded');
             if(options.screens){
                 this.rhmiApplication={
                     on(){},getByName(){return {on(){}};},
@@ -68,12 +79,40 @@ async function test(reason,options={}){
         };
     });
     await new Promise(resolve=>setTimeout(resolve,10));
+    const fallback=options.otherApp||options.otherSDK||options.nonlocal||options.login||options.configured||options.noStatus;
+    const notices=status===1&&!options.fail&&!options.resources&&!options.otherClient;
+    const initialLog=h.log();
+    assert(initialLog.includes((notices?'SDK_INFO ':'SDK_WARN ')+provisioning));
+    assert(initialLog.includes('SDK_WARN '+provisioning.replace(spec.id,'other_app')));
+    assert.strictEqual(originalWarnings.filter(x=>x===provisioning).length,1);
+    // The same text outside startup must remain a warning.
+    logger.warn(provisioning);
+    assert(h.log().slice(initialLog.length).includes('SDK_WARN '+provisioning));
+    if(options.earlyUnload)logger.warn(unloaded);
+    const stopReason=options.limit?'MEMORY_LIMIT_REACHED':'STOP_REQUEST';
+    const timer=global.setTimeout;
+    // Intercept only the delayed process.exit from the kit's shutdown handler.
+    try {
+        global.setTimeout=(fn,ms)=>{assert.strictEqual(ms,200);};
+        app.emit('shutdown',{reason:stopReason,gracePeriod:2000});
+    } finally {global.setTimeout=timer;}
+    const exitHandlers=process.listeners('exit').filter(f=>!existing[1].includes(f));
+    assert.strictEqual(exitHandlers.length,1);
+    exitHandlers[0](options.crash?1:0);
+    const prior=h.log();
+    logger.warn(unloaded);
+    const expected=notices&&!options.loaded&&!options.earlyUnload&&!options.limit&&!options.crash;
+    assert(h.log().slice(prior.length).includes((expected?'SDK_INFO ':'SDK_WARN ')+unloaded));
+    assert.strictEqual(originalWarnings.filter(x=>x===unloaded).length,options.earlyUnload?2:1);
+    logger.warn('personalizationAddon::unload() - deInit() failed due to test failure');
+    logger.error(unloaded);
+    assert(h.log().includes('SDK_WARN personalizationAddon::unload() - deInit() failed'));
+    assert(h.log().includes('SDK_ERROR '+unloaded));
     // Each harness starts a fresh kit in this same test process.
     events.forEach((name,i)=>process.listeners(name).forEach(fn=>{
         if(!existing[i].includes(fn))process.removeListener(name,fn);
     }));
     const log=h.log();
-    const fallback=options.otherApp||options.otherSDK||options.nonlocal||options.login||options.configured||options.noStatus;
     assert.strictEqual(analytics,fallback?calls:0);
     assert.strictEqual(status,fallback?0:calls);
     assert.strictEqual(app.isInitialized,calls===1&&!options.fail);
@@ -105,6 +144,8 @@ async function test(reason,options={}){
 }
 (async()=>{
     await test('CONFIG_STATE');
+    for(const key of ['otherClient','loaded','earlyUnload','limit','crash'])
+        await test('CONFIG_STATE',{[key]:true});
     await test('CONFIG_STATE',{fail:true});
     await test('CONFIG_STATE',{inactive:true});
     for(const key of ['otherApp','otherSDK','nonlocal','login','configured','noStatus'])
