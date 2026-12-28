@@ -170,6 +170,9 @@ module.exports = { describe, ecuName, explanation, warning, setIds: (o) => { ids
 mgu.run({
     deferHiddenRhmi: true,
     localStatusOnly: true,
+    // This local scanner does not consume BMW provisioning. Keep the SDK warning
+    // intact; the kit can classify the first empty section after appStatus succeeds.
+    localSdkNotices: true,
     background(bg) { return require('./blind-background').create(bg); },
     async start(ctx) {
         const { ui, settings, log } = ctx;
