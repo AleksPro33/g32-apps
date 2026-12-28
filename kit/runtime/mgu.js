@@ -746,15 +746,39 @@ async function runInner(impl) {
         app.on('startWidgetInitialized', (rhmiApp) => { log.info('widget initialized'); widget.attach(rhmiApp); });
     }
     await app.start();
+    // SDK 26.23.1 initialized() unconditionally starts analytics and its USSO
+    // client, even for local apps without login. Publish the existing status
+    // directly only for an opted-in local package on that exact SDK.
+    async function finishStartup() {
+        if (!impl || impl.localStatusOnly !== true) return app.initialized();
+        const pkg = app.packageJson;
+        if (app.sdkVersion !== '26.23.1' || !pkg || pkg.name !== SPEC.id ||
+            pkg.mguLocalOnly !== true || !pkg.oapAppSettings || pkg.oapAppSettings.userLoginRequired !== false ||
+            pkg.oapAnalytics || typeof app.sendStatus !== 'function' || typeof app.getActiveState !== 'function') {
+            log.warn('local status unsupported for this SDK or package, using SDK initialization');
+            return app.initialized();
+        }
+        if (!app.started || app.shuttingDown || app.isInitialized || app.getActiveState() !== 'ACTIVE') {
+            throw new Error('local startup requires an active app awaiting initialization');
+        }
+        await app.sendStatus('appStatus');
+        // Subsequent registerActive/registerInactive calls must publish changes too.
+        app.isInitialized = true;
+        log.info('local startup: appStatus sent without SDK analytics');
+        if (typeof global.gc === 'function') {
+            const timer = setTimeout(() => global.gc(), 1000);
+            if (timer.unref) timer.unref();
+        }
+    }
     // On installation the SDK deliberately creates no RHMI in CONFIG_STATE.
-    // registerActive() alone does not publish the status until initialized().
+    // registerActive() alone does not publish the initial status.
     // Leave shutdown to MainApp and keep the previous safe-boot history intact.
     if (impl && impl.completeConfigState === true && !impl.background && !SPEC.startWidget &&
         app.startReason === 'CONFIG_STATE' && !app.rhmiApplication) {
         log.info('CONFIG_STATE: no screens requested by MainApp');
         try {
             await active();
-            await app.initialized();
+            await finishStartup();
             log.info('CONFIG_STATE: notified MainApp (' + upMs() + ' ms)');
         } catch (e) {
             log.error('CONFIG_STATE: could not notify MainApp', e);
@@ -1083,7 +1107,7 @@ async function runInner(impl) {
     };
     if (boot.safe) startSafe();
     else { await startApp(); startedOk(); }
-    await app.initialized();
+    await finishStartup();
     log.info('initialized (start reason ' + app.startReason + ', ' + upMs() + ' ms)');
     // launched by a tile tap / bookmark: the execute event came before we
     // listened, so open the screen ourselves (M Laptimer does the same)

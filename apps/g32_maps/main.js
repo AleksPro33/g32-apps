@@ -8,6 +8,7 @@ const maps=require('./service');
 
 mgu.run({
     completeConfigState: true,
+    localStatusOnly: true,
     async start(ctx){
         const ui=ctx.ui;
         let page=0, shown=ui.isVisible('MAIN'), panic=false, link=false;

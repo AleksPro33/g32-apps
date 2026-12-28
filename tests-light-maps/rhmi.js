@@ -11,20 +11,30 @@ const kit=path.join(stage,'kit/mgu.js');
 require.cache[kit]={loaded:true,exports:{run(impl){maps=impl;}}};
 require(path.join(stage,'app.js'));
 assert.strictEqual(maps.completeConfigState,true);
+assert.strictEqual(maps.localStatusOnly,true);
 async function test(reason,options={}){
     const h=harness(spec);
     const marker=path.join(h.dataDir,'safeboot.json');
     const before=JSON.stringify({fails:1,last:{step:'start',error:'previous'},starting:null});
     fs.writeFileSync(marker,before);
-    let calls=0,starts=0,opens=0,background=0;
+    let app,calls=0,starts=0,opens=0,background=0,analytics=0,status=0;
     const impl=Object.assign({},maps,{start(){starts++;}});
     if(options.background)impl.background=()=>{background++;};
     if(options.legacy)delete impl.completeConfigState;
+    if(options.otherApp)delete impl.localStatusOnly;
     const events=['uncaughtException','exit','unhandledRejection'];
     const existing=events.map(name=>process.listeners(name));
     const ctx=await h.start(impl,sdk=>{
         const proto=sdk.OnlineApp.prototype;
         proto.start=async function(){
+            app=this;
+            this.sdkVersion=options.otherSDK?'27.0.0':'26.23.1';
+            this.packageJson={name:spec.id,mguLocalOnly:!options.nonlocal,
+                oapAppSettings:{userLoginRequired:!!options.login}};
+            if(options.configured)this.packageJson.oapAnalytics={};
+            this.started=true;
+            this.isInitialized=false;
+            this.appStatus='INITIALIZING';
             this.startReason=reason;
             this.emit('appStatusProxyReady');
             if(options.screens){
@@ -40,8 +50,20 @@ async function test(reason,options={}){
                 sdk.logging.getSDKLogger().info("Can't get resources due to test failure. Not creating RHMI App");
             }
         };
+        proto.getActiveState=function(){return this.appStatus;};
+        proto.registerActive=async function(){
+            if(!options.inactive)this.appStatus='ACTIVE';
+            if(this.isInitialized)await this.sendStatus('appStatus');
+        };
+        if(!options.noStatus)proto.sendStatus=async function(name){
+            assert.strictEqual(name,'appStatus');
+            assert.strictEqual(this.appStatus,'ACTIVE');
+            status++;calls++;
+            if(options.fail)throw Error('test failure');
+        };
         proto.initialized=async function(){
-            calls++;
+            analytics++;calls++;
+            this.isInitialized=true;
             if(options.fail)throw Error('test failure');
         };
     });
@@ -51,6 +73,11 @@ async function test(reason,options={}){
         if(!existing[i].includes(fn))process.removeListener(name,fn);
     }));
     const log=h.log();
+    const fallback=options.otherApp||options.otherSDK||options.nonlocal||options.login||options.configured||options.noStatus;
+    assert.strictEqual(analytics,fallback?calls:0);
+    assert.strictEqual(status,fallback?0:calls);
+    assert.strictEqual(app.isInitialized,calls===1&&!options.fail);
+    assert.strictEqual(log.includes('appStatus sent without SDK analytics'),status===1&&!options.fail);
     if(options.screens){
         assert(ctx && ctx.app.rhmiApplication);
         assert.strictEqual(starts,1);
@@ -62,12 +89,12 @@ async function test(reason,options={}){
         assert.strictEqual(calls,0);
         assert(log.includes('running in the background'));
     }else if(reason==='CONFIG_STATE'&&!options.legacy){
-        assert.strictEqual(calls,1);
+        assert.strictEqual(calls,options.inactive?0:1);
         assert.strictEqual(starts,0);
         assert.strictEqual(fs.readFileSync(marker,'utf8'),before);
         assert(!log.includes('the SDK created no RHMI application'));
-        assert.strictEqual(log.includes('CONFIG_STATE: notified MainApp'),!options.fail);
-        if(options.fail)assert(log.includes('ERROR CONFIG_STATE: could not notify MainApp'));
+        assert.strictEqual(log.includes('CONFIG_STATE: notified MainApp'),!options.fail&&!options.inactive);
+        if(options.fail||options.inactive)assert(log.includes('ERROR CONFIG_STATE: could not notify MainApp'));
         if(options.resources)assert(log.includes('SDK_ERROR'));
     }else{
         assert.strictEqual(calls,0);
@@ -79,11 +106,15 @@ async function test(reason,options={}){
 (async()=>{
     await test('CONFIG_STATE');
     await test('CONFIG_STATE',{fail:true});
+    await test('CONFIG_STATE',{inactive:true});
+    for(const key of ['otherApp','otherSDK','nonlocal','login','configured','noStatus'])
+        await test('CONFIG_STATE',{[key]:true});
     await test('CONFIG_STATE',{resources:true});
     await test('CONFIG_STATE',{legacy:true});
     await test('CONFIG_STATE',{background:true});
     for(const reason of ['ENTRY_POINT','BOOKMARK','LUM','OTHER_APP',undefined])await test(reason);
     await test('OTHER_APP',{screens:true});
+    await test('OTHER_APP',{screens:true,otherApp:true});
     await test('ENTRY_POINT',{screens:true});
     process.exit(0);
 })().catch(e=>{console.error(e);process.exit(1);});
