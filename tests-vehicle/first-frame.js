@@ -72,17 +72,19 @@ async function check(stage,mode) {
         });
     }
     const start = now;
-    if (mode === 'native' && ['ambient_config','ambient_config2','g32_lab'].includes(spec.id)) {
-        // Shutdown closes the renderer while the autostart screen is still hidden.
+    const checkLoss = mode === 'native' && ['ambient_config','ambient_config2','g32_lab','zf8hp','g32_comfort'].includes(spec.id);
+    function hiddenLoss() {
+        // Shutdown closes the renderer while an autostart or AppStart screen is hidden.
         // A fallback write at this point can race an already stopped RHMI service.
         const before = bars.length;
         g.ready = g.native = false;
         d._lost();
-        assert.strictEqual(bars.length, before, 'hidden renderer loss wrote RHMI buttons');
+        assert.strictEqual(bars.length, before, 'hidden renderer loss wrote ' + (bars.length-before) + ' RHMI buttons');
         g.ready = g.native = true;
         d._place();
         assert.strictEqual(bars.length, before, 'hidden reconnect wrote RHMI buttons');
     }
+    if (checkLoss) hiddenLoss();
     if (spec.screens[0].deferBarUntilVisible) assert.strictEqual(bars.length, 0);
     show(true);
     if (spec.screens[0].deferBarUntilVisible) assert.strictEqual(bars.length, spec.screens[0].buttons.length);
@@ -115,7 +117,27 @@ async function check(stage,mode) {
         settings = true; vis('SETTINGS',true); advance(400); assert(!g.visible);
         show(false); settings = false; vis('SETTINGS',false); advance(400); assert(!g.visible);
     }
-    show(false); clearInterval(d.keepTimer);
+    show(false);
+    if (checkLoss) {
+        hiddenLoss();
+        const before = bars.length;
+        show(true);
+        assert.strictEqual(bars.length-before, spec.screens[0].buttons.length);
+        // A visible screen still needs the last image and its native buttons.
+        draw('#2080ef'); advance(360);
+        const frames = soft.length, n = bars.length;
+        g.ready = g.native = false;
+        d._lost();
+        assert.strictEqual(soft.length, frames+1);
+        assert.strictEqual(soft[frames][0], '32,128,239');
+        const buttons = spec.screens[0].buttons;
+        assert.deepStrictEqual(bars.slice(n), buttons.map(b => [b[0],true]));
+        g.ready = g.native = true;
+        d._place();
+        assert.deepStrictEqual(bars.slice(n+buttons.length), buttons.map(b => [b[0],false]));
+        show(false);
+    }
+    clearInterval(d.keepTimer);
 }
 async function run(){
     delete process.env.MGU_RENDERER;

@@ -75,7 +75,7 @@ module.exports={
       "kind": "app",
       "name": "АКПП",
       "source": "G32",
-      "version": "1.8.4",
+      "version": "1.8.5",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"
@@ -168,7 +168,7 @@ module.exports={
       "kind": "app",
       "name": "Комфорт G32",
       "source": "G32",
-      "version": "1.0.13",
+      "version": "1.0.14",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "iteriodev-comfort": "0.7.3",

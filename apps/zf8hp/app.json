@@ -12,7 +12,7 @@
       "description": "ZF 8HP. Температура масла по двум каналам EGS, шкала прогрева, история и графики масла и адаптаций A–E."
     }
   },
-  "version": "1.8.4",
+  "version": "1.8.5",
   "vendor": "custom",
   "loggingId": "OAA2",
   "iconGlyph": "8HP",
@@ -43,6 +43,7 @@
   "screens": [
     {
       "name": "MAIN",
+      "deferBarUntilVisible": true,
       "kind": "canvas",
       "title": "АКПП",
       "buttons": [
