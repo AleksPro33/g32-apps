@@ -66,6 +66,7 @@ class Trips {
             });
         }
         this.last = null;           // when the last sample came (not saved: after a restart nothing is counted over the gap)
+        this.ddeLive = false;
         this.ver = 0;               // changes with every sample counted
         this.setCurrency(currency || this.currency);
     }
@@ -73,6 +74,9 @@ class Trips {
     feed(now, x) {
         const on = x.running === 'running' || x.running === 'starting';
         const knownSpeed = isNum(x.speed) && x.speed >= 0;
+        const dde = on && x.src === 'DDE 4456' && isNum(x.lph) && x.lph >= 0;
+        const continuous = this.ddeLive && dde;
+        this.ddeLive = dde;
         const v = knownSpeed ? x.speed : 0, moving = v > 2;
         let ended = null, started = false;
         // a trip whose last sign of life is END_MS old is over (the engine was off, or the head unit asleep)
@@ -108,9 +112,19 @@ class Trips {
         c.km += v * dt / 3600000;
         if (v > c.vmax) c.vmax = v;
         if (moving) c.driveMs += dt; else if (on && knownSpeed) c.idleMs += dt;
-        if ((on || moving) && isNum(x.lph) && x.lph >= 0) {
+        // Never extend a new reading backwards across a missing sample or
+        // a restart. The dedicated subtotal covers only measured intervals.
+        if ((on || moving) && isNum(x.lph) && x.lph >= 0 &&
+            (x.src !== 'DDE 4456' || (continuous && dt <= 3500))) {
             const l = x.lph * dt / 3600000;
             c.l += l;
+            if (dde) {
+                const d = c.dde || (c.dde = {l:0, km:0, ms:0, speedGap:false});
+                d.ms += dt;
+                d.l += l;
+                if (knownSpeed) d.km += v * dt / 3600000;
+                else d.speedGap = true;
+            }
             if (!moving && knownSpeed) c.lIdle += l;
             if (x.src) c.src[x.src] = 1;
         } else if (on || moving) c.noFuelMs += dt;
@@ -130,6 +144,7 @@ class Trips {
             currency: this.currency, speedGap: !!c.speedGap,
         };
         this.trips.push(tr);
+        if (c.dde) tr.dde = Object.assign({},c.dde);
         while (this.trips.length > KEEP) this.trips.shift();
         const k = dayKey(tr.start);
         add(this.days[k] || (this.days[k] = blank()), tr);

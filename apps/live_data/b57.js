@@ -75,6 +75,12 @@ function display(row, r, now, unitText) {
 // D83BX7C0 rev 22.010, FlSys_dvolFlConsAvrg. One-second average.
 // Deliberately separate from the OBD map, generic sweeps and trip calibration.
 const fuelRow = {kind:'b57',key:'4456',bytes:2,k:0.05,o:0,e:{sid:0x22,id:0x4456}};
+// Before a full scan, require a live, single-ECU identification. Never trust
+// the saved scan or a generic address to authorize this manufacturer DID.
+function fuelIdentity(reply) {
+    const bytes = [0x62,0xf1,0x50,0x0f,0x1f,0xe8];
+    return !!reply && reply.length === bytes.length && bytes.every((b,i) => reply[i] === b);
+}
 function fuelRate(u, now) {
     if (!matches(u) || u.silent) return {why:'Нет связи'};
     const r = u.b57 && u.b57[fuelRow.key];
@@ -141,4 +147,4 @@ function relativeBoost(u, now) {
     return {n:absolute.n - ambient.n};
 }
 
-module.exports = { matches, summary, sample, due, value, display, boostRow, direct, reading, relativeBoost, fuelRow, fuelRate };
+module.exports = { matches, summary, sample, due, value, display, boostRow, direct, reading, relativeBoost, fuelRow, fuelRate, fuelIdentity };

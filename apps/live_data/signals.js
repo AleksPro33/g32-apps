@@ -417,12 +417,12 @@ function demo(s, t, st) {
     ];
 }
 
-// Re-read only the requested field on the existing CDS proxy after a gap.
-function cdsReader(last, feed, log, item, interval) {
+// Re-read only the requested field on its existing proxy after a gap.
+function fieldReader(last, feed, log, item, interval) {
     const key = item.i + ' ' + item.f;
     let pending = false, tried = null, reports = 6;
     function report(status) {
-        if (reports > 0) { reports--; log.info('CDS ' + item.id + ' refresh ' + status); }
+        if (reports > 0) { reports--; log.info(short(item.i) + ' ' + item.id + ' refresh ' + status); }
     }
     return async function refresh(subs, now) {
         const previous = last[key];
@@ -445,7 +445,9 @@ function cdsReader(last, feed, log, item, interval) {
     };
 }
 
-const batteryReader = (last, feed, log) => cdsReader(last, feed, log, ITEMS.battery, 30000);
-const temperatureReader = (last, feed, log) => cdsReader(last, feed, log, ITEMS.oil, 10000);
-module.exports = { batteryReader, temperatureReader, GROUPS, ITEMS, POLL, sourcesOf, pick, carPick, fields, short, value, words, Flow, demo, units, pressUnitOf,
+const batteryReader = (last, feed, log) => fieldReader(last, feed, log, ITEMS.battery, 30000);
+const temperatureReader = (last, feed, log) => fieldReader(last, feed, log, ITEMS.oil, 10000);
+const runningReader = (last, feed, log) => fieldReader(last, feed, log, ITEMS.running, 10000);
+const speedReader = (last, feed, log) => fieldReader(last, feed, log, ITEMS.speed, 3000);
+module.exports = { runningReader, speedReader, batteryReader, temperatureReader, GROUPS, ITEMS, POLL, sourcesOf, pick, carPick, fields, short, value, words, Flow, demo, units, pressUnitOf,
     programmeReader, gearLabel };

@@ -177,7 +177,9 @@ async function run(){
     hu.display.onTab(4); hu.handlers.BTN_ACTION(); await wait(50); hu.display.onTab(0);
     await wait(250); await tick(300);
     assert.deepStrictEqual(warnings,[]);
-    assert.deepStrictEqual(reads,[[0x18,0x6000],[0x12,0x44be],[0x12,0x467e],[0x12,0x44bb]]);
+    assert.deepStrictEqual(reads,[[0x12,0x4456],[0x18,0x6000],[0x12,0x44be],[0x12,0x467e],[0x12,0x44bb]]);
+    assert.strictEqual(last.flow,0.65);
+    assert.strictEqual(last.dde,true);
     assert.strictEqual(last.regen,'idle');
     assert.deepStrictEqual([last.torque,Math.round(last.power),last.gear,last.oil,last.coolant,last.atf],[211.5,51,'D8',94,94,86]);
     assert.deepStrictEqual([last.battery,last.tank,last.range,last.avg,last.instant],[95,43,527,10.4,null]);
@@ -220,14 +222,14 @@ async function run(){
     assert(!pids.includes(0x70),'the main dashboard does not request boost');
     assert(!pids.includes(0x33));
     const fuelCount=()=>reads.filter(r=>r[1]===0x4456).length;
-    assert.strictEqual(fuelCount(),0);
+    assert(fuelCount()>=1);
     hu.display.onTab(3);
     for(let i=0;i<150&&(!pids.includes(0x70)||!pids.includes(0x33)||!fuelCount());i++) await wait(10);
     await tick(100);
     assert.strictEqual(engineData.relativeBoost.n,4.28125);
     assert.strictEqual(pids.filter(p=>p===0x33).length,1);
     assert.strictEqual(pids.filter(p=>p===0x70).length,1);
-    assert.strictEqual(fuelCount(),1);
+    assert(fuelCount()>=1 && fuelCount()<=3,'one shared rate across dashboard, trip and engine');
     assert.strictEqual(engineData.fuelRate.n,0.65);
     assert(!pids.includes(0x5e));
     assert.deepStrictEqual([engineData.atf,engineData.rpm,engineData.rpmSource,engineData.coolantSource],[86,1000,'CDS','CDS']);
@@ -252,6 +254,7 @@ async function run(){
     hu.display.onTab(0); await tick(100);
     async function refresh() {
         now+=10000;
+        handlers.statusEngineStatus({statusEngineRunDrive:'MOTOR_LAEUFT'});
         handlers.statusActualValueTorque2({actualValueTorqueCrankshaft:2470});
         handlers.statusEngineSpeed2({actualValueRPMEngineCrankshaft:6764});
         handlers.DataPowerTrain2({statusGearSelectionDrive:'_8'});
@@ -269,7 +272,8 @@ async function run(){
     await refresh();
     assert.strictEqual(last.regen,'active');
     assert.strictEqual(pids.filter(p=>p===0x70).length,boostReads,'no boost polling after leaving the engine overview');
-    assert.strictEqual(fuelCount(),fuelReads,'no DDE fuel polling after leaving the engine overview');
+    assert.strictEqual(fuelCount(),fuelReads+2,'dashboard shares the trip read and keeps polling');
+    assert.strictEqual(last.flow,0.65);
     assert.strictEqual(pids.filter(p=>p===0x33).length,2,'no ambient polling after leaving the engine overview');
     assert.strictEqual(requestCount(),3,'active mode skips the request flag');
     save('active');

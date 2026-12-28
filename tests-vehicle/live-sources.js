@@ -172,7 +172,7 @@ async function run(){
             {resetOption:'STARTOFDRIVING',dateTimeReset:{year:26,month:12,day:23,hour:7,minute:50,second:26},
              dateTimeTrip:{day:0,hour:1,minute:49,second:16},speedAverage:512,consumptionCombustionAverageDigit:99}]});
     await tick(1100);save('whole');
-    assert.deepStrictEqual([shown['Путь'],shown['Длительность'],shown['Средняя скорость'],shown['Средний расход'],
+    assert.deepStrictEqual([shown['Путь'],shown['Длительность'],shown['Средняя скорость'],shown['Средний расход БК'],
         shown['Топливо · расчёт'],shown['Стоимость · расчёт']],['90','01:49:16','51,2','9,9','8,91','820']);
     const history=watches.filter(w=>w.iface.includes('ConsumptionHistory'));
     assert.strictEqual(history.length,2);

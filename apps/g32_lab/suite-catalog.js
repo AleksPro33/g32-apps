@@ -42,7 +42,7 @@ module.exports={
       "kind": "app",
       "name": "Параметры",
       "source": "G32",
-      "version": "1.3.8",
+      "version": "1.3.9",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"
@@ -107,7 +107,7 @@ module.exports={
       "kind": "app",
       "name": "Звук",
       "source": "G32",
-      "version": "1.0.5",
+      "version": "1.0.6",
       "requires": {}
     },
     {
@@ -384,7 +384,7 @@ module.exports={
       "kind": "tool",
       "name": "G32 Maps Engine",
       "source": "ID7",
-      "version": "0.18.502",
+      "version": "0.18.503",
       "requires": {
         "mgu-deploy": "0.8.35",
         "cluster-render": "0.9.2"

@@ -32,7 +32,7 @@ function snapshot(read, diag, pressureUnit, reason) {
         oil: n('oil'), coolant: n('coolant'), atf: diag.atf, soot: diag.soot, regen: diag.regen,
         battery: n('battery'), tank: n('tank'), range: n('range'),
         avg: avg && avg.u === 'l/100km' ? number(avg) : null,
-        instant, perHour, reason: finite(flow) ? 'Нет скорости' : reason,
+        flow, instant, perHour, reason: finite(flow) ? 'Нет скорости' : reason,
         pressureUnit: unit,
         tyres: corners.map(k => {
             const pt = pressure('pt' + k);
@@ -48,6 +48,13 @@ function fmtSpace(n) {
 
 function fmtDec(n, dec) {
     return finite(n) ? n.toFixed(dec).replace('.', ',') : '—';
+}
+
+function fuelText(units, n, u, decimals) {
+    if (!finite(n)) return '—';
+    const v = units ? units.shown({n,u,d:decimals}) : {n,u,d:decimals};
+    const label = {'l/h':'л/ч','l/100 km':'л/100 км',l:'л',km:'км'}[v.u] || v.u;
+    return fmtDec(v.n,v.d) + ' ' + label;
 }
 
 function draw(cv, t, G, d) {
@@ -111,6 +118,16 @@ function draw(cv, t, G, d) {
     const engCy = topY + 226;
     if (assets) assets.drawEngineSmall(cv, 800, engCy);
 
+    if (d.dde) {
+        const rate = fuelText(d.displayUnits,d.flow,'l/h',2);
+        const instant = fuelText(d.displayUnits,d.perHour ? null : d.instant,'l/100 km',1);
+        for (const [x,label,text,col] of [[535,'РАСХОД · DDE 4456',rate,C.ice],
+            [1065,'МГНОВЕННЫЙ',instant,C.emerald]]) {
+            cv.text(label,x,topY+32,14,C.dim,{align:'center',font:'bold',spacing:0.6,literal:true});
+            cv.text(text,x,topY+72,31,text==='—'?C.muted:col,{align:'center',font:'num',literal:true});
+        }
+    }
+
     // ==================== BOTTOM 4-COLUMN FRAMELESS STRIP ====================
     const stripY = 442 + Math.round(extra * 0.72);
     const coolantSource = finite(d.coolant) && source(d.coolantSource);
@@ -134,4 +151,4 @@ function draw(cv, t, G, d) {
     K.fiberStrip(cv, extra);
 }
 
-module.exports = { snapshot, draw };
+module.exports = { snapshot, draw, fuelText };

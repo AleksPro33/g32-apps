@@ -20,6 +20,14 @@ const baseline=process.argv.includes('--baseline');
 
 async function run(mode) {
     const h=harness(spec), writes=[], lifecycle=[], components={}, feeds={};
+    const ownNotice='ProvisioningNotifier::provisioningHandler Provisioning data missing for '+spec.id+'.';
+    const otherNotice='ProvisioningNotifier::provisioningHandler Provisioning data missing for live_data.';
+    const originalWarnings=[];
+    const fallback=['external','other-id','login','analytics','other-sdk'].includes(mode);
+    const noScreens=mode==='headless' || mode==='config';
+    const processEvents=['exit','uncaughtException','unhandledRejection'];
+    const oldListeners=processEvents.map(name=>process.listeners(name));
+    let sdkLogger;
     const resource={createResourceHandles:async()=>{},getResourceHandle:()=>1,destroyResourceHandles:async()=>{}};
     let app,ctx;
     const full=mode==='local';
@@ -38,7 +46,7 @@ async function run(mode) {
     fs.writeFileSync(path.join(h.root,'rhmiData/application.json'),
         JSON.stringify({application:{entryPoints:[{uuid:'parameters'}]}}));
     const impl=Object.assign({},client);
-    if (!full) impl.start=()=>{};
+    if (!full) { impl.start=()=>{}; impl.background=()=>{}; }
     else impl.start=c=>{
         ctx=c;
         c.signals.hasNative=()=>true;
@@ -49,17 +57,24 @@ async function run(mode) {
         return client.start(c);
     };
     await h.start(impl,sdk=>{
+        sdkLogger=sdk.logging.getSDKLogger();
+        sdkLogger.warn=message=>originalWarnings.push(message);
         const proto=sdk.OnlineApp.prototype;
         proto.sdkVersion=mode==='other-sdk'?'27.0.0':'26.23.1';
         proto.createStartWidgetRhmiApplication=()=>{};
         proto.start=async function(){
             app=this;
-            app.startReason='AUTOSTART';
+            app.startReason=mode==='config'?'CONFIG_STATE':'AUTOSTART';
             app.started=true;
             app.packageJson={name:mode==='other-id'?'live_data':spec.id,mguLocalOnly:mode!=='external',
                 oapAppSettings:{userLoginRequired:mode==='login'}};
             if(mode==='analytics')app.packageJson.oapAnalytics={};
             app.emit('appStatusProxyReady');
+            sdkLogger.warn(ownNotice);
+            if(mode==='repeat')sdkLogger.warn(ownNotice);
+            sdkLogger.warn(otherNotice);
+            if(mode==='sdk-error')sdkLogger.error('CurrentVehicleUnits::initVehicleDataProxy failed');
+            if(noScreens)return;
             const rhmi=app.rhmiApplication=new EventEmitter();
             rhmi.getByName=comp;
             rhmi.getResourceBundle=()=>resource;
@@ -67,12 +82,38 @@ async function run(mode) {
             rhmi.openEntryState=async()=>{lifecycle.push('open');};
         };
         proto.getActiveState=()=> 'ACTIVE';
-        proto.sendStatus=async k=>{lifecycle.push(k);};
+        proto.sendStatus=async k=>{
+            assert(!h.log().includes('SDK_INFO '+ownNotice),'classified before appStatus');
+            if(mode==='status-failure')throw Error('test appStatus failure');
+            lifecycle.push(k);
+        };
         proto.initialized=async()=>{lifecycle.push('standard');};
+    }).catch(error=>{
+        if(mode!=='status-failure')throw error;
+        assert.strictEqual(error.message,'test appStatus failure');
     });
     await turn();
+    if(!baseline) {
+        const info=full || mode==='repeat';
+        const log=h.log();
+        const count=line=>log.split(line+'\n').length-1;
+        assert.strictEqual(count('SDK_INFO '+ownNotice),info?1:0,mode+' first notice');
+        assert.strictEqual(count('SDK_WARN '+ownNotice),info && mode!=='repeat'?0:1,mode+' warnings');
+        assert.strictEqual(count('SDK_WARN '+otherNotice),1,mode+' other ID');
+        if(mode==='sdk-error')assert(log.includes('SDK_ERROR CurrentVehicleUnits::initVehicleDataProxy failed'));
+        if(mode==='status-failure')assert(log.includes('FATAL start failed: Error: test appStatus failure'));
+        sdkLogger.warn(ownNotice);
+        assert(h.log().slice(log.length).includes('SDK_WARN '+ownNotice),mode+' late notice');
+        const expected=mode==='repeat'?[ownNotice,ownNotice]:[ownNotice];
+        assert.deepStrictEqual(originalWarnings.filter(w=>w===ownNotice || w===otherNotice),
+            expected.concat([otherNotice,ownNotice]),mode+' original SDK warnings');
+    }
     if (!full) {
-        assert.deepStrictEqual(lifecycle,['standard'],mode);
+        const expected=noScreens || mode==='status-failure'?[]:[fallback?'standard':'appStatus'];
+        assert.deepStrictEqual(lifecycle,expected,mode);
+        processEvents.forEach((name,i)=>process.listeners(name).forEach(fn=>{
+            if(!oldListeners[i].includes(fn))process.removeListener(name,fn);
+        }));
         return;
     }
     assert(ctx,'main did not start');
@@ -134,8 +175,9 @@ async function run(mode) {
     assert(!/FATAL|ERROR|app start failed/.test(h.log()),h.log().slice(-750));
 }
 (async()=>{
-    if(!baseline)for(const mode of ['external','other-id','login','analytics','other-sdk'])await run(mode);
+    if(!baseline)for(const mode of ['external','other-id','login','analytics','other-sdk',
+        'repeat','sdk-error','status-failure','headless','config'])await run(mode);
     await run('local');
-    console.log(baseline?'Baseline reproduced':'PASS local appStatus, fallback profiles, hidden trips, widgets, opening and settings');
+    console.log(baseline?'Baseline reproduced':'PASS local appStatus, SDK notices, fallback profiles, hidden trips, widgets, opening and settings');
     process.exit(0);
 })().catch(e=>{console.error(e);process.exit(1);});
