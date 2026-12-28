@@ -8,7 +8,7 @@ module.exports={
       "kind": "app",
       "name": "G32 Light",
       "source": "G32",
-      "version": "3.0.3",
+      "version": "3.0.4",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"
@@ -64,7 +64,7 @@ module.exports={
       "kind": "app",
       "name": "Прогрев",
       "source": "G32",
-      "version": "1.12.21",
+      "version": "1.12.22",
       "requires": {
         "idrive7-renderd": "2.1.15",
         "iteriodev-comfort": "0.7.0"

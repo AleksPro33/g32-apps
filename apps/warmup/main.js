@@ -306,6 +306,7 @@ mgu.run({
             cv.fillRect(gx, gy - 20, 22, 4, t.oil || t.accent); cv.text('Oil', gx + 30, gy - 11, 20, t.dim, { font: 'bold' });
             cv.fillRect(gx + 100, gy - 20, 22, 4, t.cold); cv.text('ОЖ', gx + 130, gy - 11, 20, t.dim, { font: 'bold' });
             cv.fillRect(gx + 250, gy - 20, 22, 4, GEAR_C); cv.text('АКПП', gx + 280, gy - 11, 20, t.dim, { font: 'bold' });
+            cv.text(engine.label(), gx + gw, gy - 11, 20, t.dim, { align: 'right', font: 'bold' });
             cv.fillRect(gx, Y(warm), gw, 1, withAlpha(GO, 0.5));
             cv.text(String(Math.round(T(warm))), gx + gw + 4, Y(warm) + 7, 20, GO);
             cv.fillRect(nowX, gy, 1, gh, withAlpha(t.tick, 0.5));       // "now"

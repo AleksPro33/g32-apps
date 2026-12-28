@@ -12,7 +12,7 @@
       "description": "Прогрев масла, антифриза и АКПП, охлаждение турбины и история поездок"
     }
   },
-  "version": "1.12.21",
+  "version": "1.12.22",
   "vendor": "custom",
   "loggingId": "OA9A",
   "iconGlyph": "temp",
@@ -221,13 +221,13 @@
     },
     {
       "key": "engine",
-      "label": "Engine",
+      "label": "Тип двигателя",
       "type": "choice",
-      "default": "diesel",
+      "default": "auto",
       "options": [
         [
           "auto",
-          "Auto (from the car)"
+          "Авто · Vehicle2 и DDE"
         ],
         [
           "diesel",

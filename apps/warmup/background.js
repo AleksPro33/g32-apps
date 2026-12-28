@@ -164,6 +164,7 @@ class History extends DriveLog {
 
 async function background(bg, limitFor) {
     const { settings, signals, log, dataDir } = bg;
+    Engine.migrate(settings);
     const engine = new Engine({ settings, dataDir, log });
     const warm = () => settings.get('warmOil');
     const cs = new ColdStarts({ settings, limit: oil => limitFor(engine, settings, oil), warm });
@@ -177,7 +178,7 @@ async function background(bg, limitFor) {
         drives.value('gearbox', value);
         drives.at.gearbox = received;
         if (first) drives._save();
-    });
+    }, engine);
     const configOnly = bg.app && bg.app.startReason === 'CONFIG_STATE';
     const inFront = () => drives.dashboardActive && drives.dashboardActive();
     const v = { speed: null, odo: null, gLong: null, gLat: null, torque: null, rpm: null };
@@ -190,7 +191,7 @@ async function background(bg, limitFor) {
         if (!signals || !signals.watch) return;
         const opts = { latestOnly: true, pollMs, onService(state) {
             if (state === 'offline' || state === 'error') {
-                for (const key of Object.keys(h)) if (key !== 'statusVehiclePartType') h[key]({});
+                for (const key of Object.keys(h)) h[key]({});
             }
         } };
         Promise.resolve(signals.watch(iface, '1', h, log, opts)).catch(e => log.warn('cold starts: ' + (e && e.message || e)));
