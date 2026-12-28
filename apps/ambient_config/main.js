@@ -343,10 +343,15 @@ async function background(bg) {
     }
     // (the car locked and left mid-flash: the gate says no at the next step and the strobe stops)
     const measurement={diag,signals,lights,log,clock:control.sync.clock,parking:control.parking,side:()=>control.sync.side,
+        gesture:()=>control.sync.gesture,render:()=>{},enabled:()=>settings.get('turnGlow')===true || settings.get('hazardRed')===true,
         allowed:()=>!panicked && !headUnitOff && !control._away && !others.comfort &&
             !strobe.running && !strobe.restoreWarning && !lights._stopped &&
             (!lights.held || (lights._holds.size===1 && lights._holds.has('turn-probe')))};
-    return { ambient, lights, control, active, others, strobe, checks, leverStatus, measurement, lookAgain: () => lights.find({ force: true }).then(counted) };
+    // One recorder shared by autostart and the optional foreground screen.
+    const probe=require('./turn-probe').probe(measurement);
+    control.sync.onMeasure=probe.trigger;
+    probe.arm();
+    return { ambient, lights, control, active, others, strobe, checks, leverStatus, measurement, probe, lookAgain: () => lights.find({ force: true }).then(counted) };
 }
 
 const nearest = (rgb) => {
@@ -363,7 +368,7 @@ mgu.run({
     background,
     async start(ctx) {
         const { ui, settings, log } = ctx;
-        const { ambient, lights, control, active, others, strobe, checks, leverStatus, measurement, lookAgain } = ctx.background || await background(ctx);
+        const { ambient, lights, control, active, others, strobe, checks, leverStatus, measurement, probe, lookAgain } = ctx.background || await background(ctx);
         const conflict = () => others.comfort && (others.status ? comfortDescription(others.status) : 'Светом управляет Comfort');
         const unknownSpeed = () => control.cabinUntilMoving() && control.parking && control.parking.uncertain();
         const cabinNote = () => unknownSpeed() ? 'Скорость неизвестна · цвет салона сохранён' : 'Цвет салона до начала движения';
@@ -406,7 +411,7 @@ mgu.run({
         // Signal changes stay in a separate draft until saved.
         let turnDraft = null, frontDraft = false, syncDraft = true, shiftDraft = 0, periodDraft = 0, lastTiming;
         let diagnostic=null, lightDetails=false;
-        const probe=measurement && require('./turn-probe').probe(Object.assign({},measurement,{render:()=>render()}));
+        if(measurement)measurement.render=()=>render();
         if(probe && ui.onVisible)ui.onVisible((name,on)=>{
             if(name==='MAIN' && !on && probe.page)probe.leave();
         });

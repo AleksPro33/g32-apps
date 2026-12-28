@@ -1,7 +1,10 @@
 'use strict';
-// An explicitly started, bounded recording. Never infer a live lamp state from a
-// prompted stage. Neither raw values nor candidates are sent to the controller.
+// Manual and automatic recordings share the same bounded read-only transport.
+// Neither raw values nor candidates are sent to the controller.
 const {analyse}=require('./turn-candidates');
+const {analyseAuto}=require('./turn-auto-candidates');
+const BUTTONS=['de.bmw.infotainment.misc.MDrive','de.bmw.infotainment.controlelements.MyCarButton'];
+const MAX_AUTO=90000, TAIL=35000;
 const steps=[
     [0,'base','Выключите все поворотники'],
     [5,'left','Включите левый поворотник'],
@@ -41,19 +44,40 @@ function decode(src,u){
 function probe(o){
     const {clock,diag,lights,signals,log}=o;
     let active=null,busy=false,error='',done=false,candidates=0,counts=empty(),seen=-Infinity;
+    let armed=false,lastGesture=null,nextAuto=0,pending=null,lastButton=-Infinity;
     const now=()=>Math.round(clock.now());
     const info=s=>log.info('turn-probe: '+s);
     const reason=()=>!o.allowed()?'Нужны P, нулевая скорость и свободный канал':
         !diag.available || diag.parked()?'Диагностика недоступна':
         !stationary(o.parking)?'Остановитесь и выберите P':
-        active && (now()-seen>1800 || now()<seen)?'Экран замера закрыт':'';
+        active && active.auto && !o.enabled()?'Режим сигналов выключен':
+        active && !active.auto && (now()-seen>1800 || now()<seen)?'Экран замера закрыт':'';
     const elapsed=r=>now()-r.begin;
+    const limit=r=>!r.auto?70000:r.tag==='neutral'?Math.min(MAX_AUTO,r.since+TAIL):MAX_AUTO;
+    function segment(r,at){
+        if(!r.auto)return stage(at);
+        const tag=r.tag, ms=at-r.since;
+        // Contiguous bursts per ECU avoid aliasing with a three-way round robin.
+        // Neutral can contain hazards, but never label it as such by time alone.
+        const order=tag==='right'?['bdc','fr','fl']:names;
+        return {i:r.epoch,tag,sample:ms>=350 && (o.side()||'neutral')===tag,
+            src:order[Math.floor((ms-350)/4200)%3],
+            seconds:Math.max(0,Math.ceil((limit(r)-at)/1000)),
+            title:({left:'Левый поворотник',right:'Правый поворотник',both:'Обе стороны',neutral:'Рычаг в нейтрали'})[tag]};
+    }
+    function transition(r){
+        const tag=o.side()||'neutral';
+        if(tag===r.tag)return;
+        r.tag=tag;r.since=elapsed(r);r.epoch++;
+        info(r.since+' stage '+tag);
+    }
     function valid(r){
-        return active===r && !reason() && (!r.ready || elapsed(r)>=0 && elapsed(r)<70000);
+        return active===r && !reason() && (!r.ready || elapsed(r)>=0 && elapsed(r)<limit(r));
     }
     function finish(r,why){
         if(!r || r!==active)return;
         active=null;
+        nextAuto=now()+3000;
         clock.clear(r.timer);
         clock.clear(r.guard);
         clock.clear(r.poll);
@@ -63,17 +87,17 @@ function probe(o){
         done=!error;
         if(done){
             const confirmed=['left','right'].every(k=>r.confirm[k]>=5);
-            const hits=confirmed?analyse(r.rows):[];
+            const hits=r.auto?analyseAuto(r.rows):confirmed?analyse(r.rows):[];
             candidates=hits.length;
             for(const h of hits.slice(0,20))info('candidate '+JSON.stringify(h));
             if(!counts.bdc && !counts.fl && !counts.fr)error='Нет ответов от BDC и фар';
-            else if(!confirmed)error='Рычаг не подтвердил обе стороны';
+            else if(!confirmed && !r.auto)error='Рычаг не подтвердил обе стороны';
             info('lever '+JSON.stringify(r.confirm));
         }
-        info('end '+(why?'stopped':'complete')+' '+JSON.stringify(counts)+' candidates='+candidates+' errors='+JSON.stringify(r.errors));
+        info('end '+(why?'stopped':'complete')+' '+JSON.stringify(counts)+' candidates='+candidates+' errors='+JSON.stringify(r.errors)+' reason='+(error||'ok'));
     }
     function record(r,src,values,at,dt){
-        const s=stage(at);
+        const s=segment(r,at);
         if(!s.sample || !valid(r))return;
         counts[src]++;
         r.rows.push({t:at,stage:s.tag,src,values});
@@ -83,7 +107,7 @@ function probe(o){
         const take=(v,start)=>{
             if(!r.ready || !valid(r) || !v)return;
             const end=elapsed(r), dt=start==null?0:end-start, t=end-Math.floor(dt/2), value=v[member];
-            if(dt && stage(start).i!==stage(end).i)return;
+            if(dt && (r.auto?start<r.since:stage(start).i!==stage(end).i))return;
             if(value==null || t-(r.last[src]==null?-100:r.last[src])<80)return;
             r.last[src]=t;
             if(src==='button'){
@@ -128,12 +152,13 @@ function probe(o){
     }
     async function read(r){
         if(!valid(r))return;
-        const t=elapsed(r), s=stage(t);
+        const t=elapsed(r), s=segment(r,t);
         let delay=65;
         if(s.sample){
             const src=s.src || names[r.index++%3], d=targets[src];
             if(r.errors[src]<3){
-                const current=()=>valid(r) && elapsed(r)-t<400 && stage(elapsed(r)).i===s.i;
+                const same=()=>segment(r,elapsed(r)).i===s.i && (!r.auto || (o.side()||'neutral')===s.tag);
+                const current=()=>valid(r) && elapsed(r)-t<400 && same();
                 const accept=u=>u && ((u[0]===0x62 && u[1]===d[1] && u[2]===d[2]) || (u[0]===0x7f && u[1]===0x22));
                 let u;
                 busy=true;
@@ -144,12 +169,15 @@ function probe(o){
                 finally{busy=false;}
                 if(!valid(r))return;
                 const end=elapsed(r), dt=end-t, values=decode(src,u);
-                if(values && dt>=0 && dt<=400 && stage(end).i===s.i){
-                    record(r,src,values,t+Math.floor(dt/2),dt);
-                    r.errors[src]=0;
-                }else if(!values || dt>400){
-                    r.errors[src]++;
-                    info(t+' '+src+' missed '+dt+(u && u[0]===0x7f?' nrc='+u[2]:''));
+                // Discard a sample spanning a transition without penalising the ECU.
+                if(same()){
+                    if(values && dt>=0 && dt<=400){
+                        record(r,src,values,t+Math.floor(dt/2),dt);
+                        r.errors[src]=0;
+                    }else{
+                        r.errors[src]++;
+                        info(t+' '+src+' missed '+dt+(u && u[0]===0x7f?' nrc='+u[2]:''));
+                    }
                 }
                 delay=Math.max(15,165-dt);
             }
@@ -161,42 +189,102 @@ function probe(o){
         const why=reason();
         if(why)return finish(r,why);
         if(!r.ready && elapsed(r)>3500)return finish(r,'Канал занят');
-        if(r.ready && elapsed(r)>=70000)return finish(r);
-        const s=stage(elapsed(r));
+        if(r.ready && elapsed(r)>=limit(r))return finish(r);
+        if(r.ready && r.auto)transition(r);
+        const s=segment(r,elapsed(r));
         if(r.ready && s.sample && (s.tag==='left'||s.tag==='right') && o.side()===s.tag)r.confirm[s.tag]++;
         r.guard=clock.set(()=>check(r),100);
     }
+    function begin(trigger){
+        if(active || busy)return;
+        error=reason();
+        if(error || lights.held){
+            error=error||'Канал занят';
+            info('blocked '+(trigger||'manual')+' '+error);
+            return;
+        }
+        counts=empty();done=false;candidates=0;
+        const r=active={auto:!!trigger,tag:null,since:0,epoch:0,begin:now(),rows:[],index:0,subs:[],last:{},misses:0,confirm:{left:0,right:0},errors:{bdc:0,fl:0,fr:0}};
+        seen=now();
+        info('start v3.0.4 '+(trigger?'auto '+trigger:'manual'));
+        check(r);
+        if(active!==r)return;
+        lights.hold('turn-probe',true).then(()=>{
+            if(!valid(r) || lights._running || lights._search)return finish(r,'Канал занят');
+            r.begin=now();r.ready=true;
+            if(r.auto)transition(r);
+            watch(r,'de.bmw.infotainment.vehicle.Vehicle2','statusTrailer','statusSynchronizationHazardWarningClockTrailer','trailer');
+            watch(r,'de.bmw.body.Light','LampExterior2','controlPhaseFunctionSpecialFlashing','phase');
+            if(!armed)for(const iface of BUTTONS)
+                watch(r,iface,'operationModeButtons','operationHazardSwitchButton','button');
+            return read(r);
+        }).catch(()=>finish(r,'Не удалось запустить замер'));
+    }
+    function trigger(side,gesture){
+        if(!armed || !o.enabled() || gesture===lastGesture)return;
+        lastGesture=gesture;
+        if(active || busy || now()<nextAuto)return;
+        clock.clear(pending);
+        pending=null;
+        const why=reason();
+        if(why || lights.held){
+            info('blocked '+side+' '+(why||'hold'));
+            return;
+        }
+        // A brief selection or an old event from before P must not start a scan.
+        const requested=now();
+        pending=clock.set(()=>{
+            pending=null;
+            if(!active && now()>=nextAuto && now()-requested<1800 && o.enabled() && o.side()===side && o.gesture()===gesture)
+                begin(side);
+        },side==='both'?0:600);
+    }
+    function arm(){
+        if(armed)return;
+        armed=true;
+        info('auto armed P zero');
+        clock.set(()=>{
+            const p=o.parking;
+            info('auto preflight zero='+Number(p.freshZero())+' P='+Number(stationary(p))+
+                ' diag='+Number(!!diag.available)+' enabled='+Number(o.enabled())+' gate='+(reason()||'ok'));
+        },7000);
+        // Passive listeners only. A button can wake the recorder, never the light overlay.
+        for(const iface of BUTTONS){
+            let pressed=false;
+            const operationModeButtons=v=>{
+                const code=v && v.operationHazardSwitchButton;
+                if(code===0 || code==='KEINE_AKTION'){pressed=false;return;}
+                if(pressed || (code!==2 && code!=='TASTER_GEDRUECKT'))return;
+                pressed=true;
+                if(now()-lastButton<400)return;
+                lastButton=now();
+                if(!active && o.enabled() && now()>=nextAuto)begin('button');
+                if(active){
+                    counts.button++;
+                    info(elapsed(active)+' button '+iface.split('.').pop()+' press');
+                }
+            };
+            Promise.resolve().then(()=>signals.watch(iface,'1',{operationModeButtons},log,{
+                manualRead:true,fieldEvents:true,latestOnly:true,
+                onSubscription:(_,status)=>info('button '+iface.split('.').pop()+' '+status)
+            })).catch(()=>info(iface+' unavailable'));
+        }
+    }
     const api={
-        page:false,
-        open(){api.page=true;error='';return o.render();},
+        page:false,arm,trigger,
+        open(){api.page=true;if(!done)error='';return o.render();},
         close(){api.leave();return o.render();},
-        leave(){api.page=false;finish(active,'Замер остановлен');},
+        leave(){api.page=false;if(active && !active.auto)finish(active,'Замер остановлен');},
         stop(){finish(active,'Замер остановлен');return o.render();},
         start(){
             if(!api.page || active || busy)return;
-            error=reason();
-            if(error || lights.held){error=error||'Канал занят';return o.render();}
-            counts=empty();done=false;candidates=0;
-            const r=active={begin:now(),rows:[],index:0,subs:[],last:{},misses:0,confirm:{left:0,right:0},errors:{bdc:0,fl:0,fr:0}};
-            seen=now();
-            info('start v3.0.3');
-            check(r);
-            if(active!==r)return o.render();
-            lights.hold('turn-probe',true).then(()=>{
-                if(!valid(r) || lights._running || lights._search)return finish(r,'Канал занят');
-                r.begin=now();r.ready=true;
-                watch(r,'de.bmw.infotainment.vehicle.Vehicle2','statusTrailer','statusSynchronizationHazardWarningClockTrailer','trailer');
-                watch(r,'de.bmw.body.Light','LampExterior2','controlPhaseFunctionSpecialFlashing','phase');
-                for(const iface of ['de.bmw.infotainment.misc.MDrive','de.bmw.infotainment.controlelements.MyCarButton'])
-                    watch(r,iface,'operationModeButtons','operationHazardSwitchButton','button');
-                return read(r);
-            }).catch(()=>finish(r,'Не удалось запустить замер'));
+            begin(null);
             return o.render();
         },
         state(){
             seen=now();
-            const r=active, s=stage(r && r.ready?elapsed(r):0);
-            return {running:!!r,title:r && !r.ready?'Подготовка':s.title,seconds:Math.max(0,s.seconds),step:s.i+1,
+            const r=active, s=r && r.ready?segment(r,elapsed(r)):stage(0);
+            return {running:!!r,auto:!!(r && r.auto),title:r && !r.ready?'Подготовка':s.title,seconds:Math.max(0,s.seconds),step:s.i+1,
                 counts,error:error||(!r && !done && (reason() || (lights.held || busy?'Канал занят':'')))||'',
                 done,candidates,ready:!r && !busy && !lights.held && !reason()};
         }

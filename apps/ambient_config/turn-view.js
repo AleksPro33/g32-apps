@@ -151,17 +151,20 @@ function probeScreen(cv,probe){
     Studio.backdrop(cv,{accent,split:1000});
     Studio.blade(cv,40,80,26,accent,4);
     cv.text('ЗАМЕР ФАР',62,102,24,text,label);
-    const status=s.running?'ШАГ '+s.step+' ИЗ 7':s.done?'ЗАМЕР ЗАВЕРШЁН':s.error?'УСЛОВИЯ ЗАМЕРА':'ПОДГОТОВКА';
+    const status=s.auto?'АВТОЗАМЕР':s.running?'ШАГ '+s.step+' ИЗ 7':s.done?'ЗАМЕР ЗАВЕРШЁН':s.error?'УСЛОВИЯ ЗАМЕРА':'ПОДГОТОВКА';
     cv.text(status,950,101,17,accent,right);
     const title=s.running?s.title:s.error?'Выключите поворотники и аварийку':
         s.done?'Возможных каналов найдено  '+s.candidates:s.ready?'Можно начинать замер':'Остановитесь и выберите P';
     Studio.fitLabel(cv,title,60,182,s.running?718:890,42,text,label);
     if(s.running)cv.text(Math.ceil(s.seconds)+' с',950,182,45,ice,right);
-    const hint=s.running?'Следуйте подсказкам до конца замера':
+    const hint=s.auto?'Идёт запись в фоне. Можно закрыть экран.':s.running?'Следуйте подсказкам до конца замера':
         s.done?'Для подтверждения ритма нужно сверить запись со вспышками BMW':
         'Выключите поворотники и аварийку. Следуйте подсказкам 70 секунд.';
     Studio.fitLabel(cv,s.error||hint,60,228,890,23,s.error?amber:muted,label);
-    stages.forEach((name,i)=>{
+    if(s.auto){
+        Studio.fitLabel(cv,'Левый и правый по 15 с, затем аварийка на 20 с.',60,285,885,23,text,label);
+        Studio.fitLabel(cv,'После выключения поворотника запись продолжается до 35 с.',60,325,885,20,ice,label);
+    }else stages.forEach((name,i)=>{
         const x=60+i*129, selected=s.running && s.step===i+1;
         const completed=s.done || (s.running && s.step>i+1);
         cv.roundRect(x,280,116,selected?7:4,2,selected?ice:completed?Studio.emerald:'#263f58');
@@ -180,10 +183,10 @@ function probeScreen(cv,probe){
         cv.text(String(count),1540,y,24,count?text:dim,right);
     });
     Studio.fitLabel(cv,s.running?'Оставайтесь в P до конца замера':
-        s.ready?'Готово к замеру':'Для старта нужны стоянка и подтверждение P',60,482,890,19,
+        s.ready?'В P замер начнётся сам при фиксации поворотника':'Для старта нужны стоянка и подтверждение P',60,482,890,19,
         s.running||s.ready?muted:amber,label);
     if(s.running)Studio.rotary(cv,'probe-stop',1040,448,278,48,'Остановить',()=>probe.stop(),true,amber);
-    else Studio.rotary(cv,'probe-start',1040,448,278,48,s.done?'Повторить':'Начать замер',
+    else Studio.rotary(cv,'probe-start',1040,448,278,48,s.done?'Повторить вручную':'Ручной замер',
         s.ready?()=>probe.start():null,s.ready,ice);
     Studio.rotary(cv,'probe-back',1332,448,216,48,'Назад',()=>probe.close(),false,ice);
 }

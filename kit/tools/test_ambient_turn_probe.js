@@ -1,8 +1,9 @@
 'use strict';
 const assert=require('assert');
 const {probe,stage,stationary,decode}=require('../../apps/ambient_config/turn-probe');
+const {TurnSync}=require('../../apps/ambient_config/turn-sync');
 const spec=require('../../apps/ambient_config/app.json').signals;
-function bench(){
+function bench(auto){
     let t=0,next=0;
     const queue=new Map(), lines=[], listeners={}, holds=new Set();
     const clock={now:()=>t,set(fn,delay){queue.set(++next,{fn,at:t+delay});return next;},clear:id=>queue.delete(id)};
@@ -24,7 +25,7 @@ function bench(){
         assert([64,67,68].includes(ecu));
         assert(opts.current());
         assert(!accept([98,1,1]));
-        const side=stage(t).tag, lit=Math.floor(t/320)%2;
+        const side=auto?(flags.hazards?'both':sync.side):stage(t).tag, lit=Math.floor(t/320)%2;
         const l=side==='left'||side==='both'?lit:0,r=side==='right'||side==='both'?lit:0;
         const payload=ecu===64?[99,l,r]:[ecu===67?l:r].concat(Array(23).fill(0));
         const response=flags.fail?null:[98].concat(cmd,payload);
@@ -32,8 +33,13 @@ function bench(){
         flags.current=opts.current;
         return new Promise(resolve=>clock.set(()=>{flags.pending--;resolve(response);},180));
     }};
-    const p=probe({clock,signals,diag,lights,parking,log:{info:x=>lines.push(x)},allowed:()=>flags.allowed,
-        side:()=>flags.wrong?'left':stage(t).tag,render:()=>{}});
+    const log={info:x=>lines.push(x),warn:x=>lines.push(x)};
+    const sync=new TurnSync({log,lights,settings:{get:k=>k==='turnGlow'||k==='hazardRed',set:()=>{}},
+        turn(side,phase){this._turn=side;this._turnPhase=phase;}},clock);
+    const p=probe({clock,signals,diag,lights,parking,log,allowed:()=>flags.allowed,enabled:()=>!flags.disabled,
+        gesture:()=>sync.gesture,side:()=>auto?sync.side:flags.wrong?'left':stage(t).tag,
+        render:()=>{assert(!auto,'automatic start needs no foreground render');}});
+    if(auto){sync.onMeasure=p.trigger;p.arm();p.arm();}
     async function flush(){for(let i=0;i<10;i++)await Promise.resolve();}
     async function advance(end,hide){
         await flush();
@@ -45,7 +51,7 @@ function bench(){
             queue.delete(item[0]);item[1].fn();await flush();
         }
     }
-    return {p,flags,lines,lights,listeners,advance,queue};
+    return {p,flags,lines,lights,listeners,advance,queue,sync,lever:code=>sync.stalk({operationColumnStalks:code},0)};
 }
 (async()=>{
     assert(!stationary({now:()=>5000,freshZero:()=>true,selectors:{s:{at:0,park:true}}}));
@@ -85,4 +91,47 @@ function bench(){
         console.log(mode,JSON.stringify(s.counts),s.candidates,b.flags.requests);
     }
     console.log('70 s recording, filters, cancellations and cleanup passed');
+    for(const bad of ['zero','p','allowed','disabled']){
+        const b=bench(true);b.flags[bad]=bad==='disabled';b.lever(8);await b.advance(1000,true);
+        assert.strictEqual(b.flags.requests,0);assert(!b.lights.held);
+        b.flags[bad]=bad!=='disabled';await b.advance(2500,true);
+        assert(!b.lights.held,'old event after unlock');
+        b.lever(0);b.lever(2);await b.advance(3600,true);assert(b.lights.held && b.flags.pending);
+        b.flags[bad]=bad==='disabled';assert(!b.flags.current());
+        await b.advance(4200,true);assert(!b.lights.held && !b.p.state().running);
+    }
+    const short=bench(true);
+    short.lever(4);short.lever(0);await short.advance(2500,true);
+    short.lever(8);await short.advance(2800,true);short.lever(0);
+    await short.advance(4200,true);assert.strictEqual(short.flags.requests,0);
+    const b=bench(true);
+    b.lever(4);await b.advance(150,true);b.lever(8);
+    await b.advance(5000,true);assert(b.lights.held);
+    b.p.leave();await b.advance(15000,true);assert(b.lights.held);
+    b.lever(0);await b.advance(17000,true);b.lever(1);b.lever(2);
+    await b.advance(32000,true);b.lever(0);
+    await b.advance(34000,true);b.flags.hazards=true; // no button or direction notification
+    await b.advance(54000,true);b.flags.hazards=false;
+    await b.advance(68000,true);
+    const state=b.p.state();
+    assert(!b.lights.held && state.done && !state.running && state.candidates===4);
+    assert.strictEqual(b.lines.filter(l=>l.includes('"hazard":"paired"')).length,2);
+    assert.strictEqual(b.lines.filter(l=>l.includes('turn-probe: start')).length,1);
+    assert.strictEqual(b.flags.closed,2);
+    assert(!b.queue.size);
+    console.log('auto without UI, paired BDC in neutral, FLM channels:',state.candidates);
+    const single=bench(true);await single.advance(10,true);
+    const button=single.listeners['de.bmw.infotainment.misc.MDrive'];
+    button({operationHazardSwitchButton:1});assert(!single.lights.held);
+    button({operationHazardSwitchButton:'TASTER_GEDRUECKT'});button({operationHazardSwitchButton:2});
+    await single.advance(2000,true);
+    assert(single.lights.held && !single.sync.side && single.p.state().counts.button===1);
+    await single.advance(35500,true);assert(!single.lights.held && single.p.state().done);
+    const manual=bench(true);
+    manual.sync.direction({activeFunctionIndicateDirection:15},1);await manual.advance(800,true);
+    assert(!manual.lights.held);
+    manual.sync.direction({activeFunctionIndicateDirection:6},1);await manual.advance(2400,true);
+    assert(manual.lights.held);await manual.advance(91100,true);
+    assert(!manual.lights.held && !manual.p.state().running && !manual.queue.size);
+    console.log('auto gates, tap, background, timeout, passive button and explicit hazards passed');
 })().catch(e=>{console.error(e.stack);process.exitCode=1;});

@@ -220,6 +220,7 @@ class TurnSync {
         }
         if(signal.latched)this.latched=true;
         this.refresh();
+        if(signal.latched && this.side===signal.side && this.onMeasure)this.onMeasure(signal.side,this.gesture);
     }
 
     // Observe the input before any early return. A diagnostic failure cannot
@@ -321,6 +322,10 @@ class TurnSync {
         this.keys[field] = key;
         this.lastDirection = now;
         this.refresh();
+        if(!read && this.side===side && this.onMeasure &&
+            (side==='both' ? manual(v[selected]) || (selected===CONTROL_KEY && (v[selected]===8 || v[selected]==='BEIDSEITIGES_BLINKEN_EIN')) :
+                [7,8,'DAUERBLINKEN_LINKS','DAUERBLINKEN_RECHTS'].includes(v[ACTIVE])))
+            this.onMeasure(side,this.gesture);
     }
 
     lamp(v, source, read) {

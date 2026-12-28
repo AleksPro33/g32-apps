@@ -51,6 +51,13 @@ for(let step=1;step<=7;step++){
     assert(current.text.includes('ШАГ '+step+' ИЗ 7') && current.text.includes('18 с'));
     assert(current.buttons['probe-stop'] && !current.buttons['probe-start']);
 }
+state.auto=true;state.step=12;state.seconds=90;state.title='Рычаг в нейтрали';
+for(const surface of [Canvas,Recorder]){
+    const auto=frame(true,surface);
+    assert(auto.text.includes('АВТОЗАМЕР') && auto.text.includes('35 с') && !auto.text.includes('ИЗ 7'));
+    assert(auto.buttons['probe-stop'] && auto.buttons['probe-back']);
+}
+state.auto=false;
 frame(true,Recorder).buttons['probe-stop']();
 state.error='Нет подтверждения неподвижности автомобиля';
 assert(frame(true,Recorder).text.includes(state.error));
