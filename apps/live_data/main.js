@@ -1545,8 +1545,44 @@ mgu.run({
         })();
 
         /* ---------- Scan units ---------- */
-        async function scanUnits() {
+        const scanDelays = [1500, 3000, 6000];
+        let autoTimer = null, attempts = 0, scanEpoch = 0;
+        function resetAuto() {
+            if (autoTimer !== null) clearTimeout(autoTimer);
+            autoTimer = null;
+            attempts = 0;
+            scanEpoch++;
+        }
+        function maybeAuto() {
+            if (busy || sweep || autoTimer !== null || units.length || attempts >= scanDelays.length ||
+                !settings.get('autoScan') || !ui.isVisible('MAIN')) return;
+            // TASU can become available after the queue timeout on a cold start.
+            // Wait locally for up to 12 seconds without taking a queue ticket.
+            let checksLeft = 24;
+            autoTimer = setTimeout(function whenReady() {
+                autoTimer = null;
+                if (busy || sweep || units.length || !settings.get('autoScan') || !ui.isVisible('MAIN')) return;
+                if (!useDemo() && !link.available) {
+                    if (checksLeft-- > 0) autoTimer = setTimeout(whenReady, 500);
+                    else { log.warn('auto scan: TASU unavailable'); changed(); }
+                    return;
+                }
+                attempts++;
+                log.info('auto scan ' + attempts + '/' + scanDelays.length);
+                runScan(true);
+            }, scanDelays[attempts]);
+            changed();
+        }
+        function scanUnits() {
             if (busy) return;
+            resetAuto();
+            return runScan(false);
+        }
+        async function runScan(auto) {
+            if (busy) return;
+            const epoch = scanEpoch;
+            const currentScan = () => epoch === scanEpoch && ui.isVisible('MAIN');
+            let retry = false;
             busy = true; phase = 'scanning'; msg = 'Asking every control unit...';
             dashDiag.reset();
             if (sweep) endSweep('stopped');
@@ -1559,11 +1595,11 @@ mgu.run({
                     for (const [a, idx] of DEMO.UNITS) { await sleep(120); found.set(a, idx); msg = 'Asking every control unit... ' + found.size; changed(); }
                 } else {
                     found = (await link.discover()) || new Map();
-                    if (!found.size) {
+                    if (!found.size && !auto && currentScan()) {
                         // nothing to the request to all units: ask the addresses a car has, one by one
                         log.info('22 F1 50 to all units: no answer - asking each address');
                         const addrs = Object.keys(ECU).map(Number);
-                        for (let i = 0; i < addrs.length && ui.isVisible('MAIN'); i++) {
+                        for (let i = 0; i < addrs.length && currentScan(); i++) {
                             msg = 'Asking control unit ' + (i + 1) + ' of ' + addrs.length + '...'; changed();
                             const r = await link.read(addrs[i], 0xF150, 1200);
                             if (r) found.set(addrs[i], r[0] === 0x62 && r.length >= 6 ? hex(((r[3] << 16) | (r[4] << 8) | r[5]) >>> 0, 6) : '');
@@ -1571,7 +1607,13 @@ mgu.run({
                         link.wake();
                     }
                 }
-                if (demo !== useDemo()) throw new Error('Режим изменён. Повторите опрос.');
+                if (!currentScan() || demo !== useDemo()) return;
+                if (auto && !found.size) {
+                    retry = true;
+                    phase = 'error'; msg = 'Блоки не ответили';
+                    log.warn('auto scan: no units');
+                    return;
+                }
                 units = Array.from(found.keys()).sort((a, b) => a - b).map((a) => makeUnit(a, found.get(a), demo));
                 soloDme = null;
                 demoUnits = demo;
@@ -1580,11 +1622,16 @@ mgu.run({
                 msg = units.length ? units.length + ' ' + plural(units.length, 'control units answered', 'control units answered') : 'No control unit answered - ignition on?';
                 phase = 'done';
             } catch (e) {
+                if (!currentScan()) return;
+                retry = auto && /^G32_QUEUE_(TIMEOUT|BUSY|OFFLINE|REVOKED|EAGAIN|ECONNREFUSED|ENOENT)$/.test(e && e.message);
                 log.warn('scan units: ' + e);
                 phase = 'error'; msg = 'Scan failed: ' + e.message;
+            } finally {
+                busy = false; cursor = 0;
+                if (epoch !== scanEpoch) { phase = units.length ? 'done' : 'idle'; msg = ''; }
+                if (retry || epoch !== scanEpoch) maybeAuto();
+                relayout(); buttons();
             }
-            busy = false; cursor = 0;
-            relayout(); buttons();
         }
 
         /* ---------- the knob, where the kit doesn't run the screen (Browse) ---------- */
@@ -1722,12 +1769,14 @@ mgu.run({
             const rightTop = busy ? (msg || 'ОПРОС БЛОКОВ...')
                 : browsing ? 'ШАЙБА: ВЫБОР · НАЖАТИЕ: ОТКРЫТЬ'
                 : list.length ? 'ОБНАРУЖЕНО ЭБУ · ' + list.length + ' · СТР. ' + ((pg ? pg.p : 0) + 1) + '/' + (pg ? pg.n : 1)
-                : 'НАЖМИТЕ «СКАНИРОВАТЬ БЛОКИ»';
+                : autoTimer !== null ? 'АВТОМАТИЧЕСКИЙ ОПРОС' : 'НАЖМИТЕ «СКАНИРОВАТЬ БЛОКИ»';
             cv.text(fit(cv, rightTop, 13, 520, { font: 'bold' }), 1554, 78, 13, phase === 'error' ? K.C.ruby : K.C.muted, { align: 'right', font: 'bold', spacing: 0.6, literal: true });
 
             if (!list.length) {
                 const mid = 264 + Math.round(extra * 0.4);
-                cv.text(busy ? 'Сканирование блоков...' : 'Отсканируйте блоки автомобиля (зажигание включено)', 800, mid, 26, K.C.dim, { align: 'center', literal: true });
+                const hint = autoTimer !== null ? (attempts ? 'Повторный опрос · попытка ' + (attempts + 1) + ' из ' + scanDelays.length : 'Ожидание автоматического опроса')
+                    : 'Отсканируйте блоки автомобиля (зажигание включено)';
+                cv.text(busy ? 'Сканирование блоков...' : hint, 800, mid, 26, K.C.dim, { align: 'center', literal: true });
                 cv.text('Только чтение: идентификация и живые значения, ничего не изменяется.', 800, mid + 38, 18, K.C.muted, { align: 'center', literal: true });
                 K.btn(cv, t, 680, mid + 66, 240, 40, busy ? 'Scanning...' : 'Scan units', scanUnits, { key: 'scan', busy, primary: true, size: 17 });
                 K.fiberStrip(cv, extra);
@@ -2154,22 +2203,17 @@ mgu.run({
         }
 
         var loop = ctx.loop('MAIN', 4, () => render(false));
-        let scannedOnOpen = false;
-        const maybeAuto = () => {
-            if (scannedOnOpen || !settings.get('autoScan')) return;
-            scannedOnOpen = true;
-            setTimeout(scanUnits, 1500);        // give the diagnostic link's availability a moment
-        };
         const redraw = () => { changed(); setTimeout(changed, 600); };
         ui.onVisible((name, on) => {
             if (name !== 'MAIN') return;
-            if (on) { maybeAuto(); redraw(); buttons(); } else { history.save(true); if (tc.ver !== tcSaved) saveTrips(); link.cancel(); browse(false); syncReaders(); }
+            if (on) { maybeAuto(); redraw(); buttons(); } else { resetAuto(); history.save(true); if (tc.ver !== tcSaved) saveTrips(); link.cancel(); browse(false); syncReaders(); }
         });
         if (ui.onFocus) ui.onFocus((name, on) => { if (name === 'MAIN' && on) redraw(); });
         if (ui.isVisible('MAIN')) maybeAuto();
         settings.onChange((key) => {
             if (key === 'currency') { tc.setCurrency(currency()); saveTrips(); }
             if (key === 'demo') {
+                resetAuto();
                 link.cancel();
                 dashDiag.reset();
                 if (sweep) endSweep('stopped');
@@ -2177,6 +2221,8 @@ mgu.run({
                 ranges.clear(); peaks.clear(); traces.clear();
                 phase = 'idle'; msg = ''; page = 0;
             }
+            if (key === 'autoScan') resetAuto();
+            if (key === 'autoScan' || key === 'demo') maybeAuto();
             // the ranges, peaks and traces so far are in the unit shown before
             if (UNITS.KEYS.indexOf(key) >= 0) { ranges.clear(); peaks.clear(); traces.clear(); }
             if (key === 'hunter' || key === 'advanced' || key === 'demo' || key === 'trips') { pagesCache = null; syncReaders(); }
