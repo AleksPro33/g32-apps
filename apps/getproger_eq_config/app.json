@@ -2,11 +2,20 @@
   "id": "getproger_eq_config",
   "title": "Звук",
   "description": "Cockpit v2.0. Пять профилей BMW, тембр, салон и диагностика. M1–M3 запоминают настройки вместе с доступным профилем BMW.",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "vendor": "GetProger",
   "loggingId": "EQCF",
   "iconGlyph": "EQ",
   "signals": {
+    "de.bmw.infrastructure.VehicleInformation": {
+      "_optional": "Положение селектора",
+      "statusGearboxDrive": "rs",
+      "DataPowerTrain2": "rs"
+    },
+    "de.bmw.infotainment.vehicle.Vehicle2": {
+      "_optional": "Скорость автомобиля",
+      "statusCarSpeed2": "rs"
+    },
     "org.genivi.am.commandinterface.CommandControl": {
       "_instances": "1",
       "_optional": "Audio manager unavailable",
