@@ -17,6 +17,29 @@ function inspect(index) {
 const same=(a,b)=>!!a && !!b && a.id===b.id && a.guard!==null && a.guard===b.guard;
 const pair=p=>p&&valid(p.from)&&valid(p.to)&&p.from!==p.to;
 
+function primary(rows) {
+    if(!Array.isArray(rows))throw Error('missing');
+    const points=rows.map(p=>({kind:'sink',entity:1,key:p.type,value:p.value}));
+    const index=C.index(points), state=inspect(index);
+    if(!state || !state.guard)throw Error('missing');
+    return {points,index,state,scopes:['sink:1'],errors:[],primaryOnly:true};
+}
+async function snapshot(audio) {
+    const reply=await audio.call(audio.command,'getListMainSinkSoundProperties',{sinkID:1});
+    return primary(reply.listSoundProperties);
+}
+
+// Check the profile on the same reply as every read/check/rollback of a
+// control. Legacy bindings on a different output need a separate check.
+function guard(audio,profile) {
+    if(!valid(profile))throw Error('missing');
+    return async rows=>{
+        const shot=rows ? primary(rows) : await snapshot(audio);
+        if(shot.state.id!==profile)throw Error('external');
+        return shot.index;
+    };
+}
+
 class History {
     constructor(dir) {
         this.file=path.join(dir,'bmw-profile-v1.json');
@@ -49,13 +72,9 @@ async function change(audio,history,base,target,allowed) {
     const before=history.last;
     const read=async()=>{
         if(!allowed())throw Error('interrupted');
-        const reply=await audio.call(audio.command,'getListMainSinkSoundProperties',{sinkID:1});
+        const shot=await snapshot(audio);
         if(!allowed())throw Error('interrupted');
-        const rows=reply.listSoundProperties;
-        if(!Array.isArray(rows))throw Error('missing');
-        const state=inspect(C.index(rows.map(p=>({kind:'sink',entity:1,key:p.type,value:p.value}))));
-        if(!state || !state.guard)throw Error('missing');
-        return state;
+        return shot.state;
     };
     const write=value=>{
         if(!valid(value)||!allowed())throw Error('interrupted');
@@ -78,8 +97,8 @@ async function change(audio,history,base,target,allowed) {
         sent=true;
         await write(target);
         // Wait for propagation. A third value indicates a competing native edit.
-        for(let i=0;i<3;i++){
-            if(i)await new Promise(resolve=>setTimeout(resolve,180));
+        for(const delay of [0,30,60,90,180]){
+            if(delay)await new Promise(resolve=>setTimeout(resolve,delay));
             const live=await read();
             if(same(live,expected)){
                 await new Promise(resolve=>setTimeout(resolve,180));
@@ -119,4 +138,4 @@ async function change(audio,history,base,target,allowed) {
         throw e;
     } finally { audio.writing=false; }
 }
-module.exports={names,valid,inspect,same,History,change};
+module.exports={names,valid,inspect,same,History,change,guard,snapshot};

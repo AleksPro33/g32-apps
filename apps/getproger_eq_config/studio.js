@@ -1,5 +1,6 @@
 'use strict';
 const M = require('./profile-model');
+const BMW = require('./bmw');
 const fs = require('fs'), path = require('path');
 
 // Relative UI steps, not decibels. Bass, seven EQ bands, treble.
@@ -88,23 +89,41 @@ class Memory {
         this.file=path.join(dir,toneOnly ? 'tone-before-v1.json' : partial ? 'studio-12-v1.json' : 'studio-v1.json');
         this.valid = toneOnly ? validTone : partial ? v => !!v && quickMode(v)==='tone' : full;
         this.keys = toneOnly ? /^before$/ : /^([123]|before)$/;
+        this.partial=partial;
         this.slots={};
+        this.slotProfiles={};
         try {
             const data=JSON.parse(fs.readFileSync(this.file,'utf8'));
             if(!data || data.schema!==1 || !data.slots || Array.isArray(data.slots) ||
                 typeof data.slots!=='object' || Object.keys(data.slots).some(k=>!this.keys.test(k)||!this.valid(data.slots[k])))
                 throw Error('Invalid Studio memory');
+            // Version 1 slots remain pure sets of controls. Only a separate, valid
+            // entry in the same atomic record authorizes a write to property 37.
+            if (data.slotProfiles!==undefined) {
+                const profiles=data.slotProfiles;
+                if (!partial || !profiles || typeof profiles!=='object' || Array.isArray(profiles) ||
+                    Object.keys(profiles).some(k=>!this.keys.test(k)||!data.slots[k]||!BMW.valid(profiles[k])))
+                    throw Error('Invalid BMW profile in Studio memory');
+                this.slotProfiles=profiles;
+            }
             this.slots=data.slots;
         } catch(e) { if(e.code!=='ENOENT')throw e; }
     }
-    save(key,values) {
+    save(key,values,profile) {
         if(!this.keys.test(key)||!this.valid(values))throw Error('Incomplete Studio memory');
+        if(profile!==undefined && (!this.partial || !BMW.valid(profile)))throw Error('Invalid memory profile');
         const slots=Object.assign({},this.slots,{[key]:Object.assign({},values)});
+        const slotProfiles=Object.assign({},this.slotProfiles);
+        if(profile===undefined)delete slotProfiles[key];
+        else slotProfiles[key]=profile;
+        const record={schema:1,slots};
+        if(Object.keys(slotProfiles).length)record.slotProfiles=slotProfiles;
         const temp=this.file+'.tmp', fd=fs.openSync(temp,'w',0o600);
-        try {fs.writeFileSync(fd,JSON.stringify({schema:1,slots}));fs.fsyncSync(fd);}
+        try {fs.writeFileSync(fd,JSON.stringify(record));fs.fsyncSync(fd);}
         finally {fs.closeSync(fd);}
         fs.renameSync(temp,this.file);
         this.slots=slots;
+        this.slotProfiles=slotProfiles;
     }
 }
 module.exports={genres,tones,colors,scenes,seats,hk,keys,matches,available,full,quickMode,toneValues,Memory};

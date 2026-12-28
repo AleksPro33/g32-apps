@@ -1,16 +1,16 @@
 <!doctype html>
 <html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Звук G32 · Прослушивание</title>
+<title>Звук G32 · Cockpit v2.0</title>
 <link rel="icon" href="data:image/png;base64,ICON_DATA">
 <style>
 *{box-sizing:border-box}
-html{background:#08090b;color-scheme:dark;min-height:100%}
-body{margin:0 auto;width:min(94vw,1600px);background:#08090b;color:#f5f2ee;font:16px/1.5 system-ui,sans-serif}
+html{background:#03060d;color-scheme:dark;min-height:100%}
+body{margin:0 auto;width:min(94vw,1600px);background:#03060d;color:#f5f2ee;font:16px/1.5 system-ui,sans-serif}
 header,section,.player{display:flex;align-items:center;gap:15px;flex-wrap:wrap}
 header{margin:3.2vh 0 2.8vh}header img{width:62px;height:62px}h1{font-size:clamp(23px,2vw,34px);font-weight:550;letter-spacing:-.03em;margin:0}
-h1 span{color:#e6be8a;font-weight:350}small{margin-left:auto;color:#b9b7b3;letter-spacing:.13em;font-size:12px}
-small:before{content:"";display:inline-block;width:7px;height:7px;border-radius:100%;margin-right:11px;background:#e6be8a}
-canvas{display:block;width:100%;touch-action:none;cursor:pointer;border-radius:12px;box-shadow:0 0 0 1px #343437,0 16px 38px #0006}
+h1 span{color:#dec08a;font-weight:350}small{margin-left:auto;color:#b9b7b3;letter-spacing:.13em;font-size:12px}
+small:before{content:"";display:inline-block;width:7px;height:7px;border-radius:100%;margin-right:11px;background:#dec08a}
+canvas{display:block;width:100%;touch-action:none;cursor:pointer;border-radius:2px;box-shadow:0 0 0 1px #343437,0 16px 38px #0006}
 section{margin:26px 0 17px}.player{margin:12px 0}audio{height:39px;min-width:230px;flex:1}
 button,label{font:500 16px system-ui;cursor:pointer;background:#191b20;border:1px solid #3c4047;border-radius:8px;padding:13px 22px;color:#fff}
 button:hover,label:hover,button:focus-visible,label:focus-within{border-color:#e4bd8d}button[aria-pressed=true],#beat{background:linear-gradient(#ffe4b9,#dfb57f);color:#17120e}
@@ -21,15 +21,15 @@ p{color:#a7a9ad;margin:8px 0;font-size:15px}strong{font-weight:500;color:#e3dfd8
 details{border-top:1px solid #2a2b2e;padding:15px 0 20px;margin-top:20px}summary{cursor:pointer;color:#d8b789}
 @media(max-width:850px){section{gap:7px}button,label{padding:9px 13px;font-size:14px}small{font-size:10px}output{margin-left:0}header img{width:45px;height:45px}}
 </style>
-<header><img alt="" src="data:image/png;base64,ICON_DATA"><h1>Звук <span>G32</span></h1><small>СТЕНД &nbsp; / &nbsp; БЕЗ СВЯЗИ С АВТОМОБИЛЕМ</small></header>
+<header><img alt="" src="data:image/png;base64,ICON_DATA"><h1>Звук <span>G32 · Cockpit v2.0</span></h1><small>СТЕНД &nbsp; / &nbsp; БЕЗ СВЯЗИ С АВТОМОБИЛЕМ</small></header>
 <canvas id="screen" width="1600" height="520" aria-label="Стенд экрана iDrive"></canvas>
 <section><button id="beat">Слушать демо</button><label>Открыть свой трек<input type="file" id="track" accept="audio/*" hidden></label>
 <button id="ab" aria-pressed="false">Сравнить с оригиналом</button><output id="file">Инструментальная петля · 100 BPM</output></section>
 <div class="player" id="controls" hidden style="display:none"><audio controls loop id="music"></audio></div>
-<p><strong>Сравните Premium Sound, Club Bass и Studio Hi-Fi.</strong> При доступном переключателе Surround профили меняют тембр и сцену. Если недоступен только переключатель объёма, меняются девять регуляторов тембра. Ползунки меняют звук при отпускании. Кнопка «Вернуть» отменяет последнее изменение.</p>
-<details><summary>Как сравнивать настройки</summary>
-<p>«Только объём» сохраняет эквалайзер. «Объём + EQ» заменяет тембр при следующем выборе площадки. Голубая точка показывает прежнее значение, золотая — выбранное. Память M1–M3 действует до перезагрузки страницы.</p>
-<p>Браузер приближённо воспроизводит тембр, баланс и отражения. Передний и задний ряды показаны только на карте. Акустика машины и Logic 7 не моделируются. Музыка остаётся на устройстве.</p></details>
+<p><strong>Проверка памяти.</strong> Выберите профиль BMW, настройте тембр и нажмите «Память M1–M3» → «Сохранить». Измените звук и нажмите «Включить» в сохранённой строке. «Вернуть» отменит последнее изменение.</p>
+<details><summary>Как устроен стенд</summary>
+<p>Кнопки работают с имитатором автомобиля. Память действует до перезагрузки страницы. При замене занятой ячейки подтвердите действие за 5 секунд.</p>
+<p>При прослушивании браузер приближённо передаёт тембр и баланс. Пространственное звучание штатных профилей BMW и фейдер можно оценить только в салоне. Выбранный файл остаётся на устройстве.</p></details>
 <script>
 'use strict';
 const byId=id=>document.getElementById(id);
@@ -56,16 +56,6 @@ cache['./pictures']={prepare:()=>true,paint:(r,id,x,y,w,h)=>{
     ctx.drawImage(bitmaps.get(id),x,y,w,h);
 }};
 /* APP */
-cache['./kit/gauges']={frame(r,t,tabs,sel){
-    const w=198;
-    tabs.forEach((v,i)=>{
-        r.fillRect(0+i*w,0,w,40,i===sel?'#30271e':'#17191c');
-        if(i===sel)r.fillRect(41+i*w,37,w-82,3,'#efc58d');
-        r.text(v,i*w+w/2,27,22,i===sel?'#ffdead':'#babdc2',{align:'center'});
-        r.targets.push({key:'tab'+i,x:i*w,y:0,w:w,h:39,run:()=>tab(i)});
-    });
-    r.text('G32    /    0.1.13',1560,26,18,'#d7b688',{align:'right'});
-}};
 const original=req('./view').draw;
 req('./view').draw=(r,t,s,a)=>{
     mix=Object.assign({},s.ticks,s.draft);soundUpdate();original(r,t,s,a);
@@ -79,13 +69,18 @@ function surface(){return {
     strokeRoundRect(x,y,w,h,r,l,c){shape(x,y,w,h,r);ctx.lineWidth=l;ctx.strokeStyle=c;ctx.stroke();},
     gradientRect(x,y,w,h,s){this.fillRect(x,y,w,h,grad(y,h,s));},
     card(x,y,w,h,r,s){this.roundRect(x,y,w,h,r,grad(y,h,s));},
-    text(str,x,y,size,c,opt){ctx.font='500 '+size*.90+'px Arial';ctx.textAlign=opt.align;ctx.fillStyle=c;ctx.fillText(String(str).replace('В BMW','Было').replace('Показания BMW','На стенде').replace('в BMW','на стенде').replace(/BMW/g,'Стенд'),x,y);},
+    text(str,x,y,size,c,opt){
+        ctx.font='500 '+size*.89+'px Arial';
+        ctx.textAlign=opt.align;ctx.fillStyle=c;
+        ctx.fillText(String(str),x,y);
+        return ctx.measureText(String(str)).width;
+    },
     polyline(p,w,c){ctx.beginPath();for(const [x,y] of p)ctx.lineTo(x,y);ctx.lineWidth=w;ctx.strokeStyle=c;ctx.stroke();},
     line(a,b,x,y,w,c){this.polyline([[a,b],[x,y]],w,c);},
     circle(x,y,r,c){ctx.fillStyle=c;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();},
     arc(x,y,a,b,start,end,c){ctx.beginPath();ctx.arc(x,y,(a+b)/2,(start-90)*Math.PI/180,(end-90)*Math.PI/180);ctx.lineWidth=b-a;ctx.strokeStyle=c;ctx.stroke();}
 };}
-const level={2:0,3:0,4:0,5:0,6:0,7:0,8:0,9:0,10:0,11:0,12:0,14:0,15:0};
+const level={2:0,3:0,4:0,5:0,6:0,7:0,8:0,9:0,10:0,11:0,12:0,37:1,15:0};
 const signals={
     async proxy(iface){if(iface.includes('CarSpecific'))throw Error('Stand');return {};},async on(){},
     async call(p,key,arg){

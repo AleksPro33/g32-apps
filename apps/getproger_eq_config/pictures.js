@@ -3,7 +3,7 @@
 // Keep the original frame for software playback, including reconnects and saved sheets.
 const record=require('./kit/record');
 const zlib=require('zlib');
-const artwork=require('./art-data');
+const artwork=require('./art-data').concat(require('./cockpit-art'));
 const clients=new WeakSet();
 const first=201;
 function paint(r,index,x,y,w,h) {

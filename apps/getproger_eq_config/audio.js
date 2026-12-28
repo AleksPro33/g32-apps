@@ -121,28 +121,67 @@ class Audio {
         return b.kind === 'system' ? this.call(this.command, 'setSystemProperty', { property: { type: b.key, value } })
             : this.call(this.command, 'setMainSinkSoundProperty', { sinkID: b.entity, soundProperty: { type: b.key, value } });
     }
-    async readBinding(b) {
+    async readBinding(b, guard) {
         if (b.kind === 'car') {
             const r = await this.call(this.car[b.entity], 'getEQData', { eqKey: b.key });
             if (!C.rawValue(r.eqData)) throw new Error('Ungültiger Rücklesewert.');
+            if (guard) await guard();
             return r.eqData;
         }
         const r = b.kind === 'system' ? await this.call(this.command, 'getListSystemProperties')
             : await this.call(this.command, 'getListMainSinkSoundProperties', { sinkID: b.entity });
-        const found = array(r, b.kind === 'system' ? 'listSystemProperties' : 'listSoundProperties').filter((p) => p.type === b.key);
+        const rows = array(r, b.kind === 'system' ? 'listSystemProperties' : 'listSoundProperties');
+        if (guard) await guard(b.kind==='sink' && b.entity===1 ? rows : null);
+        const found = rows.filter((p) => p.type === b.key);
         if (found.length !== 1 || !C.rawValue(found[0].value)) throw new Error('Regler nicht mehr vorhanden.');
         return found[0].value;
     }
-    async verify(b, expected) {
+    async verify(b, expected, guard) {
         let last;
         for (let i = 0; i < 3; i++) {
             if (i) await new Promise((resolve) => setTimeout(resolve, 180));
-            last = await this.readBinding(b);
+            last = await this.readBinding(b,guard);
             if (last === expected) return;
         }
         throw new Error('Rücklesen weicht ab: erwartet ' + expected + ', erhalten ' + last);
     }
-    async apply(bindings, draft, base, allowed) {
+    // On the observed BMW output one reply covers every control and the profile.
+    // Each verified reply is the preflight for the next serial write.
+    async applyPrimary(bindings, draft, base, allowed, guard, prior, originals, attempted) {
+        const want=Object.assign({},prior), fields=Object.keys(want);
+        const ids=Object.keys(draft);
+        for (const id of ids) {
+            if (prior[id]!==base[id]) throw Error('external');
+            originals[id]=prior[id];
+        }
+        const check=async changed=>{
+            for (const delay of [0,30,60,90,180]) {
+                if (delay) await new Promise(resolve=>setTimeout(resolve,delay));
+                if (!allowed()) throw Error('interrupted');
+                const index=await guard();
+                if (!allowed()) throw Error('interrupted');
+                let pending=false;
+                for (const id of fields) {
+                    const raw=index[bindings[id].id].value;
+                    if (raw===want[id]) continue;
+                    if (id!==changed || raw!==originals[id]) throw Error('external');
+                    pending=true;
+                }
+                if (!pending) return;
+            }
+            throw Error('unconfirmed');
+        };
+        await check();
+        for (const id of ids) {
+            if (want[id]===draft[id]) continue;
+            if (!allowed()) throw Error('interrupted');
+            attempted.push(id);
+            want[id]=draft[id];
+            await this.writePoint(bindings[id],draft[id]);
+            await check(id);
+        }
+    }
+    async apply(bindings, draft, base, allowed, guard, confirm, primary) {
         if (this.writing) throw new Error('Übernahme läuft bereits.');
         const ids = Object.keys(draft), seen = {};
         if (!ids.length) return { count: 0 };
@@ -154,38 +193,44 @@ class Audio {
         this.writing = true;
         const originals = {}, attempted = [];
         try {
+            if (primary) {
+                await this.applyPrimary(bindings,draft,base,allowed,guard,primary,originals,attempted);
+                await confirm();
+                return {count:attempted.length};
+            }
             // Validate every target and check external edits before the first mutation.
             for (const id of ids) {
-                const b = bindings[id], raw = await this.readBinding(b);
+                const b = bindings[id], raw = await this.readBinding(b,guard);
                 if (raw < b.low || raw > b.high || raw !== base[id]) throw new Error('Klang wurde außerhalb der App verändert. Neu lesen und erneut einstellen.');
                 originals[id] = raw;
             }
             for (const id of ids) {
-                const live = await this.readBinding(bindings[id]);
+                const live = await this.readBinding(bindings[id],guard);
                 if (live === draft[id]) continue;
                 if (live !== originals[id]) throw Error('Данные BMW изменились');
                 if (allowed && !allowed()) throw new Error('Экран закрыт или данные устарели');
                 attempted.push(id); // A timed-out write might still have reached the provider.
                 await this.writePoint(bindings[id], draft[id]);
-                await this.verify(bindings[id], draft[id]);
+                await this.verify(bindings[id], draft[id],guard);
             }
             // Recheck the entire set: a later write can modify an earlier coupled property.
-            for (const id of ids) await this.verify(bindings[id], draft[id]);
+            for (const id of ids) await this.verify(bindings[id], draft[id],guard);
+            if (confirm) await confirm();
             return { count: attempted.length };
         } catch (e) {
             const failed = [];
             for (const id of attempted.slice().reverse()) {
                 try {
-                    const live = await this.readBinding(bindings[id]);
+                    const live = await this.readBinding(bindings[id],guard);
                     if (live === originals[id]) continue;
                     if (live !== draft[id] || (allowed && !allowed())) throw Error('Возврат прерван');
                     await this.writePoint(bindings[id], originals[id]);
-                    await this.verify(bindings[id], originals[id]);
+                    await this.verify(bindings[id], originals[id],guard);
                 }
                 catch (restoreError) { failed.push(id); this.note(restoreError); }
             }
             for (const id of attempted.length ? ids : []) {
-                try { await this.verify(bindings[id], originals[id]); }
+                try { await this.verify(bindings[id], originals[id],guard); }
                 catch (restoreError) { if (failed.indexOf(id) < 0) failed.push(id); this.note(restoreError); }
             }
             const error = new Error(String(e.message || e) + (attempted.length ? failed.length ? ' Wiederherstellung unbestätigt: ' + failed.join(', ') : ' Vorherige Werte wiederhergestellt.' : ''));

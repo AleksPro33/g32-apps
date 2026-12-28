@@ -1,6 +1,11 @@
 'use strict';
-const labels = ['Studio','Profiles','Scene','Surround','Memory','Settings'];
+const labels = ['Studio','Tone','Cabin','Health'];
+const parent = {Profiles:'Tone',Scene:'Cabin',Surround:'Cabin',Memory:'Studio',Settings:'Health'};
 function entries(audioType) {
     return audioType === 'stereo' ? ['Scene','Settings'] : labels.slice();
 }
-module.exports = { labels, entries };
+function index(type,tab) {
+    const list=entries(type);
+    return list.indexOf(list.includes(tab)?tab:parent[tab]);
+}
+module.exports = { labels, entries, index, parent };

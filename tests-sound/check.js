@@ -6,7 +6,7 @@ let storageFault=false;
 const app = process.env.SOUND_STAGE || path.resolve(__dirname, '../dist/getproger_eq_config/source/javascript');
 const runtime = path.join(app, 'kit');
 const out = process.env.G32_PREVIEW;
-assert.strictEqual(require(path.join(runtime, 'app-spec.json')).version,'0.1.13');
+assert.strictEqual(require(path.join(runtime, 'app-spec.json')).version,'1.0.1');
 const files = {}, fake = {
     readFileSync(name) { if (files[name]) return files[name]; throw Object.assign(Error(), {code:'ENOENT'}); },
     openSync(name){return name;}, writeFileSync(name,data){files[name]=data;},
@@ -105,7 +105,14 @@ function knob(key){
     display._ccu({frontRotaryEncoderOperation:5,frontRotaryEncoderPushButton:1,frontRotaryEncoderDeflection:0});
 }
 const S=require(path.join(app,'studio'));
-async function tab(i){onTab(i);await draw();}
+// Existing regression scenarios are expressed in terms of the six original tools.
+async function primary(i){onTab(i);await draw();}
+async function tab(i){
+    if(!target('tab2') || i===0)return primary(i);
+    if(i===1){await primary(1);return tap('open-Profiles');}
+    if(i===2||i===3){await primary(2);return tap(i===2?'open-Scene':'open-Surround');}
+    return tap(i===4?'open-Memory':'open-Settings');
+}
 async function tap(id){await run(id);await draw();}
 (async()=>{
     impl.start(ctx);await draw();eq(has('13 из 13'),true);eq(writes.length,0);png('start');
@@ -198,26 +205,29 @@ async function tap(id){await run(id);await draw();}
             eq(has('Профиль BMW · Концертный зал'),true);
             eq(has('Прочитаны 12 настроек и профиль BMW'),true);png('bmw-volume');
         }
-        if(i===4)eq(has('12 настроек без профиля BMW'),true);
+        if(i===4)eq(has('12 настроек + профиль BMW'),true);
     }
     eq(writes.length,oldWrites);
     fail=false;await tap('refresh');eq(has('ошибки чтения'),false);eq(has('13 из 13'),true);
     eq(carConnects,callsBeforeProfile);
     png('bmw-complete');
+    await tap('tab1');png('tone');await tap('tab2');png('focus');
+    await tap('tab3');png('health');await tap('tab0');
     fail=true;await tap('refresh');
     for(const name of ['Студия','Концертный зал','Сцена','Кинотеатр','Лаундж'])eq(has(name),true);
-    eq(has('В BMW  ·  Концертный зал'),true);eq(!!target('bmw-1'),false);
+    const hasActive=name=>frame.labels.some(v=>v.str===name&&frame.labels.some(w=>w.str==='АКТИВЕН'&&w.y===v.y+8));
+    eq(hasActive('Концертный зал'),true);eq(!!target('bmw-1'),false);
     const undo=()=>frame.targets.find(t=>t.key.startsWith('bmw-undo-'));
     const artwork=Array.from(frame.images);
-    eq(artwork.length,5);
+    eq(artwork.length,2);
     const flashCount=flashes.length;
-    const toneRow=()=>frame.labels.filter(q=>['Premium Sound','Club Bass','Studio Hi-Fi','Обновить'].includes(q.str));
-    const steady=toneRow();
+    const toneRow=()=>frame.labels.filter(q=>['СЦЕНЫ','ТЕМБР','САЛОН','ДИАГНОСТИКА','ОБНОВИТЬ'].includes(q.str));
+    const steady=toneRow();eq(steady.length,5);
     function stableCards(name){
         eq(has('13 из 13'),true);
         assert.deepStrictEqual(Array.from(frame.images),artwork,'BMW artwork changed during refresh');
         eq(has('Применить'),false);eq(has('Отмена'),false);
-        eq(has('В BMW  ·  '+name),true);
+        eq(hasActive(name),true);
         assert.deepStrictEqual(toneRow(),steady,'Top row or refresh button blinked');
     }
     async function delayedRefresh(name){
@@ -266,7 +276,7 @@ async function tap(id){await run(id);await draw();}
         const select=target('bmw-'+k).run;
         delay=true;const switching=touchOnce(target('bmw-'+k),k===3);await select();await run('bmw-4');await draw();
         stableCards('Концертный зал');
-        eq(writes.length,start);eq(level[37],1);eq(has('Переключаем…'),true);
+        eq(writes.length,start);eq(level[37],1);eq(has('ОЖИДАНИЕ'),true);
         eq(!!target('hk-0'),false);eq(!!target('apply'),false);eq(!!undo(),false);
         if(k===2)png('bmw-switching');
         release();await switching;
@@ -278,7 +288,7 @@ async function tap(id){await run(id);await draw();}
             png('bmw-changed');
             const now=Date.now;
             level[37]=4;Date.now=()=>now()+6000;await draw();Date.now=now;
-            eq(has('BMW подтвердил профиль'),false);eq(has('В BMW  ·  Лаундж'),true);
+            eq(has('BMW подтвердил профиль'),false);eq(hasActive('Лаундж'),true);
             level[37]=2;impl.start(ctx);await draw();
         }
         const restore=undo().run;
@@ -298,17 +308,17 @@ async function tap(id){await run(id);await draw();}
     offline=true;await tap('refresh');
     eq(has('из 13'),false);eq(has('Нет показаний BMW'),true);
     assert.deepStrictEqual(Array.from(frame.images),artwork);
-    eq(has('Активен в BMW'),false);eq(has('BMW подтвердил'),false);
+    eq(has('АКТИВЕН'),false);eq(has('BMW подтвердил'),false);
     eq(frame.targets.some(t=>t.key.startsWith('bmw-')),false);
     offline=false;await tap('refresh');stableCards('Концертный зал');
     level[37]=5;await tap('refresh');eq(!!target('bmw-0'),false);
     eq(has('12 из 13'),true);eq(has('Нет свежих данных о профиле BMW'),true);
-    level[37]=0;await tap('refresh');eq(has('13 из 13'),true);eq(has('В BMW  ·  Студия'),true);
+    level[37]=0;await tap('refresh');eq(has('13 из 13'),true);eq(hasActive('Студия'),true);
     level[37]=0;delete level[15];await tap('refresh');eq(!!target('bmw-1'),false);
     eq(has('12 из 13'),true);eq(has('Неполные данные'),true);
     await tab(2);eq(has('Часть функций недоступна'),true);await tab(0);
     level[15]=0;delete level[37];delete level[44];await tap('refresh');
-    eq(has('12 из 13'),true);eq(has('Активен в BMW'),false);
+    eq(has('12 из 13'),true);eq(has('АКТИВЕН'),false);
     // A real switch, including the off state, takes precedence over 37.
     // A malformed switch cannot be masked by a valid profile.
     level[37]=1;level[14]=0;await tap('refresh');await tab(3);
@@ -362,6 +372,7 @@ async function tap(id){await run(id);await draw();}
     await tap('stereo');await tab(1);await tap('diagnostic');await tap('diag-back');await tap('extended');
     await tab(1);await tap('next');move('slider-bass',[484,175]);await tab(5);
     eq(!!target('diagnostic'),true);eq(writes.length,mark);
+    impl.start(ctx);await draw();await tab(1);await tap('next');
     await tab(4);eq(!!target('save-1'),true);eq(!!target('load-1'),false);
     await tap('save-1');eq(writes.length,mark);
     const partialSlots=()=>JSON.parse(files['/virtual/studio-12-v1.json']).slots;
@@ -457,7 +468,9 @@ async function tap(id){await run(id);await draw();}
     delete level[14];level[37]=0;await tap('refresh');eq(has('13 из 13'),true);
     const profileWrites=writes.length;
     await tab(4);await tap('save-3');eq(Object.keys(partialSlots()[3]).length,12);
-    await tab(0);await tap('hk-0');await tab(4);await tap('load-3');
+    eq(JSON.parse(files['/virtual/studio-12-v1.json']).slotProfiles[3],0);
+    eq(has('Студия'),true);png('memory-bmw');
+    await primary(1);await tap('hk-0');await tab(4);await tap('load-3');
     eq(has('13 из 13'),true);eq(level[37],0);
     eq(writes.length>profileWrites,true);
     eq(writes.slice(profileWrites).some(p=>p.type===14||p.type===37),false);
@@ -505,5 +518,44 @@ async function tap(id){await run(id);await draw();}
     impl.start(ctx);await draw();eq(has('Проверьте привязки'),true);
     eq(has('12 из 13'),true);eq(!!target('bmw-1'),false);
     visible('MAIN',false);onPanic(true);await render();eq(!!target('apply'),false);
+    // Drive the four public pages through the same targets as the touchscreen.
+    carMode='ok';fail=false;offline=false;partial=false;
+    for(const k of Object.keys(files))delete files[k];
+    level={2:0,3:0,4:0,5:0,6:0,7:0,8:0,9:0,10:0,11:0,12:0,15:0,37:1};
+    impl.start(ctx);await draw();
+    eq(!!target('tab4'),false);eq(hasActive('Концертный зал'),true);
+    await tap('tab1');await tap('tone-0');
+    eq([6,7,8,9,10,11,12,2,3].map(k=>level[k]).join(','),'3,2,0,1,2,3,4,3,2');
+    eq(level[37],1);await tap('tab0');await tap('tab1');png('premium-g32');
+    await tap('open-Memory');await tap('save-1');await tap('tab0');
+    await tap('bmw-0');await tap('tab1');await tap('tone-1');eq(level[6],-2);
+    await tap('open-Memory');await tap('save-2');
+    await tap('tab0');await tap('bmw-4');await tap('tab1');await tap('tone-2');
+    await tap('tab2');await tap('seat-1');eq(level[4],-2);eq(level[5],-2);
+    await tap('open-Memory');await tap('save-3');await tap('load-1');
+    eq(level[37],1);eq(level[4],0);eq(level[6],3);
+    eq(has('Студия'),true);eq(has('Концертный зал'),true);eq(has('Лаундж'),true);
+    eq(has('Премиум G32'),true);eq(has('Вокал'),true);eq(has('Глубокий бас'),true);
+    png('slots');await tap('undo');eq(level[37],4);eq(level[4],-2);eq(level[6],4);
+    await tap('tab2');await tap('bmw-undo-4-1');eq(level[37],1);
+    await tap('tab1');mark=writes.length;
+    move('slider-eq100',[140,198]);await draw();eq(writes.length,mark);
+    display._touch(3,140,198);await draw();eq(level[6],10);eq(writes.length,mark+1);eq(!!target('hk-0'),true);png('step');
+    await tap('minus');eq(level[6],9);await tap('plus');eq(level[6],10);
+    await tap('undo');eq(level[6],9);await tap('tab3');await tap('diagnostic');
+    eq(has('Снимки  0 / 3'),true);await tap('diag-back');
+    eq(has('sink:1:37'),true);await tap('open-Memory');
+    delete level[37];await tap('refresh');eq(!!target('load-1'),false);eq(!!target('save-1'),false);
+    eq(has('Нужны свежие данные профиля'),true);png('slots-unavailable');
+    const beforeRestart=writes.length;
+    impl.start(ctx);await draw();eq(!!target('scene-0'),false);eq(has('Нет свежих данных о профиле BMW'),true);
+    await tap('open-Memory');eq(!!target('load-1'),false);
+    level[37]=0;await tap('refresh');eq(!!target('load-1'),true);
+    eq(writes.length,beforeRestart);
+    await tap('load-3');eq(level[37],4);eq(level[4],-2);
+    await tap('tab1');await tap('tone-0');await tap('tab3');await tap('tab1');
+    await tap('open-Profiles');eq(has('Премиум G32'),true);
+    await tap('tab2');await tap('open-Surround');eq(!!target('surround'),false);
+    await tap('tab3');eq(has('Отсутствует в списке выхода 1'),true);
     console.log('Sound G32 · '+checks+' assertions passed, 360 combinations, 1600×520, simulated controls, no transport');
 })().catch((e)=>{console.error(e);process.exitCode=1;});
