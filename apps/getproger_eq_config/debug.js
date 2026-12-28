@@ -23,7 +23,7 @@ function safeReason(code) {
 }
 function explain(code) {
     if (!safeReason(code)) return 'Причина не сохранена';
-    return code.indexOf('am:')===0?'Код аудиосистемы '+code.slice(3):labels[code];
+    return code.indexOf('am:')===0?'Аудиосистема вернула ошибку':labels[code];
 }
 function clean(shot) {
     if (!shot || !Number.isSafeInteger(shot.at) || shot.at < 0 || shot.at > 8640000000000000 ||

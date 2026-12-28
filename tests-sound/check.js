@@ -6,7 +6,7 @@ let storageFault=false;
 const app = process.env.SOUND_STAGE || path.resolve(__dirname, '../dist/getproger_eq_config/source/javascript');
 const runtime = path.join(app, 'kit');
 const out = process.env.G32_PREVIEW;
-assert.strictEqual(require(path.join(runtime, 'app-spec.json')).version,'1.0.5');
+assert.strictEqual(require(path.join(runtime, 'app-spec.json')).version,'1.0.6');
 const files = {}, fake = {
     readFileSync(name) { if (files[name]) return files[name]; throw Object.assign(Error(), {code:'ENOENT'}); },
     openSync(name){return name;}, writeFileSync(name,data){files[name]=data;},
@@ -70,6 +70,7 @@ const ctx={dataDir:'/virtual',display,log:{warn:noop},settings:{get:()=> 'hk',se
         r.text=(str,x,y,n,color,o)=>{
             const width=text(str,x,y,n,color,o), left=x-((o&&o.align)==='center'?width/2:(o&&o.align)==='right'?width:0);
             const row={str:String(str),left,right:left+width,y,color};
+            assert(!/(?:sink|car|system|am):|Код аудиосистемы|\bE_[A-Z_]+|\b688\b/.test(row.str),row.str);
             assert(left>=0&&row.right<=1600,JSON.stringify(row));
             for(const other of r.labels)if(Math.abs(y-other.y)<10)
                 assert(!(other.left<row.right&&row.left<other.right),JSON.stringify([row,other]));
@@ -186,7 +187,7 @@ async function tap(id){await run(id);await draw();}
     eq(carConnects>=missingAttempts+2,true);
     eq(has('12 из 13'),true);eq(has('Только тембр'),true);eq(has('ошибки чтения 1'),true);
     eq(!!target('scene-0'),false);png('g32-tone');
-    await tab(3);eq(has('sink:1:14 · нет в списке свойств'),true);
+    await tab(3);eq(has('Переключатель недоступен'),true);
     eq(has('Сохранённый уровень'),true);eq(!!target('surround'),false);png('g32-surround');
     // Reproduce the four profile series with no switch 14, one failing scope and unrelated 44.
     const savedTone=files['/virtual/tone-before-v1.json'];
@@ -210,6 +211,7 @@ async function tap(id){await run(id);await draw();}
     eq(writes.length,oldWrites);
     fail=false;await tap('refresh');eq(has('ошибки чтения'),false);eq(has('13 из 13'),true);
     eq(carConnects,callsBeforeProfile);
+    assert.deepStrictEqual(frame.labels.filter(v=>v.left>1300&&v.y>130).map(v=>v.str),['АКТИВЕН']);
     png('bmw-complete');
     await tap('tab1');png('tone');await tap('tab2');png('focus');
     await tap('tab3');png('health');await tap('tab0');
@@ -324,9 +326,9 @@ async function tap(id){await run(id);await draw();}
     level[37]=1;level[14]=0;await tap('refresh');await tab(3);
     eq(has('13 из 13'),true);eq(!!target('surround'),true);eq(has('Профиль BMW'),false);
     level[14]=7;await tap('refresh');eq(has('12 из 13'),true);
-    eq(!!target('surround'),false);eq(has('значение 7'),true);
+    eq(!!target('surround'),false);eq(has('Некорректное значение переключателя'),true);
     delete level[14];delete level[37];await tap('refresh');eq(has('12 из 13'),true);
-    eq(!!target('surround'),false);eq(has('нет в списке свойств'),true);
+    eq(!!target('surround'),false);eq(has('Переключатель недоступен'),true);
     eq(JSON.stringify(level),photographed);
     await tab(3);
     // Independent simulated property, not a binding for the real car.
@@ -354,13 +356,13 @@ async function tap(id){await run(id);await draw();}
     await tap('diag-shot');eq(samples().length,2);eq(has('Изменилось'),true);
     onFocus('MAIN',false);level[60000]=4;delete level[60001];onFocus('MAIN',true);
     await draw();eq(samples().length,2);
-    await tap('diag-shot');eq(has('Вернулось'),true);eq(has('sink:1:60000'),true);
+    await tap('diag-shot');eq(has('Вернулось'),true);eq(has('Параметр 1'),true);
     eq(has('Неполные'),true);eq(has('исходному значению · 1'),true);
     eq(!!target('diag-shot'),false);png('comparison');
-    await tap('diag-next');eq(has('car:2'),true);await tap('diag-prev');
+    await tap('diag-next');eq(has('Доп. EQ 2'),true);await tap('diag-prev');
     const preserved=files[series];
     await tap('diag-errors');eq(has('Ошибки чтения'),true);
-    await tap('diag-next');await tap('diag-next');eq(has('car:2'),true);
+    await tap('diag-next');await tap('diag-next');eq(has('Доп. EQ 2'),true);
     await tap('diag-errors');eq(has('Вернулось'),true);
     await tap('diag-probe');eq(has('Проверка источников EQ'),true);
     eq(files[series],preserved);await tap('diag-probe');
@@ -404,7 +406,7 @@ async function tap(id){await run(id);await draw();}
     mark=writes.length;
     level[14]=1;await toneTap();await draw();eq(writes.length,mark);
     await toneTap();eq(writes.length,mark); // stale partial-mode target after a fresh 13/13 render
-    level[14]=7;await tap('refresh');await tab(3);eq(has('значение 7'),true);
+    level[14]=7;await tap('refresh');await tab(3);eq(has('Некорректное значение переключателя'),true);
     delete level[14];level=previousLevels;fail=false;await tap('refresh');
     const prev=writes.length;
     await tab(0);await tap('scene-2');eq(level[15],-1);await tap('scene-0');
@@ -491,7 +493,8 @@ async function tap(id){await run(id);await draw();}
     await tap('diag-probe');await tap('diag-shot');
     eq(samples()[0].reasons['car:1'],'timeout');eq(files[series].includes('test-only-secret'),false);
     carMode='status';await tap('diag-shot');await tap('diag-errors');
-    eq(has('Код аудиосистемы 7'),true);eq(has('Истекло время ожидания ответа'),true);png('eq-reasons');
+    eq(samples()[1].reasons['car:1'],'am:7');
+    eq(has('Аудиосистема вернула ошибку'),true);eq(has('Истекло время ожидания ответа'),true);png('eq-reasons');
     await tap('diag-back');const afterRead=carReads, afterConnect=carConnects;
     await tap('refresh');eq(carReads,afterRead);eq(carConnects,afterConnect);eq(has('ошибки чтения'),false);
     level[37]=5;await tap('refresh');eq(carReads,afterRead+1);eq(has('ошибки чтения 1'),true);
@@ -499,7 +502,7 @@ async function tap(id){await run(id);await draw();}
     eq(writes.length,beforeWrites);
     const legacy=samples();delete legacy[0].reasons;files[series]=JSON.stringify(legacy);
     impl.start(ctx);await draw();await tab(5);await tap('diagnostic');await tap('diag-errors');
-    eq(has('Причина не сохранена'),true);eq(has('Код аудиосистемы 7'),true);
+    eq(has('Причина не сохранена'),true);eq(has('Аудиосистема вернула ошибку'),true);
     await tap('diag-back');
     // A control taught against the optional source still depends on it.
     files['/virtual/equalizer-state.json']=JSON.stringify({schema:1,profiles:{},bindings:{
@@ -562,7 +565,7 @@ async function tap(id){await run(id);await draw();}
     await tap('minus');eq(level[6],9);await tap('plus');eq(level[6],10);
     await tap('undo');eq(level[6],9);await tap('tab3');await tap('diagnostic');
     eq(has('Снимки  0 / 3'),true);await tap('diag-back');
-    eq(has('sink:1:37'),true);await tap('open-Memory');
+    eq(has('Профиль BMW'),true);eq(has('Концертный зал'),true);await tap('open-Memory');
     delete level[37];await tap('refresh');eq(!!target('load-1'),false);eq(!!target('save-1'),false);
     eq(has('Нужны свежие данные профиля'),true);png('slots-unavailable');
     const beforeRestart=writes.length;
@@ -574,6 +577,13 @@ async function tap(id){await run(id);await draw();}
     await tap('tab1');await tap('tone-0');await tap('tab3');await tap('tab1');
     await tap('open-Profiles');eq(has('Премиум G32'),true);
     await tap('tab2');await tap('open-Surround');eq(!!target('surround'),false);
-    await tap('tab3');eq(has('Отсутствует в списке выхода 1'),true);
+    await tap('tab3');eq(has('Переключатель недоступен'),true);
+    // Technical identifiers stay in the captured data, never in the comparison.
+    await tap('diagnostic');await tap('diag-shot');
+    level[37]=1;level[6]=1;await tap('diag-shot');
+    level[37]=4;level[6]=2;await tap('diag-shot');
+    eq(has('Профиль BMW'),true);eq(has('Концертный зал'),true);eq(has('Лаундж'),true);
+    eq(has('100 Гц'),true);eq(samples()[1].points.some(p=>p.key===37&&p.value===1),true);
+    png('profile-comparison');
     console.log('Sound G32 · '+checks+' assertions passed, 360 combinations, 1600×520, simulated controls, no transport');
 })().catch((e)=>{console.error(e);process.exitCode=1;});

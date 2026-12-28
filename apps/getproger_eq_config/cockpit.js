@@ -89,8 +89,8 @@ function header(r,s,a,targets,main){
             }
         }
     }
-    text(s.bmwLayout||s.bmw?'688 HARMAN KARDON  ·  B&W MENU':'688 HARMAN KARDON',1398,32,14,gold,'right',.9);
-    text('ЗВУК 1.0.5',1490,32,15,gold,'right',1);
+    text(s.bmwLayout||s.bmw?'HARMAN KARDON  ·  B&W MENU':'HARMAN KARDON',1398,32,14,gold,'right',.9);
+    text('ЗВУК 1.0.6',1490,32,15,gold,'right',1);
     for(let i=0;i<74;i++){
         const color=i<37?'#2078ff':'#00d494';
         const opacity=Math.min(210,Math.min(i+1,74-i)*10);
@@ -127,7 +127,7 @@ function draw(r,s,a,targets,data){
             r.fillRect(914,y+65,640,1,rule);
             text(label,932,y+30,23,active?white:soft);
             text(descriptions[i],932,y+52,16,dim);
-            text(waiting?'ОЖИДАНИЕ':active?'АКТИВЕН':'sink:1:37='+i,1536,y+38,16,waiting?ice:active?gold:dim,'right',1.2);
+            if(active||waiting)text(waiting?'ОЖИДАНИЕ':'АКТИВЕН',1536,y+38,16,waiting?ice:gold,'right',1.2);
             if(pick&&!active)hit('bmw-'+i,914,y,640,66,()=>a.chooseProfile(i,profile));
         });
         const issue=!name?'Нет свежих данных о профиле BMW':!profile.guard?'Неполные данные. Смена профиля недоступна':
@@ -137,7 +137,7 @@ function draw(r,s,a,targets,data){
         if(hasPrevious)action(priorKey,'Вернуть «'+BMW.names[prev]+'»',44,466,286,prior);
         action('refresh','Обновить',724,466,140,refresh);
     }else if(s.tab==='Tone'){
-        text('ЭКВАЛАЙЗЕР  ·  HARMAN KARDON (688)',46,106,16,gold,'left',1.7);
+        text('ЭКВАЛАЙЗЕР  ·  HARMAN KARDON',46,106,16,gold,'left',1.7);
         text((name?'Профиль «'+name+'»':'Тембр')+'   ·   Интенсивность объёма '+sign(mix.surroundLevel),46,131,17,dim);
         presets.forEach((p,i)=>{
             const x=[1060,1244,1368][i],w=[172,112,186][i];
@@ -190,16 +190,15 @@ function draw(r,s,a,targets,data){
         action('refresh','Обновить',1414,78,140,refresh);
     }else{
         text('ДИАГНОСТИКА АУДИОИНТЕРФЕЙСА   ·   '+(count?count+' ИЗ 13 РЕГУЛЯТОРОВ':'НЕТ ПОКАЗАНИЙ'),46,106,15,gold,'left',1.7);
-        text('УСИЛИТЕЛЬ   ·   688 HARMAN KARDON',1554,106,15,dim,'right',1.7);
+        text('УСИЛИТЕЛЬ   ·   HARMAN KARDON',1554,106,15,dim,'right',1.7);
         r.fillRect(46,123,1508,1,'#8bd4ff4d');
         const n=M.controls.filter(k=>k in s.ticks).length;
-        const sw='surround' in s.ticks?(s.ticks.surround?'Включён':'Выключен'):
-            /нет в списке/.test(s.surroundReason)?'Отсутствует в списке выхода 1':s.surroundReason||'Нет показаний';
+        const sw='surround' in s.ticks?(s.ticks.surround?'Включён':'Выключен'):s.surroundReason||'Нет показаний';
         const rows=[
-            ['sink:1:37','Штатный профиль звука BMW',name?profile.id+' ('+name+')':'Нет показаний',name?green:dim],
-            ['sink:1:15','Интенсивность объёмного звука',sign(mix.surroundLevel)+(mix.surroundLevel===0?' (центр шкалы)':''),ice],
-            ['sink:1:14','Переключатель Surround',sw,'surround' in s.ticks?green:amber],
-            ['Эквалайзер 9 полос','Доступные регуляторы тембра',n+' из 9',n===9?green:amber]
+            ['Профиль BMW','Активный профиль звучания',name||'Нет показаний',name?green:dim],
+            ['Уровень','Интенсивность объёмного звука',sign(mix.surroundLevel)+(mix.surroundLevel===0?' (центр шкалы)':''),ice],
+            ['Surround','Переключатель объёмного звука',sw,'surround' in s.ticks?green:amber],
+            ['Тембр','Эквалайзер, басы и высокие частоты',n+' из 9',n===9?green:amber]
         ];
         rows.forEach(([key,desc,val,c],i)=>{
             const y=165+i*70;

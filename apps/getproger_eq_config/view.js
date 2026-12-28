@@ -9,6 +9,16 @@ const panel='#091529',bg='#02050c', ink='#eef4fc', gold='#dec08a', pale='#e6f4ff
 const palette=t=>Object.assign({},t,{bg,text:ink,dim,sel:cool,selText:pale,accent:gold,marker:gold,bar:gold});
 const labels={bass:'Бас',treble:'ВЧ',balance:'Баланс',fader:'Перед / зад',surroundLevel:'Уровень'};
 M.eqIds.forEach((id,i)=>{const n=M.frequencies[i];labels[id]=n<1000?n+' Гц':(n/1000)+' кГц';});
+// Keep raw identifiers in the saved snapshots only.
+const sources={system:'Аудиосистема',sinks:'Аудиовыходы','sink:1':'Основной выход',
+    'car:1':'Доп. EQ 1','car:2':'Доп. EQ 2',other:'Другой источник'};
+const sourceName=id=>sources[id]||(id.startsWith('sink:')?'Аудиовыход '+id.slice(5):'Другой источник');
+const profileKey='sink:1:37';
+const parameters={[profileKey]:'Профиль BMW'};
+const observed=require('./observed-controls').bindings();
+Object.keys(observed).forEach(id=>{
+    parameters[observed[id].id]=id==='surround'?'Surround':id==='surroundLevel'?'Уровень Surround':labels[id];
+});
 const tickAt=(y,tab)=>tab==='Tone'?Cockpit.tickAt(y):M.tick((255-y)/9.1);
 const levelAt=x=>Math.max(-2,Math.min(2,Math.round((x-1120)/176)));
 const position=(x,y)=>({balance:M.tick((x-790)/12),fader:M.tick((246-y)/13.5)});
@@ -153,12 +163,16 @@ function draw(r,t,s,a){
             if(d.details||d.probe){
                 if(d.probe)text(row.ok?'Есть ответ':'Ошибка',546,y+31,22,row.ok?cool:warning);
                 else text(row.shot,552,y+31,24,gold);
-                text(row.source+(row.source.indexOf('car:')===0?' · доп. EQ':''),694,y+31,23);
+                text(sourceName(row.source),694,y+31,23);
                 text(row.reason,980,y+31,row.reason.length>38?18:22,row.ok?ink:warning);
                 return;
             }
-            text(row.id,538,y+31,24);
-            row.values.forEach((v,j)=>mid(v,xcol[j],y+31,23,v==='?'||v==='ошибка'?warning:ink));
+            const title=row.label==='Источник'?sourceName(row.id):parameters[row.id]||'Параметр '+(offset+i+1);
+            text(title,538,y+31,24);
+            row.values.forEach((v,j)=>{
+                const profile=row.id===profileKey&&BMW.valid(v);
+                mid(profile?BMW.names[v]:v,xcol[j],y+31,profile?17:23,v==='?'||v==='ошибка'?warning:ink);
+            });
             right(row.label,1550,y+31,22,c);
         });
         if(!d.rows().length)mid(n<2?'Для сравнения нужны два снимка':'Значения совпадают',1044,263,26,dim);

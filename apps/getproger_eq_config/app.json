@@ -2,7 +2,7 @@
   "id": "getproger_eq_config",
   "title": "Звук",
   "description": "Cockpit v2.0. Пять профилей BMW, тембр, салон и диагностика. M1–M3 запоминают настройки вместе с доступным профилем BMW.",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "vendor": "GetProger",
   "loggingId": "EQCF",
   "iconGlyph": "EQ",

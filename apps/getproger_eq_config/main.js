@@ -110,13 +110,13 @@ const startup=mgu.run({ completeConfigState:true,
         else {
             const scope = b.kind === 'system' ? 'system' : b.kind + ':' + b.entity;
             const point = points[b.id];
-            let reason = 'источник недоступен';
-            if (point) reason = 'значение ' + point.value + ' вне диапазона переключателя';
-            else if (shot.scopes.includes(scope)) reason = 'нет в списке свойств';
-            else if (shot.errors.some(e => e.indexOf(scope + ': ') === 0)) reason = 'ошибка чтения свойств';
+            let reason = 'Источник недоступен';
+            if (point) reason = 'Некорректное значение переключателя';
+            else if (shot.scopes.includes(scope)) reason = 'Переключатель недоступен';
+            else if (shot.errors.some(e => e.indexOf(scope + ': ') === 0)) reason = 'Ошибка чтения настроек';
             else if (b.kind === 'sink' && shot.errors.some(e => e.indexOf('sinks: ') === 0))
-                reason = 'ошибка списка выходов';
-            s.surroundReason = b.id + ' · ' + reason;
+                reason = 'Ошибка чтения аудиовыходов';
+            s.surroundReason = reason;
         }
         if (!shot.primaryOnly) s.errors = shot.errors.length;
         if (!Object.keys(current).length)
@@ -409,13 +409,13 @@ const startup=mgu.run({ completeConfigState:true,
             if (probe) { d.inspect(shot); return; }
             if (!shot.points.some(p=>p.kind==='sink' && p.entity===1)) {
                 const why=shot.reasons['sink:1']||shot.reasons.sinks;
-                d.message='Нет свежих данных'+(why?' · '+explain(why):' выхода 1');
+                d.message='Нет свежих данных'+(why?' · '+explain(why):' аудиосистемы');
                 return;
             }
             try { d.capture(shot); }
             catch(e) { d.message='Снимок не сохранён. Проверьте память и повторите.'; }
         } catch(e) {
-            if (active()) d.message='Нет свежих данных выхода 1. Повторите снимок.';
+            if (active()) d.message='Нет свежих данных. Повторите снимок.';
         } finally { s.reading=false; kick(); }
     }
     function switchMode(value) {
