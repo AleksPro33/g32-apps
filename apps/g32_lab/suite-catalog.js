@@ -8,7 +8,7 @@ module.exports={
       "kind": "app",
       "name": "G32 Light",
       "source": "G32",
-      "version": "3.0.4",
+      "version": "3.0.5",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"
@@ -19,7 +19,7 @@ module.exports={
       "kind": "app",
       "name": "Шасси",
       "source": "G32",
-      "version": "0.3.5",
+      "version": "0.3.6",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"
@@ -42,7 +42,7 @@ module.exports={
       "kind": "app",
       "name": "Параметры",
       "source": "G32",
-      "version": "1.3.9",
+      "version": "1.3.10",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"
@@ -64,7 +64,7 @@ module.exports={
       "kind": "app",
       "name": "Прогрев",
       "source": "G32",
-      "version": "1.12.23",
+      "version": "1.12.24",
       "requires": {
         "idrive7-renderd": "2.1.15",
         "iteriodev-comfort": "0.7.0"
@@ -75,7 +75,7 @@ module.exports={
       "kind": "app",
       "name": "АКПП",
       "source": "G32",
-      "version": "1.8.2",
+      "version": "1.8.3",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"
@@ -99,7 +99,7 @@ module.exports={
       "kind": "app",
       "name": "Сила ГУ",
       "source": "G32",
-      "version": "1.0.13",
+      "version": "1.0.14",
       "requires": {}
     },
     {
@@ -107,7 +107,7 @@ module.exports={
       "kind": "app",
       "name": "Звук",
       "source": "G32",
-      "version": "1.0.6",
+      "version": "1.0.7",
       "requires": {}
     },
     {
@@ -157,7 +157,7 @@ module.exports={
       "kind": "app",
       "name": "G32 Lab",
       "source": "G32",
-      "version": "0.8.11",
+      "version": "0.8.12",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"
@@ -168,7 +168,7 @@ module.exports={
       "kind": "app",
       "name": "Комфорт G32",
       "source": "G32",
-      "version": "1.0.11",
+      "version": "1.0.12",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "iteriodev-comfort": "0.7.3",
@@ -180,7 +180,7 @@ module.exports={
       "kind": "app",
       "name": "G32 Maps",
       "source": "G32",
-      "version": "0.3.0",
+      "version": "0.3.1",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"
@@ -365,8 +365,8 @@ module.exports={
       "id": "mgu-inputgate",
       "kind": "tool",
       "name": "Контроллер iDrive",
-      "source": "снимок",
-      "version": "1.3.0",
+      "source": "G32",
+      "version": "1.3.1",
       "requires": {}
     },
     {
