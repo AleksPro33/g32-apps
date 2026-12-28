@@ -16,7 +16,9 @@ const presets=[
     {name:'Глубокий бас',values:S.toneValues(S.hk[1].values)}
 ];
 const sign=n=>Number.isInteger(n)?(n>0?'+'+n:String(n)):'—';
-const tickAt=y=>M.tick((290.5-y)/9.25);
+const track={top:198,bottom:383};
+const center=(track.top+track.bottom)/2, spacing=(track.bottom-track.top)/20;
+const tickAt=y=>M.tick((center-y)/spacing);
 const valid=s=>s.bmw && BMW.valid(s.bmw.id);
 function backdrop(r,s,hero){
     if(s.photos!==false){
@@ -35,7 +37,7 @@ function backdrop(r,s,hero){
 function controls(r,targets){
     const text=(str,x,y,size,c,align,spacing,font)=>r.text(String(str),x,y,size,c||white,
         {literal:true,font:font||'label',align:align||'left',spacing:spacing||0});
-    const hit=(key,x,y,w,h,run,slider)=>{if(run)targets.push({key,x,y,w,h,run,slider,r:2});};
+    const hit=(key,x,y,w,h,run,slider,track)=>{if(run)targets.push({key,x,y,w,h,run,slider,track,r:2});};
     function action(key,label,x,y,w,run,selected,h){
         h=h||44;
         r.gradientRect(x,y,w,h,selected?[[0,'#2078ff4a'],[1,'#0a3ca81a']]:[[0,'#ffffff0d'],[1,'#ffffff02']]);
@@ -88,7 +90,7 @@ function header(r,s,a,targets,main){
         }
     }
     text(s.bmwLayout||s.bmw?'688 HARMAN KARDON  ·  B&W MENU':'688 HARMAN KARDON',1398,32,14,gold,'right',.9);
-    text('ЗВУК 1.0.2',1490,32,15,gold,'right',1);
+    text('ЗВУК 1.0.3',1490,32,15,gold,'right',1);
     for(let i=0;i<74;i++){
         const color=i<37?'#2078ff':'#00d494';
         const opacity=Math.min(210,Math.min(i+1,74-i)*10);
@@ -142,17 +144,17 @@ function draw(r,s,a,targets,data){
             action('tone-'+i,p.name,x,89,w,ready&&complete&&(()=>a.commit(p.values)),!!S.matches([p],mix));
         });
         bands.forEach((id,i)=>{
-            const x=140+165*i,v=mix[id],live=Number.isInteger(v),y=290.5-v*9.25;
+            const x=140+165*i,v=mix[id],live=Number.isInteger(v),y=center-v*spacing;
             text(sign(v),x,180,23,live?ice:muted,'center');
-            r.roundRect(x-3,198,6,185,3,'#ffffff19');
+            r.roundRect(x-3,track.top,6,track.bottom-track.top,3,'#ffffff19');
             if(live){
-                if(y<383){
-                    r.fillRect(x-8,y,16,383-y,'#2078ff19');
-                    r.gradientRect(x-3,y,6,383-y,[[0,gold],[1,blue]]);
+                if(y<track.bottom){
+                    r.fillRect(x-8,y,16,track.bottom-y,'#2078ff19');
+                    r.gradientRect(x-3,y,6,track.bottom-y,[[0,gold],[1,blue]]);
                 }
                 r.circle(x,y,18,'#8bd4ff20');r.circle(x,y,12,'#8bd4ff42');
                 r.roundRect(x-9,y-6,18,12,4,white);
-                hit('slider-'+id,x-57,152,114,264,s.enabled&&(()=>a.select(id)),id);
+                hit('slider-'+id,x-57,152,114,264,s.enabled&&(()=>a.select(id)),id,track);
             }
             text(labels[i],x,410,15,s.editing===id?gold:dim,'center',1.6);
         });

@@ -497,6 +497,11 @@ mgu.run({ start(ctx) {
                 s.arm=null;
                 if (drag.slider==='map') s.editing=null;
                 else actions.select(drag.slider);
+                // Claim the whole gesture on a label, but never start a value edit there.
+                if (drag.track && (y<drag.track.top || y>drag.track.bottom)) {
+                    drag=null;
+                    return true;
+                }
             } else drag = null;
         }
         if (!drag) return false;

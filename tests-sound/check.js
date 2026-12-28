@@ -6,7 +6,7 @@ let storageFault=false;
 const app = process.env.SOUND_STAGE || path.resolve(__dirname, '../dist/getproger_eq_config/source/javascript');
 const runtime = path.join(app, 'kit');
 const out = process.env.G32_PREVIEW;
-assert.strictEqual(require(path.join(runtime, 'app-spec.json')).version,'1.0.2');
+assert.strictEqual(require(path.join(runtime, 'app-spec.json')).version,'1.0.3');
 const files = {}, fake = {
     readFileSync(name) { if (files[name]) return files[name]; throw Object.assign(Error(), {code:'ENOENT'}); },
     openSync(name){return name;}, writeFileSync(name,data){files[name]=data;},
@@ -539,6 +539,24 @@ async function tap(id){await run(id);await draw();}
     png('slots');await tap('undo');eq(level[37],4);eq(level[4],-2);eq(level[6],4);
     await tap('tab2');await tap('bmw-undo-4-1');eq(level[37],1);
     await tap('tab1');mark=writes.length;
+    // Both captions select only. Even a slip onto the track must not send a command.
+    const toneKeys=[6,7,8,9,10,11,12,2,3], beforeLabels=Object.assign({},level);
+    for(let i=0;i<toneKeys.length;i++){
+        const x=140+165*i, key=toneKeys[i];
+        for(const y of [176,404,197,384]){
+            display._touch(1,x,y);await draw();
+            if(y===197||y===384)display._touch(2,x,260);
+            display._touch(3,x,y===197||y===384?260:y);await draw();
+            eq(writes.length,mark);assert.deepStrictEqual(level,beforeLabels);
+            eq(!!target('plus'),true);
+        }
+        await tap('plus');eq(level[key],beforeLabels[key]+1);
+        await tap('minus');assert.deepStrictEqual(level,beforeLabels);
+        mark=writes.length;
+    }
+    display._touch(1,140,383);await draw();eq(writes.length,mark);
+    display._touch(3,140,383);await draw();eq(level[6],-10);eq(writes.length,mark+1);
+    mark=writes.length;
     move('slider-eq100',[140,198]);await draw();eq(writes.length,mark);
     display._touch(3,140,198);await draw();eq(level[6],10);eq(writes.length,mark+1);eq(!!target('hk-0'),true);png('step');
     await tap('minus');eq(level[6],9);await tap('plus');eq(level[6],10);
