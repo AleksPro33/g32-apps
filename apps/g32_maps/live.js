@@ -26,7 +26,7 @@ function summary(group,s){
         (profile.active(s)&&Number.isInteger(s.g32_crop_x)?'   ·   X '+sign(s.g32_crop_x)+' px':'');
     return group==='area' ? (s.width?s.width+'%':'Авто')+'   X '+sign(s.x)+'   Y '+sign(s.y) : label(s[group]);
 }
-function create(service,settings,stationary,redraw,hud) {
+function create(service,settings,canEdit,redraw,hud) {
     let group='area', draft=null, base=null, question=null, message='', revision=0;
     let acknowledgement=null;
     const saved={};
@@ -61,7 +61,7 @@ function create(service,settings,stationary,redraw,hud) {
         }
     }
     function available(s){
-        return s.ready && !s.busy && valid(group,s) &&
+        return canEdit() && s.ready && !s.busy && valid(group,s) &&
             !(group==='card'&&s.carplayCard) &&
             (group!=='area'||profile.area(s));
     }
@@ -73,11 +73,11 @@ function create(service,settings,stationary,redraw,hud) {
         const s=service.read();
         observe(s);
         if(s.ready&&group==='g32_hud'&&!profile.valid(s.g32_hud))select('area');
-        if(question&&(!stationary()||!available(s)||!permitted(s,question.want)||!equal(question.was,s)||(question.save&&!s.canSave))) question=null;
+        if(question&&(!available(s)||!permitted(s,question.want)||!equal(question.was,s)||(question.save&&!s.canSave))) question=null;
         if(base&&(!s.ready||!equal(base,s))&&!s.busy){
             reset(); message='Показания изменились. Проверьте заново';
         }
-        return {s,group,proposed:draft||pick(group,s),available:available(s),park:stationary(),
+        return {s,group,proposed:draft||pick(group,s),available:available(s),
             canApply:permitted(s,draft),canUndo:permitted(s,saved[group]),
             source:profile.profile(hud),
             changed:!!draft&&!equal(draft,s),previous:saved[group],question,message};
@@ -93,8 +93,15 @@ function create(service,settings,stationary,redraw,hud) {
         if(id==='confirm'){
             const q=question;
             question=null;
-            if(!q||!stationary()||q.group!==group||!equal(q.was,s)||!permitted(s,q.want))return reset();
+            if(!q||q.group!==group||!equal(q.was,s)||!permitted(s,q.want))return reset();
+            // Confirmation to matching Engine status or completed save, not display latency.
+            const started=process.hrtime();
             const token=++revision;
+            function confirmed(text){
+                const elapsed=process.hrtime(started);
+                const ms=Math.round(elapsed[0]*1000+elapsed[1]/1e6);
+                return text+'   ·   '+(ms<1?'<1':ms)+' мс';
+            }
             acknowledgement=null;
             message='';
             if(q.save){
@@ -102,7 +109,7 @@ function create(service,settings,stationary,redraw,hud) {
                 service.save(group,err=>{
                     if(token!==revision)return;
                     if(!err)acknowledgement={value:q.want,saved:true};
-                    message=err||'Сохранено для следующего запуска';
+                    message=err||confirmed('Сохранено для следующего запуска');
                     redraw();
                 });
                 return;
@@ -116,7 +123,7 @@ function create(service,settings,stationary,redraw,hud) {
             service.apply(q.want,err=>{
                 if(token!==revision)return;
                 acknowledgement={value:pick(group,service.read()),saved:false};
-                message=err||'Служба подтвердила настройку';
+                message=err||confirmed('Служба подтвердила настройку');
                 redraw();
             });
             return;
@@ -124,13 +131,13 @@ function create(service,settings,stationary,redraw,hud) {
         if(question)return;
         if(base&&!equal(base,s))return reset();
         if(id==='save'){
-            if(s.canSave&&stationary()&&(!draft||equal(draft,s))&&['cluster','hud','area'].includes(group))
+            if(s.canSave&&(!draft||equal(draft,s))&&['cluster','hud','area'].includes(group))
                 question={group,was:pick(group,s),want:pick(group,s),save:true};
             return;
         }
         if(id==='apply'||id==='undo'){
             const want=id==='undo'?saved[group]:draft;
-            if(stationary()&&permitted(s,want)&&!equal(want,s))
+            if(permitted(s,want)&&!equal(want,s))
                 question={group,was:pick(group,s),want:pick(group,want)};
             return;
         }
@@ -174,7 +181,6 @@ function create(service,settings,stationary,redraw,hud) {
             if(option!==undefined)draft[group]=option;
         }
     }
-    function cancelConfirmation(){question=null;}
-    return {snapshot,action,reset,observe,cancelConfirmation};
+    return {snapshot,action,reset,observe};
 }
 module.exports={create,summary,choices,label,groups,labels,equal};

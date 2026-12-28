@@ -10,67 +10,21 @@ mgu.run({
     async start(ctx){
         const ui=ctx.ui;
         let page=0, shown=ui.isVisible('MAIN'), panic=false, link=false;
-        let loop, dirty=true, last=0, revision=0, lastGate=false, drag=null, touches=[], buttons=[], focus=-1;
-        let watch=null, speed=null, at=0, epoch=0, sample=0, nextPoll=0;
+        let loop, dirty=true, last=0, revision=0, drag=null, touches=[], buttons=[], focus=-1;
         function now(){const t=process.hrtime();return t[0]*1000+Math.floor(t[1]/1e6);}
         function active(){return shown && ui.isVisible('MAIN') && (!ui.hasFocus||ui.hasFocus('MAIN'));}
-        function stopped(){
-            const age=now()-at;
-            return !!(active()&&!panic&&link&&watch&&watch.available&&!watch.error&&speed===0&&age>=0&&age<2500);
-        }
+        function canEdit(){return active()&&link&&!panic&&page===0;}
         function redraw(){dirty=true;if(loop&&shown)loop.kick();}
-        function acceptSpeed(data,started){
-            const value=data&&typeof data==='object'?data.speedVehicleCentreOfGravity:null;
-            const expired=speed===0&&now()-at>=2500;
-            speed=Number.isInteger(value)&&value>=0&&value<65535?value:null;
-            at=started;
-            if(expired||!stopped())car.cancelConfirmation();
-            if(expired||lastGate!==stopped())redraw();
-        }
-        // Timestamp a getter at issue, never at delivery. Events, later reads,
-        // availability changes and leaving this page all supersede it.
-        function poll(t){
-            const sub=watch;
-            if(!link||!sub||!sub.available||sub.error||!sub.proxy||t<nextPoll)return;
-            nextPoll=t+1000;
-            const id=++sample;
-            try{
-                sub.proxy.getValue('statusCarSpeed2',950).then(data=>{
-                    if(id===sample&&watch===sub&&sub.available&&now()-t<1000)
-                        acceptSpeed(data,t);
-                }).catch(()=>{});
-            }catch(_){ /* No fresh speed means no confirmation. */ }
-        }
         const service=maps.create(status=>{car.observe(status);redraw();});
         const edit=studio.create(ctx.settings);
-        const car=live.create(service,ctx.settings,stopped,redraw,edit.data.hud);
-        function drop(sub){
-            if(sub&&sub.shutdown)Promise.resolve().then(()=>sub.shutdown()).catch(()=>{});
-        }
+        const car=live.create(service,ctx.settings,canEdit,redraw,edit.data.hud);
         function sync(){
             const wanted=active()&&page===0&&!panic;
             if(wanted===link)return;
             link=wanted;
-            const token=++epoch;
-            speed=null;sample++;nextPoll=0;
-            drop(watch);watch=null;
             car.reset();
             if(!link){service.close();return;}
             service.open();
-            ctx.signals.watch('de.bmw.infotainment.vehicle.Vehicle2','1',{
-                statusCarSpeed2(data){
-                    if(token!==epoch||!watch||!watch.available)return;
-                    sample++;
-                    acceptSpeed(data,now());
-                }
-            },null,{manualRead:true,fieldEvents:true,latestOnly:true,onService(state){
-                if(token!==epoch||state==='online')return;
-                sample++;speed=null;nextPoll=0;
-                car.cancelConfirmation();redraw();
-            }}).then(sub=>{
-                if(epoch!==token)return drop(sub);
-                watch=sub;poll(now());redraw();
-            }).catch(()=>{if(epoch===token){watch=null;redraw();}});
         }
         function invalidate(){
             revision++;touches=[];buttons=[];drag=null;focus=-1;
@@ -131,8 +85,6 @@ mgu.run({
         loop=ctx.loop('MAIN',8,()=>{
             sync();
             const t=now();
-            poll(t);
-            if(lastGate!==stopped()){lastGate=stopped();invalidate();}
             if(!dirty&&t>=last&&t-last<1400)return;
             dirty=false;last=t;
             const r=ctx.canvas(1600,520);

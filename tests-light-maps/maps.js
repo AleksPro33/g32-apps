@@ -7,7 +7,9 @@ process.env.MGU_RENDERER='software';
 const stage=path.resolve(__dirname,'../dist/g32_maps');
 const {headUnit}=require('../kit/tools/hu-stub');
 const eq=assert.strictEqual;
-eq(require(path.join(stage,'source/javascript/kit/app-spec.json')).version,'0.2.4');
+const spec=require(path.join(stage,'source/javascript/kit/app-spec.json'));
+eq(spec.version,'0.2.5');
+assert(!(spec.signals||{})['de.bmw.infotainment.vehicle.Vehicle2']);
 const installed=require(path.join(stage,'source/javascript/service')).installed;
 for(const v of ['0.18.501','0.18.502','bogus',null]){
     const io={readFileSync:()=>JSON.stringify({id:'waze-on-cluster',version:v})};
@@ -15,7 +17,7 @@ for(const v of ['0.18.501','0.18.502','bogus',null]){
 }
 eq(installed({readFileSync:()=>'{"id":"other","version":"0.18.502"}'}),null);
 const sockets={}, frames=[], writes=[], timers=new Set();
-let shown=true,oldStatus,service,motion,visible,recorder,paint;
+let shown=true,oldStatus,service,focused=true,onFocus,panic,visible,recorder,paint;
 class Socket extends Emitter{
     setEncoding(encoding){eq(encoding,'utf8');}
     write(str){
@@ -33,20 +35,10 @@ const load=id=>require(path.join(stage,'source/javascript',id));
 const link=load('service'),create=link.create;
 link.create=fn=>(service=create(fn));
 const hu=headUnit(stage,{fresh:true,dataDir:stage,image:(name,cv)=>{paint=cv;}});
-hu.ui.isVisible=()=>shown;hu.ui.hasFocus=()=>shown;hu.ui.onVisible=f=>{visible=f;};
-let options,clock=10000;
-const reads=[];
-const sub={available:true,shutdown(){},proxy:{
-    getValue(field,timeout){
-        eq(field,'statusCarSpeed2');assert(timeout<=1000);
-        return new Promise(resolve=>reads.push(v=>resolve({speedVehicleCentreOfGravity:v})));
-    }
-}};
-hu.ctx.signals={watch:async(i,n,h,log,opts)=>{
-    motion=h;options=opts;
-    assert(opts.manualRead&&opts.fieldEvents&&opts.latestOnly);
-    return sub;
-}};
+hu.ui.isVisible=()=>shown;hu.ui.hasFocus=()=>focused;hu.ui.onVisible=f=>{visible=f;};
+hu.ui.onFocus=f=>{onFocus=f;};hu.ctx.onPanic=f=>{panic=f;};
+let clock=10000;
+hu.ctx.signals={watch(){assert.fail('map settings should not subscribe to speed');}};
 const canvas=hu.ctx.canvas;
 hu.ctx.canvas=(w,h)=>{
     frames.length=0;
@@ -79,35 +71,32 @@ const saved=()=>frames.some(t=>t.includes('Сохранено для следу�
 async function save(){
     await tap('save');await tap('confirm');
     sockets.patch.feed({ev:'hud-size-reply',ok:true,hud_width_pct:20,settings:{hud_width_pct:20}});
+    clock+=507;await frame();assert(!saved());
     sockets.patch.feed({ev:'hud-pos-reply',ok:true,hud_offset_x:450,hud_offset_y:-600,settings:{hud_offset_x:450,hud_offset_y:-600}});
-    await frame();assert(saved());
+    await frame();assert(saved());assert(frames.some(s=>s.includes('507 мс')));
 }
 async function run(){
     const real=[global.setTimeout,global.clearTimeout,process.hrtime];
-    process.hrtime=()=>[Math.floor(clock/1000),(clock%1000)*1000000];
+    process.hrtime=start=>{
+        const d=clock-(start?start[0]*1000+start[1]/1e6:0);
+        return [Math.floor(d/1000),(d%1000)*1000000];
+    };
     global.setTimeout=(cb,delay)=>{const task={cb,delay};timers.add(task);return task;};
     global.clearTimeout=task=>timers.delete(task);
     try{
         hu.start();await Promise.resolve();await Promise.resolve();
-        const speed=v=>motion.statusCarSpeed2({speedVehicleCentreOfGravity:v});
-        ctl();patch();speed(0);await frame('overview');assert(!target('width-'));
+        ctl();patch();await frame('overview');assert(!target('width-'));
         await tap('x+');assert(frames.includes('460 px'));
         await tap('y-');assert(frames.includes('-610 px'));
         await tap('apply');const stale=target('confirm');
-        speed(1);reads.shift()(0);await Promise.resolve();await frame();
-        assert(!target('confirm')&&!target('apply'));stale.run();eq(writes.length,0);
-        clock+=1000;await frame();clock+=1000;reads.shift()(0);await Promise.resolve();await frame();
-        assert(!target('apply')); // no event, but getter itself arrived too late
-        sub.available=false;options.onService('offline');sub.available=true;options.onService('online');
-        reads.shift()(0);await Promise.resolve();await frame();assert(!target('apply'));
-        const early=reads.shift();clock+=1000;await frame();
-        reads.shift()(12);early(0);await Promise.resolve();await frame();assert(!target('apply'));
-        clock+=1000;await frame();clock+=800;reads.shift()(0);await Promise.resolve();await frame();
-        await tap('apply');clock+=1700;await frame();assert(!target('confirm')&&!target('apply'));
-        motion.statusCarSpeed2(0);await frame();assert(!target('apply'));eq(writes.length,0);
-        speed(0);await frame();await tap('apply');
-        sub.available=false;options.onService('offline');sub.available=true;options.onService('online');
-        speed(0);await frame();assert(!target('confirm'));
+        clock+=5000;await frame();assert(target('confirm'));
+        focused=false;onFocus('MAIN',false);stale.run();
+        focused=true;onFocus('MAIN',true);ctl();patch();await frame();
+        stale.run();eq(writes.length,0);assert(!target('confirm'));
+        await tap('x+');await tap('apply');const blocked=target('confirm');
+        panic(true);blocked.run();panic(false);ctl();patch();await frame();
+        blocked.run();eq(writes.length,0);assert(!target('confirm'));
+        await tap('x+');
         const ext={g32_hud:'off:50:70:90:90:40',g32_crop_x:0,g32_ready:1};
         const report=values=>ctl(Object.assign({},ext,values));
         report({state:'starting',reason:'target waiting: slot locked',hosted:1});
@@ -128,7 +117,7 @@ async function run(){
         await frame();assert(target('disable-profile')&&!target('crop-right'));
         await tap('disable-profile');await tap('apply');assert(target('confirm'));
         await tap('cancel');await tap('area');ctl();await frame();eq(writes.length,0);
-        speed(0);await frame();await save();
+        await save();
         ctl({hud_y:1});await frame();assert(!saved());
         ctl();await frame();await save();
         sockets.patch.emit('close');await frame('patch-offline');
@@ -145,10 +134,16 @@ async function run(){
         ctl({hud_x:800,hud_y:-800,hud_width_pct:85});await frame();
         for(const k of ['x+','y-','width+'])assert(!target(k));
         assert(!frames.some(s=>s.includes('Запрошено')));
+        await tap('x-');await tap('apply');await tap('confirm');
+        clock+=8;ctl({hud_x:790,hud_y:-800,hud_width_pct:85});await frame('ack');
+        assert(frames.some(s=>s.includes('Служба подтвердила настройку')&&s.includes('8 мс')));
+        await tap('undo');await tap('confirm');eq(writes[6].hud_x,'800');
+        clock+=12;ctl({hud_x:800,hud_y:-800,hud_width_pct:85});await frame();
+        assert(frames.some(s=>s.includes('12 мс')));
         await tap('x-');await tap('apply');await tap('confirm');timer(3000);
         shown=false;visible('MAIN',false);
-        assert(!Array.from(timers).some(t=>t.delay===150));eq(service.read().ready,false);eq(writes.length,6);
-        console.log('Maps 0.2.4: HUD limits, readback without replay, focus, speed, patch loss, external changes and stale events OK');
+        assert(!Array.from(timers).some(t=>t.delay===150));eq(service.read().ready,false);eq(writes.length,8);
+        console.log('Maps 0.2.5: HUD limits, readback without replay, focus, panic, no speed dependency, apply/undo/save latency, patch loss, external changes and stale events OK');
     } finally {[global.setTimeout,global.clearTimeout,process.hrtime]=real;}
 }
 run().catch(e=>{console.error(e);process.exitCode=1;});

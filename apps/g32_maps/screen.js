@@ -52,7 +52,6 @@ function draw(cv,page,model,edit,action){
         const pos=live.groups.indexOf(g);
         const summary=live.summary;
         const blocked=!info.available||s.busy;
-        const standing=info.park;
         const alert=s.busy?'Служба проверяет изменение':s.error||info.message||
             (s.bmwRoute?'Запущен маршрут BMW. Карта телефона может быть скрыта.':'');
         const supported=profile.valid(s.g32_hud);
@@ -65,7 +64,7 @@ function draw(cv,page,model,edit,action){
         const hudHint=!s.hud?'Включите карту в разделе «Проекция».':
             s.hudState!=='showing'?'Дождитесь карты на HUD для настройки.':
             !profile.direct(s)?'Для настройки нужен прямой вывод на HUD.':'';
-        banner('Maps 0.2.4   /   Пакет '+(s.packageVersion||'—')+'   /   '+capability,!s.ready?'Служба карт':
+        banner('Maps 0.2.5   /   Пакет '+(s.packageVersion||'—')+'   /   '+capability,!s.ready?'Служба карт':
             stream+'    Приборка · '+(cluster||'—')+'     HUD · '+(status[s.hudState]||'—'));
         if(!s.ready){
             cv.roundRect(30,115,1540,275,14,'#121f2e');
@@ -89,7 +88,7 @@ function draw(cv,page,model,edit,action){
             text(q.save?live.labels[pos]:'Сейчас     '+summary(g,q.was),40,294,32,ink,1450);
             text('Выбрано   '+summary(g,q.want),40,351,32,hot,1450);
             btn('cancel','Отмена',40,412,650,75);
-            btn('confirm','Подтвердить',710,412,850,75,true,!standing||blocked);
+            btn('confirm','Подтвердить',710,412,850,75,true,blocked);
             return;
         }
         segmented(supported?live.groups:live.groups.slice(0,-1),live.labels,pos,30,105,1540,60);
@@ -138,7 +137,7 @@ function draw(cv,page,model,edit,action){
             text('Сейчас   '+summary(g,s)+(g==='card'&&s.cardBlocked?'    ·    Проверьте режим карты BMW':''),
                 36,375,26,muted,1450);
         }
-        const note=g==='card'&&s.carplayCard?'Настройка карточки CarPlay защищена от изменений.':alert||(!standing?'Нужна подтверждённая нулевая скорость':
+        const note=g==='card'&&s.carplayCard?'Настройка карточки CarPlay защищена от изменений.':alert||(
             g==='g32_hud'?(s.g32_crop_x===null?'Некорректный сдвиг окна. Перечитайте состояние службы.':
                 hudHint?hudHint:
                 crop&&profile.active(p)?(profile.limit(p.g32_hud)===0?'При ширине 85% виден весь кадр. Для сдвига уменьшите окно.':
@@ -149,14 +148,14 @@ function draw(cv,page,model,edit,action){
             g==='theme'||g==='card'?'Сохраняется в службе карт':s.canSave?
             'Применить до перезапуска. Для сохранения нажмите «Запомнить» после проверки.':
             'До перезапуска службы. Общая запись недоступна.');
-        const success=alert==='Служба подтвердила настройку'||alert==='Сохранено для следующего запуска';
-        text(note,35,426,24,success||(!alert&&standing)?green:hot,1500);
+        const success=alert.startsWith('Служба подтвердила настройку')||alert.startsWith('Сохранено для следующего запуска');
+        text(note,35,426,24,success||!alert?green:hot,1500);
         btn('refresh','Перечитать',30,447,324,62,false,s.busy);
         if(!info.changed&&s.canSave&&['area','cluster','hud'].includes(g))
-            btn('save','Запомнить',366,447,352,62,false,blocked||!standing);
+            btn('save','Запомнить',366,447,352,62,false,blocked);
         else btn('cancel','Отменить выбор',366,447,352,62,false,!info.changed||s.busy);
-        btn('undo','Вернуть прежнее',730,447,391,62,false,blocked||!canUndo||!info.canUndo||!standing);
-        btn('apply','Применить',1133,447,437,62,true,blocked||!info.changed||!info.canApply||!standing);
+        btn('undo','Вернуть прежнее',730,447,391,62,false,blocked||!canUndo||!info.canUndo);
+        btn('apply','Применить',1133,447,437,62,true,blocked||!info.changed||!info.canApply);
     }
     function modes(device,x,y,w){
         segmented([0,1,2].map(n=>device+'-mode-'+n),studio.modes,edit.data[device].mode,x,y,w,56);
