@@ -619,7 +619,12 @@
       "id": "mgu-inputgate",
       "kind": "tool",
       "path": "kit/renderd/inputgate/tool",
-      "title": "Контроллер iDrive",
+      "title": "Controller gate",
+      "texts": {
+        "ru": {
+          "title": "Контроллер iDrive"
+        }
+      },
       "description": "Передача управления шайбой iDrive в сторонние приложения (iDrive 7/8)",
       "mguHmi": [
         "ID7",
