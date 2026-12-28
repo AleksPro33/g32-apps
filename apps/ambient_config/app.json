@@ -12,7 +12,7 @@
       "description": "Подсветка салона, поворотники, стробоскоп и шесть сценариев фар с предпросмотром"
     }
   },
-  "version": "3.0.6",
+  "version": "3.0.7",
   "vendor": "custom",
   "loggingId": "OAA4",
   "iconGlyph": "ambient",
@@ -94,6 +94,7 @@
   "screens": [
     {
       "name": "MAIN",
+      "deferBarUntilVisible": true,
       "kind": "canvas",
       "title": "G32 Light",
       "buttons": [

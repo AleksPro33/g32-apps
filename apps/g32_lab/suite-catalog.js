@@ -8,7 +8,7 @@ module.exports={
       "kind": "app",
       "name": "G32 Light",
       "source": "G32",
-      "version": "3.0.6",
+      "version": "3.0.7",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"
@@ -157,7 +157,7 @@ module.exports={
       "kind": "app",
       "name": "G32 Lab",
       "source": "G32",
-      "version": "0.8.13",
+      "version": "0.8.14",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"

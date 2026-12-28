@@ -72,6 +72,17 @@ async function check(stage,mode) {
         });
     }
     const start = now;
+    if (mode === 'native' && ['ambient_config','ambient_config2','g32_lab'].includes(spec.id)) {
+        // Shutdown closes the renderer while the autostart screen is still hidden.
+        // A fallback write at this point can race an already stopped RHMI service.
+        const before = bars.length;
+        g.ready = g.native = false;
+        d._lost();
+        assert.strictEqual(bars.length, before, 'hidden renderer loss wrote RHMI buttons');
+        g.ready = g.native = true;
+        d._place();
+        assert.strictEqual(bars.length, before, 'hidden reconnect wrote RHMI buttons');
+    }
     if (spec.screens[0].deferBarUntilVisible) assert.strictEqual(bars.length, 0);
     show(true);
     if (spec.screens[0].deferBarUntilVisible) assert.strictEqual(bars.length, spec.screens[0].buttons.length);
