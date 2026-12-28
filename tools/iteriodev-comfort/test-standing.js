@@ -3,7 +3,7 @@
 const fs=require('fs'),path=require('path'),vm=require('vm'),assert=require('assert'),EE=require('events');
 const source=fs.readFileSync(path.resolve(process.argv[2]||path.join(__dirname,'comfort.js')),'utf8').replace(/\r\n/g,'\n');
 let checks=0;const eq=(a,b)=>{assert.deepStrictEqual(a,b);checks++;},tick=async()=>{for(let i=0;i<70;i++)await Promise.resolve();};
-function fixture(confidence,editSchema){
+function fixture(confidence,editSchema,transport){
  let now=100000;const commands=[],children=[],timers=[],mod={exports:{}};
  const event={eventId:0x8001,schema:{t:'ArrayD',e:{t:'Struct',e:[
    {n:'absoluteSeatLocation',t:'Enum',size:1,e:{frontRight:0}},
@@ -18,9 +18,9 @@ function fixture(confidence,editSchema){
  class Uds{send(){throw Error('unexpected diagnostic request');}onEvent(){}}
  class Mover{constructor(uds,parked,log,changed){this.changed=changed;this.pos={driver:{SLV:33000},passenger:{SLV:33000}};this.hasWheel=false;}axes(){return ['SLV'];}hall(){return true;}halt(){}probe(){}read(){return Promise.resolve({SLV:33000});}recall(){commands.push('memory');return Promise.resolve('done');}room(){commands.push('room');return Promise.resolve({why:'done',was:{SLV:33000}});}jog(){commands.push('jog');}}
  const spawn=()=>{const c=new EE();c.stdin=new EE();c.stdout=new EE();c.stdin.write=()=>{};c.kill=()=>{};children.push(c);return c;};
- const req=id=>{if(id==='./transfer-schema')return require(id);if(id==='fs')return fakefs;if(id==='net')return {createServer:f=>{connect=f;return server;}};if(id==='path')return path;if(id==='child_process')return {spawn};if(id==='./uds')return {Uds};if(id==='./seat')return {Mover,TOL:8,AXES:['SLV']};if(id==='./ambient')return require('./ambient');throw Error(id);};
+ const req=id=>{if(id==='./transfer-schema')return require(id);if(id==='fs')return fakefs;if(id==='net')return {createServer:f=>{connect=f;return server;}};if(id==='path')return path;if(id==='child_process')return {spawn};if(id==='./uds')return transport||{Uds};if(id==='./seat')return {Mover,TOL:8,AXES:['SLV']};if(id==='./ambient')return require('./ambient');throw Error(id);};
  const ctx={module:mod,require:req,__dirname,Buffer,console:{log:()=>{}},Date:class extends Date{static now(){return now;}},process:{argv:[],env:{},hrtime:()=>[Math.floor(now/1000),(now%1000)*1000000],on:()=>{},exit:()=>{}},setTimeout:(f,ms)=>{timers.push({f,ms});return timers.length;},clearTimeout:()=>{},setInterval:()=>1};
- const marker='    subscribe();\n    setInterval';assert(source.includes(marker));vm.runInNewContext(source.replace(marker,'    module.exports.h={car,cond,door,occupancy,status,request,hmi,selectGear,speed,mover,data,stationary,watchGear,guardMotion,publishAmbient,pollSpeed};return;\n    setInterval'),ctx,{filename:'fake-standing-service.js'});
+ const marker='    subscribe();\n    setInterval';assert(source.includes(marker));vm.runInNewContext(source.replace(marker,'    module.exports.h={car,cond,door,occupancy,status,request,hmi,diag,selectGear,speed,mover,data,stationary,watchGear,guardMotion,publishAmbient,pollSpeed};return;\n    setInterval'),ctx,{filename:'fake-standing-service.js'});
  const h=mod.exports.h;return {h,commands,children,timers,connect,fakefs,now:()=>now,advance:n=>{now+=n;},standing:()=>h.status().state.parked,request:q=>h.request({write:()=>{}},q)};
 }
 const condition=(n,q=2)=>'0a00011202'+n.toString(16).padStart(2,'0')+q.toString(16).padStart(2,'0');

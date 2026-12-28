@@ -371,7 +371,11 @@ class Mover {
             let confirmed = false;
             for (let i = 0; i < stops; i++) {
                 try {
-                    await this.uds.send(UNITS[seat], 0x2e, wheel ? WHEEL_STOP : stop(axis));
+                    const timing = me.stopTiming;
+                    const mark = timing && (() => { timing.sent[i] = timing.clock(); });
+                    await this.uds.send(UNITS[seat], 0x2e, wheel ? WHEEL_STOP : stop(axis),
+                        undefined, false, false, undefined, mark);
+                    if (timing) timing.reply[i] = timing.clock();
                     confirmed = true;
                     me.stopReplies = (me.stopReplies || 0) + 1;
                 } catch (e) {

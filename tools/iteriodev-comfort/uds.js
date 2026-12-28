@@ -33,7 +33,8 @@ function parse(hex) {
 }
 
 /**
- * The request queue. hmi(line) -> Promise<"ok .." | "error ..">; feed every "ev 0xf8a6 0x8001 <hex>" line to onEvent.
+ * The request queue. hmi(line, low, cleanup, beforeWrite) -> Promise<"ok .." | "error ..">.
+ * Invoke beforeWrite immediately before dispatch, cancelling on truthy. Feed gateway events to onEvent.
  * send(target, sid, data) -> Promise<[uds bytes]> with the positive reply, rejects with an Error (code: NRC or 'timeout').
  */
 // Recognize only the existing seat/column STOP payloads, not arbitrary writes.
@@ -43,7 +44,10 @@ function isStop(target, sid, d) {
         (target === 0x40 && d.length === 4 && d[0] === 0xd0 && d[1] === 0x72 && d[2] === 0 && d[3] === 0));
 }
 class Uds {
-    constructor(hmi, log) { this.hmi = hmi; this.log = log || (() => {}); this.q = []; this.cur = null; }
+    constructor(hmi, log, stopping) {
+        this.hmi = hmi; this.log = log || (() => {}); this.q = []; this.cur = null;
+        this.stopping = stopping || (() => false);
+    }
 
     share(path, busy, moving) {
         this.moving = moving;
@@ -90,6 +94,8 @@ class Uds {
 
     pump() {
         if (this.cur || !this.q.length) return;
+        const head = this.q[0];
+        if (this.yielding && !this.shuttingDown && !isStop(head.target, head.sid, head.data)) return;
         if (this.arbiter && this.arbiter.active()) {
             // Ordinary reads, including the ctl relay, wait for the lease. A
             // motor job, STOP or cleanup must never wait for an external peer.
@@ -106,10 +112,17 @@ class Uds {
             this.arbiter.interrupt();
         }
         const c = this.q.shift(), why = c.gate ? c.gate() : '';
-        if (why) { c.rej(new Error(why)); this.pump(); return; }
+        if (why) { c.rej(new Error(why)); this.afterReply(); return; }
         this.cur = c;
         // the answer's time counts from the request's going out, not from its waiting behind hmictl's line before it
-        this.hmi(line(c.target, c.sid, c.data), false, isStop(c.target, c.sid, c.data) || c.cleanup, c.beforeWrite).then((r) => {
+        // A delayed helper line is not yet a request. In particular a late
+        // MOVE event echoes the same DID as STOP and cannot count here.
+        const beforeWrite = () => {
+            if (c.beforeWrite && c.beforeWrite()) return true;
+            c.written = true;
+            return false;
+        };
+        this.hmi(line(c.target, c.sid, c.data), false, isStop(c.target, c.sid, c.data) || c.cleanup, beforeWrite).then((r) => {
             if (this.cur !== c) return;
             // A response-pending event can arrive before this method ACK.
             if (/^ok/.test(r)) { if (!c.pending) this.arm(c.ms || TIMEOUT_MS); }
@@ -128,12 +141,23 @@ class Uds {
         clearTimeout(this.timer);
         this.cur = null;
         if (err) c.rej(err); else c.res(uds);
+        this.afterReply();
+    }
+
+    afterReply() {
+        // Let the awaiting drive enqueue STOP before starting another read.
+        // STOP itself never waits for setImmediate. Bound the yield to one
+        // turn: the drive may still need a queued request to finish first.
+        if (this.stopping() && !this.shuttingDown && !this.yielding) {
+            this.yielding = true;
+            setImmediate(() => { this.yielding = false; this.pump(); });
+        }
         this.pump();
     }
 
     /** one "ev" line's svc, event id and payload */
     onEvent(svc, ev, hex) {
-        if (svc !== SVC || ev !== EV || !this.cur) return;
+        if (svc !== SVC || ev !== EV || !this.cur || !this.cur.written) return;
         const r = parse(hex), c = this.cur;
         if (!r) return;
         if (r.reject !== undefined) { this.finish(null, Object.assign(new Error(`refused by the gateway (${hex2(r.reject)})`), { code: r.reject, gateway: true })); return; }
@@ -165,7 +189,7 @@ if (require.main === module && process.argv.includes('--test')) {
     assert.deepStrictEqual(parse('0000000cf0f271010f0b6e00037f2e31000c00000000'), { unit: 0x6e, uds: [0x7f, 0x2e, 0x31] });
     assert.strictEqual(parse('zz'), null);
     // the queue: one at a time, pending extends, NRC rejects, the next one goes after
-    const sent = [], hmi = (l) => { sent.push(l); return Promise.resolve('ok 00000001'); };
+    const sent = [], hmi = (l, low, cleanup, write) => { write(); sent.push(l); return Promise.resolve('ok 00000001'); };
     const u = new Uds(hmi), out = [];
     const ev = (unit, bytes) => {
         const b = Buffer.concat([Buffer.from([0xf0, 0xf2, 0x71, 1, 0x0f, 0x0b, unit, 0, bytes.length]), Buffer.from(bytes)]);

@@ -14,7 +14,8 @@ function fixture(manualAck) {
         module, require, Buffer, console, process: { argv: [] }, setTimeout: timeout, clearTimeout: clear
     }, { filename: source });
     const api = module.exports;
-    const u = new api.Uds(line => {
+    const u = new api.Uds((line, low, cleanup, write) => {
+        if (write()) return Promise.resolve('error cancelled');
         wire.push(line);
         return manualAck ? new Promise((resolve, reject) => acks.push({ resolve, reject })) : Promise.resolve('ok');
     });

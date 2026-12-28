@@ -222,6 +222,13 @@ function main() {
      * when no UDS request / subscription waits (hmictl holds a call to a service the car lacks up 3 s) */
     let child = null, out = '', busy = null, busyTimer = null;
     const queue = [], lowQueue = [];
+    let manualStop = null;
+    function resumeGetters(motion) {
+        if (manualStop !== motion) return;
+        manualStop = null;
+        clearTimeout(motion.getterTimer);
+        pump();
+    }
     const hmi = (line, low, cleanup, beforeWrite) => new Promise((res) => {
         if (transportClosed || (shuttingDown && (!cleanup || !child))) { res('error service shutting down'); return; }
         (low ? lowQueue : queue).push({ line, res, cleanup: cleanup === true, beforeWrite }); pump();
@@ -235,17 +242,28 @@ function main() {
             if (!child) return; // never respawn a helper while stopping
         }
         if (busy || !(queue.length || lowQueue.length)) return;
+        // Don't start a background getter while the next STOP is imminent.
+        // A line already in flight must finish in order.
+        if (manualStop && !queue.length && !shuttingDown) return;
         if (!child) {
             child = /\.js$/.test(HMICTL) ? spawn(process.execPath, [HMICTL, 'serve'], { stdio: ['pipe', 'pipe', 'inherit'] })
                 : spawn(HMICTL, ['serve'], { stdio: ['pipe', 'pipe', 'inherit'] });
             child.on('error', (e) => { resetStanding(); log('hmictl: ' + e.message); });
             child.stdin.on('error', (e) => { resetStanding(); log('hmictl: ' + e.message); });
+            let partialRequest = null;
             child.stdout.on('data', (d) => {
+                // An ACK can dispatch the next line while parsing this chunk.
+                // Events already in the buffer (including a split line) can
+                // only belong to the request written before their first byte.
+                const receivedFor = diag.cur && diag.cur.written ? diag.cur : null;
+                let request = out ? partialRequest : receivedFor;
                 out += d;
                 for (let n; (n = out.indexOf('\n')) >= 0; out = out.slice(n + 1)) {
                     const line = out.slice(0, n);
-                    if (line.startsWith('ev ')) onEvent(line); else if (/^(ok|error)\b/.test(line)) done(line);
+                    if (line.startsWith('ev ')) onEvent(line, request); else if (/^(ok|error)\b/.test(line)) done(line);
+                    request = receivedFor;
                 }
+                partialRequest = out ? request : null;
             });
             child.on('exit', (c) => {
                 resetStanding();
@@ -276,7 +294,7 @@ function main() {
         });
     }
 
-    const diag = new uds.Uds(hmi, log);
+    const diag = new uds.Uds(hmi, log, () => !!(mover.motion && mover.motion.stopTiming));
     const car = { speed: null, speedAt: 0, zeroSince: 0, rpm: null, rpmAt: 0, ambientOn: null, on: false, mode: null, cond: null,
         door: { driver: null, passenger: null }, occ: { driver: null, passenger: null } };
     // 0.6.13: mono() of the last cluster reset sent, also from before a restart (RESET_FILE; unreadable: none); a failing
@@ -401,9 +419,11 @@ function main() {
         if (v === null || v === car.mode) return;
         car.mode = v; log(`drive mode ${amb.MODES[v] || v} (${hex})`); publishAmbient(); lightSoon(); push();
     }
-    function onEvent(line) {
+    function onEvent(line, request) {
         const w = line.split(' '), svc = parseInt(w[1], 16), ev = parseInt(w[2], 16);
-        if (svc === uds.SVC) diag.onEvent(svc, ev, w[3]);
+        if (svc === uds.SVC) {
+            if (request && request === diag.cur) diag.onEvent(svc, ev, w[3]);
+        }
         else if (shuttingDown) return;
         else if (svc === 0xb519 && ev === 0x8008) speed(w[3]);
         else if (svc === 0xb512 && ev === 0x8003) ambientStatus(w[3]);
@@ -914,9 +934,17 @@ function main() {
             if (!matches || g.released) return;
             g.released = true;
             g.cleanRelease = !!(owned && !g.motion.why);
+            if (g.cleanRelease) {
+                manualStop = g.motion;
+                g.motion.stopTiming = {clock:mono, start:mono(), sent:[], reply:[]};
+                // A long or repeated pending response must not starve speed/RPM
+                // polling. Expiry only resumes getters, never acknowledges STOP.
+                g.motion.getterTimer = setTimeout(() => resumeGetters(g.motion), 1000);
+            }
             if (owned) stopJob();
             g.done.then(async why => {
                 const m = g.motion;
+                resumeGetters(m); // even after a disconnect, refusal or failed stop
                 const refused = g.refusal && m.moveRefused && m.failure && m.stopReplies === 2 &&
                     mover.stopFailures === g.failures;
                 const final = refused ? await m.finalRead : null;
@@ -924,7 +952,7 @@ function main() {
                 const quiet = !seatWork() && !mover.motion && !mover.stopUnconfirmed &&
                     !restoreUncertain && !shuttingDown && owner === c;
                 const idle = quiet && (!mover.failed || (g.refusal && mover.failed === g.previous && g.previous.isolated));
-                const clean = idle && g.cleanRelease && why === 'stopped' && g.motion.accepted === true &&
+                const clean = idle && g.cleanRelease && why === 'stopped' && m.accepted === true && m.stopReplies === 2 &&
                     mover.stopFailures === g.failures;
                 const at = final && mover.sampleAt[g.seat][g.axis];
                 const isolated = quiet && final && mover.failed === m.failure && mover.stopFailures === g.failures &&
@@ -942,6 +970,13 @@ function main() {
                     push();
                 }
                 c.write(JSON.stringify({jogStopG32:reply}) + '\n');
+                const t = m.stopTiming;
+                if (t) {
+                    const ms = (a,b) => Number.isFinite(b-a) ? Math.round(b-a)+'ms' : '-';
+                    log(`manual timing ${g.seat} ${g.axis} ${result} wait=${ms(t.start,t.sent[0])}` +
+                        ` stop1=${ms(t.sent[0],t.reply[0])} gap=${ms(t.reply[0],t.sent[1])}` +
+                        ` stop2=${ms(t.sent[1],t.reply[1])} total=${ms(t.start,mono())}`);
+                }
             });
             return;
         }
