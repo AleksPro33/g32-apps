@@ -150,6 +150,9 @@ function recordSdkMessage(level, message) {
 const log = {};
 ['error', 'warn', 'info', 'debug'].forEach((lvl) => {
     log[lvl] = (...a) => {
+        // App errors bypass recordSdkMessage. MainApp can still accept
+        // appStatus after a failed background task or screen startup.
+        if (lvl === 'error' && localNotices && !localNotices.finished) localNotices.failed = true;
         const msg = a.map((x) => (x && x.stack) ? x.stack : (typeof x === 'object' ? JSON.stringify(x) : String(x))).join(' ');
         try { sdkLog[lvl](SPEC.id + ': ' + msg); } catch (e) {}
         if (lvl !== 'debug' || process.env.MGU_DEBUG) fileLog(lvl.toUpperCase(), msg);

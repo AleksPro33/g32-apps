@@ -59,6 +59,7 @@ const background = bg => require('./background')(bg, limitFor);
 
 mgu.run({
     localStatusOnly: true,
+    localSdkNotices: true,
     background,
     async start(ctx) {
         const { ui, settings } = ctx;

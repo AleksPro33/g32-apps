@@ -64,7 +64,7 @@ module.exports={
       "kind": "app",
       "name": "Прогрев",
       "source": "G32",
-      "version": "1.12.22",
+      "version": "1.12.23",
       "requires": {
         "idrive7-renderd": "2.1.15",
         "iteriodev-comfort": "0.7.0"
@@ -107,7 +107,7 @@ module.exports={
       "kind": "app",
       "name": "Звук",
       "source": "G32",
-      "version": "1.0.4",
+      "version": "1.0.5",
       "requires": {}
     },
     {
