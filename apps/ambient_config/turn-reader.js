@@ -1,6 +1,22 @@
 'use strict';
 const {errorText}=require('./turn-monitor');
 
+// Never put a native exception, BMW payload or arbitrary error code into the log.
+function lampFailure(error){
+    const raw=error && (error.code!=null?error.code:error.errno);
+    const code=(typeof raw==='string' && /^(ETIMEDOUT|E_TIMEOUT|TIMEOUT|EACCES|EPERM|E_READ|ENOTCONN|E_UNAVAILABLE|EINVAL|ECONNRESET|ENOSYS)$/.test(raw)) ||
+        (Number.isInteger(raw) && Math.abs(raw)<=65535) ? '/'+raw : '';
+    const timeout=/time[\s_-]*d?[\s_-]*out/i.test(errorText(error));
+    return (timeout?'timeout':'exception')+code;
+}
+
+function logLampRead(s,row,probe,outcome,elapsed,limit){
+    const channel=row.i===3?'CDS2':'Indicators';
+    const detail=outcome+'/'+Math.round(elapsed)+'/'+limit;
+    s.trace.add(probe?'probe':'readError',row.i+'/'+detail);
+    if(s.trace.notice)s.trace.notice('read'+row.i,channel+'/'+(probe?'probe':'live')+'/'+detail);
+}
+
 // The control loop never waits for the diagnostic getters. Only one
 // outstanding diagnostic request per field, including across page changes.
 class TurnReader {
@@ -27,6 +43,8 @@ class TurnReader {
             this.lampEpoch=(this.lampEpoch||0)+1;
             s.sampleRise=s.lastLampEvent=s.ignoredSource=null;
             this.lampCursor=0;
+            this.cdsFailures=0;
+            this.cdsProbed=false;
             if(s.rhythm){
                 delete s.rhythm.levels['Indicators/read'];
                 delete s.rhythm.levels['CDS2/read'];
@@ -68,21 +86,42 @@ class TurnReader {
                 this.active() && sub.available!==false && row.serial===serial &&
                 row.group.service!=='offline' && row.group.service!=='error' &&
                 (s.lastLampEvent==null || s.lastLampEvent<start);
+            // Replace one ordinary retry, never add a concurrent request. A
+            // slow getter must not block a working alternate or time a flash.
+            const probe=row.i===3 && !this.cdsProbed && this.cdsFailures>=2 &&
+                this.lampRows.length===1 && !s.source;
+            const limit=probe?500:100;
+            if(probe)this.cdsProbed=true;
             this.lampBusy=row.pending=true;
             try{
-                const value=await sub.proxy.getValue(row.field,100);
+                let value, failure;
+                try{value=await sub.proxy.getValue(row.field,limit);}
+                catch(e){failure=lampFailure(e);}
                 if(valid()){
-                    if(value==null || s.clock.now()-start>100)throw Error('Нет свежего ответа ламп');
-                    row.readError=null;
-                    row.reads++;
-                    s.lamp(value,row.i===2?'Indicators':'CDS2',true);
+                    const now=s.clock.now(),elapsed=now-start;
+                    if(!failure && value==null)failure='empty';
+                    if(!failure && elapsed>limit)failure='late';
+                    if(failure || probe){
+                        row.lampRetry=now+3000;
+                        if(s.rhythm)delete s.rhythm.levels[row.i===2?'Indicators/read':'CDS2/read'];
+                        if(failure){
+                            if(row.i===3)this.cdsFailures++;
+                            row.readError=failure==='empty'?'Пустой ответ':failure==='late'?
+                                'Ответ позже '+limit+' мс':failure;
+                        }
+                        logLampRead(s,row,probe,failure || 'reply',elapsed,limit);
+                    }else{
+                        if(row.i===3)this.cdsFailures=0;
+                        row.readError=null;
+                        row.reads++;
+                        s.lamp(value,row.i===2?'Indicators':'CDS2',true);
+                    }
                 }
             }catch(e){
                 if(valid()){
-                    row.readError=errorText(e);
-                    s.trace.add('readError',row.i);
                     row.lampRetry=s.clock.now()+3000;
-                    if(s.rhythm)delete s.rhythm.levels[row.i===2?'Indicators/read':'CDS2/read'];
+                    row.readError='Ошибка обработки ответа';
+                    logLampRead(s,row,probe,'handler',s.clock.now()-start,limit);
                 }
             }finally{this.lampBusy=row.pending=false;}
         }

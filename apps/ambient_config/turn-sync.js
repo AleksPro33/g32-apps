@@ -17,11 +17,28 @@ const TURN_NO = { 1: 'both', 6: 'both', 7: 'left', 8: 'right', 9: 'left', 10: 'r
 const CONTROL={1:'left',3:'left',2:'right',4:'right',8:'both',
     DAUER_BLINKEN_LINKS_EIN:'left',TIPP_BLINKEN_LINKS_EIN:'left',
     DAUER_BLINKEN_RECHTS_EIN:'right',TIPP_BLINKEN_RECHTS_EIN:'right',BEIDSEITIGES_BLINKEN_EIN:'both'};
-const directionKey=v=>v && typeof v==='object' && v.activeFunctionIndicateDirection==null &&
-    v.controlIndicateDirection!=null?'controlIndicateDirection':'activeFunctionIndicateDirection';
-const turnOf = (v) => {
-    const key=directionKey(v);
+const ACTIVE='activeFunctionIndicateDirection', CONTROL_KEY='controlIndicateDirection';
+const OVERLAY='overlayFunctionIndicateDirection';
+const manual=x=>x===6 || x==='WARNBLINKEN_MANUELL';
+const neutral=x=>x==null || x===0 || x==='BLINKEN_AUS' ||
+    x===255 || x==='SIGNAL_UNBEFUELLT' || x===253 || x===254 ||
+    x==='RESERVIERT_FEHLER' || x==='RESERVIERT_NICHT_VERFUEGBAR';
+function directionKey(v,field){
+    if(!v || typeof v!=='object')return ACTIVE;
+    const active=v[ACTIVE], overlay=field===2?v[OVERLAY]:null;
+    // Only the explicit manual hazard in Light 2 can overlay a normal
+    // turn. Never promote lock, alarm or other unknown active functions.
+    const functionSide=typeof active==='number'?TURN_NO[active]:TURN[active];
+    if(manual(overlay) && (neutral(active) || functionSide==='left' || functionSide==='right'))return OVERLAY;
+    const control=v[CONTROL_KEY];
+    if(neutral(active) && neutral(overlay) && (control===8 || control==='BEIDSEITIGES_BLINKEN_EIN'))return CONTROL_KEY;
+    if(active==null && control!=null && neutral(overlay))return CONTROL_KEY;
+    if(active==null && overlay!=null)return OVERLAY;
+    return ACTIVE;
+}
+const turnOf = (v,key) => {
     const x = v && typeof v === 'object' ? v[key] : v;
+    if(key===OVERLAY)return manual(x)?'both':null;
     const table = key==='controlIndicateDirection'?CONTROL:typeof x === 'number' ? TURN_NO : TURN;
     return Object.prototype.hasOwnProperty.call(table, x) ? table[x] : null;
 };
@@ -33,6 +50,14 @@ const {TurnReader}=require('./turn-reader');
 const {TurnTrace}=require('./turn-trace');
 const Stalk=require('./turn-stalk');
 const LAMP = { BLINKER_LINKS_EIN: 1, BLINKER_RECHTS_EIN: 2, BEIDE_BLINKER_EIN: 3, BEIDE_BLINKER_AUS: 0 };
+// Do not log arbitrary text or the rest of a vehicle message.
+function code(x,table){
+    if(x==null)return '-';
+    if(Number.isInteger(x) && x>=0 && x<=255)return String(x);
+    if(typeof x!=='string' || !/^[A-Z_][A-Z_0-9]*$/.test(x))return '?';
+    if(Object.prototype.hasOwnProperty.call(table,x) || neutral(x))return x;
+    return /^(DWA_BLINKEN|UEBERFALLALARM|ANKUENDIGUNGSBLINKEN_(OEFFNEN|SCHLIESSEN|REMOTE_MOTORSTART)|QUITTIERUNGSBLINKEN_(ENTSCHAERFEN|SCHAERFEN))$/.test(x)?x:'?';
+}
 const mono = () => { const t = process.hrtime(); return t[0] * 1000 + t[1] / 1e6; };
 const shiftOf = (n) => Number.isInteger(n) && Math.abs(n) <= 200 ? n : 0;
 const periodOf = n => Number.isInteger(n) && n>=480 && n<=1100 ? n : 0;
@@ -61,8 +86,22 @@ class TurnSync {
     }
 
     watch(signals, log) {
-        const subscribe = (iface, fields,service) => Promise.resolve(this.monitor.watch(signals,log,iface,fields,service))
-            .then(()=>this.reader.update());
+        const subscribe = (iface,fields,service) => {
+            const name=iface===LIGHT?'Light':'CDS2';
+            const onService=state=>{
+                this.trace.notice(name,'service='+state);
+                if(service)service(state);
+            };
+            return Promise.resolve(this.monitor.watch(signals,log,iface,fields,onService)).then(()=>{
+                this.reader.update();
+                for(const row of this.monitor.rows.concat(this.monitor.stalks)){
+                    if(!row.group || row.group.iface!==iface)continue;
+                    const a=this.monitor.access(row);
+                    this.trace.notice('sub.'+row.field,'service='+a.service+' event='+Number(a.notifier)+
+                        ' get='+Number(a.getter)+' subscribe='+a.subscription+' received='+row.events);
+                }
+            });
+        };
         subscribe(LIGHT, {
             StatusFunctionsIndicators: (v) => this.direction(v, 1),
             StatusFunctionsIndicators2: (v) => this.direction(v, 2),
@@ -112,6 +151,7 @@ class TurnSync {
             this.lastStalk = null;
         }
         this.stalkIndex=null;
+        this.overlayHazard=false;
         this.readField=null;
         this.owner=null;
         this.clock.clear(this.timer);
@@ -128,6 +168,8 @@ class TurnSync {
     // channel owns the gesture through release. Never infer hazards here.
     stalk(value,index){
         const signal=Stalk.decode(value);
+        const raw=value && typeof value==='object'?value.operationColumnStalks:value;
+        this.trace.notice('stalk'+index,'code='+(Number.isInteger(raw) && raw>=0 && raw<=255?raw:'?'));
         this.trace.add('stalk'+index,signal?signal.side?(signal.side+(signal.latched?'-hold':'-tap')):'off':'invalid');
         this.monitor.stalkValue(index,signal);
         if(this.control._away || this.reader.closed || this.side==='both' ||
@@ -185,13 +227,18 @@ class TurnSync {
     observe(v,i,read) {
         try {
             const dir=i<2;
-            const key=dir?directionKey(v):'statusIndicateDirection';
+            const key=dir?directionKey(v,i+1):'statusIndicateDirection';
             const raw=v && typeof v==='object'?v[key]:v;
             const n=typeof raw==='number'?raw:LAMP[raw];
-            const side=dir?turnOf(v):n===1?'left':n===2?'right':n===3?'both':null;
+            const side=dir?turnOf(v,key):n===1?'left':n===2?'right':n===3?'both':null;
             const reason=raw==null?'empty':(!dir && n===0 || dir && (raw===0||raw==='BLINKEN_AUS'))?'off':
                 !side?'unknown':this.control._away?'away':!dir && !this.side?'lampOnly':'ok';
             const at=this.clock.now();
+            const obj=v && typeof v==='object'?v:null;
+            const codes=dir?'active='+code(obj?obj[ACTIVE]:v,TURN)+' control='+code(obj && obj[CONTROL_KEY],CONTROL)+
+                ' overlay='+code(obj && obj[OVERLAY],TURN):'lamp='+code(raw,LAMP);
+            this.trace.notice((read?'sample':'event')+i,codes+' result='+(side || reason)+
+                ' held='+Number(!!(this.control.lights && this.control.lights.held))+' away='+Number(!!this.control._away));
             this.trace.add((read?'read':'event')+i,side || reason);
             this.monitor.record(i,v,key,raw,side,reason,at,read);
         }catch(e){ /* keep signal handling independent of the display */ }
@@ -199,11 +246,16 @@ class TurnSync {
 
     direction(v, field, read) {
         this.observe(v,field===2?1:0,read);
-        if (this.control._away || this.reader.closed || v == null || (typeof v === 'object' && v[directionKey(v)] == null)) return;
-        const side = turnOf(v), now = this.clock.now();
+        const selected=directionKey(v,field);
+        if (this.control._away || this.reader.closed || v == null || (typeof v === 'object' && v[selected] == null)) return;
+        const side = turnOf(v,selected), now = this.clock.now();
+        // Light 1 has no overlay field. Its idle echo cannot clear a
+        // manual hazard confirmed by Light 2.
+        if(this.overlayHazard && field!==2)return;
         if(read && (!this.reader.active() || (this.side && this.stalkIndex==null && this.owner!==field) ||
             (this.eventsAt[field]!=null && now-this.eventsAt[field]<600)))return;
         if(this.stalkIndex!=null && !side)return; // idle or unrelated field
+        this.overlayHazard=selected===OVERLAY && side==='both';
         if(side && this.stalkIndex!=null){
             this.stalkIndex=null;
             this.rhythm.stalk=false;
@@ -226,7 +278,8 @@ class TurnSync {
             this.readField=null;
         }
         if (!side) return this.stop(true);
-        const key = JSON.stringify([v.controlIndicateDirection, typeof v==='object'?v.activeFunctionIndicateDirection:v]);
+        const key = JSON.stringify([v.controlIndicateDirection, typeof v==='object'?v.activeFunctionIndicateDirection:v,
+            this.overlayHazard?6:null]);
         if (side !== this.side) {
             this.finishSeries();
             this.gesture++;

@@ -25,7 +25,8 @@ async function rig(fields,on){
     };
     const result={available:true,proxy:{getValue(name,timeout){
         if(on!==false && (name===f||name===g))assert(timeout===400 || timeout===3000);
-        else if(on!==false && (name===lamp || name==='statusIndicate'))assert(timeout===100 || timeout===3000);
+        else if(on!==false && (name===lamp || name==='statusIndicate'))assert(timeout===100 || timeout===3000 ||
+            (name==='statusIndicate' && timeout===500));
         else assert.strictEqual(timeout,3000);
         calls.push(name);
         const v=values[name];
@@ -254,6 +255,58 @@ async function run(){
     await late.advance(58);late.cd.statusIndicate(1);
     eq(late.c._turnPhase,true);eq(late.s.period,638);eq(late.s.fromRead,false);
     late.s.stop();
+    // Error kinds must be unambiguous. No raw fields or native error text
+    // can leak to either the gesture trace or the standalone notice.
+    for(const [response,kind] of [
+        [null,'empty'],[Error('timed out secret'),'timeout'],
+        [{code:'ETIMEDOUT',message:'secret'},'timeout/ETIMEDOUT'],
+        [{code:'EACCES',message:'secret'},'exception/EACCES'],
+        [{code:'secret',message:'private'},'exception'],
+        [{errno:32,message:'private'},'exception/32']
+    ]){
+        const test=await rig({statusIndicate:get}), notices=[],parts=[];
+        test.s.trace.notice=(k,v)=>{if(k==='read3')notices.push(k+'='+v);};
+        test.s.trace.add=(k,v)=>{if(k==='readError')parts.push(k+'='+v);};
+        test.values.statusIndicate=()=>response===null?null:Promise.reject(response);
+        test.h.IndicatorSteeringColumn(8);
+        await test.advance(2999);
+        eq(test.calls.length,1);
+        eq(parts,['readError=3/'+kind+'/0/100']);
+        eq(notices,['read3=CDS2/live/'+kind+'/0/100']);
+        eq(test.s.source,null);
+        test.s.stop();eq(test.pending.size,0);
+    }
+    const over=await rig({statusIndicate:get}),notice=[];
+    over.s.trace.notice=(k,v)=>{if(k==='read3')notice.push(v);};
+    over.values.statusIndicate=()=>new Promise(resolve=>{finish=resolve;});
+    over.h.IndicatorSteeringColumn(8);
+    const overFlight=over.advance(1);
+    await over.advance(136);finish(1);await overFlight;
+    eq(notice,['CDS2/live/late/136/100']);eq(over.s.source,null);
+    over.s.stop();
+
+    for(const mode of ['reply','timeout','cancel','event']){
+        const x=await rig({statusIndicate:get}),timeouts=[],details=[];
+        x.s.trace.notice=(k,v)=>{if(k==='read3')details.push(v);};
+        x.values.statusIndicate=limit=>{
+            timeouts.push(limit);
+            if(limit===100)return Promise.reject(Error('timeout'));
+            if(mode==='timeout')return Promise.reject(Error('ETIMEDOUT'));
+            if(mode==='cancel')x.s.stop();
+            if(mode==='event')x.cd.statusIndicate(1);
+            return {statusIndicateDirection:1,statusIndicateDirectionStop:1};
+        };
+        x.h.IndicatorSteeringColumn(8);
+        await x.advance(6000);eq(timeouts,[100,100]);
+        await x.advance(240);eq(timeouts,[100,100,500]);
+        eq(x.s.source,mode==='event'?'CDS2':null);
+        eq(x.s.monitor.rows[3].reads,0);
+        if(mode==='reply'||mode==='timeout'){
+            eq(details[2],'CDS2/probe/'+mode+'/0/500');
+            await x.advance(7100);eq(timeouts,[100,100,500,100,100]);
+        }else eq(details.length,2);
+        x.s.stop();eq(x.pending.size,0);
+    }
     console.log('PASS direct turn reader: '+checks+' checks');
 }
 run().catch(e=>{console.error(e);process.exitCode=1;});

@@ -5,6 +5,24 @@ class TurnTrace {
     constructor(clock,log){
         this.clock=clock;
         this.log=log;
+        this.notices=Object.create(null);
+    }
+    // Outside a recognised gesture there used to be no evidence of an
+    // unrecognised input. Only fixed field names and normalised codes here.
+    // Bound each channel independently so a noisy stalk cannot hide hazards.
+    notice(channel,value){
+        try{
+            const now=Math.round(this.clock.now());
+            const n=this.notices[channel] || (this.notices[channel]={start:now,count:0,skipped:0});
+            if(now-n.start>=30000){n.start=now;n.count=0;}
+            if(n.count>=120 || (n.value===value && now-n.at<5000)){
+                n.skipped++;
+                return;
+            }
+            this.log.info('turn: input t='+now+' '+channel+' '+value+
+                (n.skipped?' skipped='+n.skipped:''));
+            n.at=now;n.value=value;n.count++;n.skipped=0;
+        }catch(e){ /* logging must not affect a signal */ }
     }
     begin(id,side,now,origin){
         this.end('switch');

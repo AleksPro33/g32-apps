@@ -365,6 +365,58 @@ for(const right of [false,true]) {
     check(x.sync.period===638,'invalid manual period ignored');
     x.control.stop();
 }
+// ID7: Light 2 can describe manual warning lights in the overlay field.
+// Logging must survive an unrecognised gesture and never include arbitrary data.
+{
+    const x=rig({turnFrontOnly:true,hazardRed:true,blinkBoth:true});
+    const lines=[];
+    x.sync.trace.log={info:m=>lines.push(m)};
+    const f=x.body.StatusFunctionsIndicators2;
+    const emit=(a,c,o)=>f({activeFunctionIndicateDirection:a,controlIndicateDirection:c,
+        overlayFunctionIndicateDirection:o,extra:'private'});
+    const stop=()=>emit(0,0,0);
+    x.lamp(3);x.cds.statusIndicate(3);
+    emit('private',0,'private');
+    check(!x.sync.side && !x.sync.trace.tag && lines.some(l=>l.includes('event3 lamp=3')) &&
+        lines.some(l=>l.includes('event1 active=? control=0 overlay=?')) &&
+        !lines.join('').includes('private'),'pre-gesture log, sanitised and independent of side');
+    for(const n of [2,3,4,5,11,14,15,26,'DWA_BLINKEN','ANKUENDIGUNGSBLINKEN_OEFFNEN']){
+        emit(n,8,6);emit(0,8,n);emit(0,0,n);
+        check(x.sync.side===null,'no alarm or locking hazard '+n);
+    }
+    x.body.StatusFunctionsIndicators({activeFunctionIndicateDirection:0,overlayFunctionIndicateDirection:6});
+    check(!x.sync.side,'overlay only defined on field two');
+    for(const on of [6,'WARNBLINKEN_MANUELL']){
+        emit(0,0,on);
+        check(x.sync.side==='both' && x.sync.monitor.rows[1].last.key==='overlayFunctionIndicateDirection','recognise manual overlay');
+        expectDoors(x,[5,9,12,16],'overlay four tops only');
+        x.direction(0);x.body.IndicatorSteeringColumn(8);
+        check(x.sync.side==='both','unrelated primary idle and stalk cannot cancel overlay');
+        for(let i=0;i<5;i++){
+            x.cds.statusIndicate(3);check(x.at(0).bright===100 && x.at(0).rgb.join()==='255,0,0','overlay on');
+            x.advance(300);x.cds.statusIndicate(0);check(x.at(0).bright===0,'overlay off');
+            x.advance(370);
+        }
+        check(x.sync.hazardPeriod===670,'overlay follows confirmed lamp period');
+        stop();check(!x.sync.side && x.idle(),'owner clear');
+    }
+    emit(7,3,6);check(x.sync.side==='both','manual overlay above a left turn');
+    emit(7,3,0);check(x.sync.side==='left','left turn resumes after overlay');
+    stop();
+    emit(255,8,255);check(x.sync.side==='both','bilateral control with unfilled active');
+    stop();
+    emit(0,'BEIDSEITIGES_BLINKEN_EIN',0);check(x.sync.side==='both','bilateral control with idle active');
+    stop();
+    f({overlayFunctionIndicateDirection:6});check(x.sync.side==='both','overlay alone');
+    f({overlayFunctionIndicateDirection:0});check(!x.sync.side,'overlay-only off');
+    x.control.away(true);emit(0,0,6);check(!x.sync.side,'sleep guard');x.control.away(false);
+    const before=lines.length;
+    for(let i=0;i<1000;i++)emit(0,0,0);
+    check(lines.length-before<=1,'repeated idle frames are rate limited');
+    x.sync.trace.log={info(){throw Error('log unavailable');}};
+    emit(0,0,6);check(x.sync.side==='both','failure to log must not suppress a valid signal');
+    stop();x.control.stop();
+}
 // A confirmed hazard direction drives the same four tops on either map.
 // Lighting-only flashes (lock, alarm) still cannot initiate a gesture.
 for(const map of [L.BDC_G11,undefined])for(const red of [true,false]){
