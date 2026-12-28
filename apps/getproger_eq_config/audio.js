@@ -46,13 +46,47 @@ class Audio {
             try {
                 this.command = await this.signals.proxy(COMMAND, '1');
                 for (const name of ['mainSinkSoundPropertyChanged', 'systemPropertyChanged']) {
-                    if (this.signals.on) await this.signals.on(this.command, name, () => this.changed(), this.log).catch((e) => this.note(e));
+                    if (this.signals.on) await this.signals.on(this.command, name,
+                        event => this.changed(name==='mainSinkSoundPropertyChanged' ? event : null),
+                        this.log).catch((e) => this.note(e));
                 }
             } catch (e) { this.commandError=e; this.note(e); }
         }
         this.ready = true;
     }
-    changed() { if (this.onChange) this.onChange(); }
+    changed(event) {
+        const active=this.feedback, point=event && event.soundProperty;
+        if (active && point && event.sinkID===1 && point.type===active.type && point.value===active.value) {
+            active.seen=true;
+            if (active.wake) active.wake();
+        }
+        if (this.onChange) this.onChange();
+    }
+    // Install the listener before sending. A broadcast can prompt a fresh read,
+    // never confirm a write. Keep the original slow-provider retries intact.
+    async writeConfirmed(type,value,write,confirmed) {
+        if (this.feedback) throw Error('busy');
+        const pending=this.feedback={type,value,seen:false,wake:null};
+        try {
+            await write();
+            if (await confirmed()) return;
+            if (!pending.seen) await new Promise(resolve=>{
+                const done=()=>{
+                    clearTimeout(timer);
+                    pending.wake=null;
+                    resolve();
+                };
+                const timer=setTimeout(done,8);
+                pending.wake=done;
+            });
+            if (await confirmed()) return;
+            for (const delay of [30,60,90,180]) {
+                await new Promise(resolve=>setTimeout(resolve,delay));
+                if (await confirmed()) return;
+            }
+            throw Error('unconfirmed');
+        } finally { this.feedback=null; }
+    }
     async snapshot(primaryComplete) {
         // A diagnostic capture always needs its own full read after a normal poll.
         if (this.reading) {
@@ -155,21 +189,17 @@ class Audio {
             originals[id]=prior[id];
         }
         const check=async changed=>{
-            for (const delay of [0,30,60,90,180]) {
-                if (delay) await new Promise(resolve=>setTimeout(resolve,delay));
-                if (!allowed()) throw Error('interrupted');
-                const index=await guard();
-                if (!allowed()) throw Error('interrupted');
-                let pending=false;
-                for (const id of fields) {
-                    const raw=index[bindings[id].id].value;
-                    if (raw===want[id]) continue;
-                    if (id!==changed || raw!==originals[id]) throw Error('external');
-                    pending=true;
-                }
-                if (!pending) return;
+            if (!allowed()) throw Error('interrupted');
+            const index=await guard();
+            if (!allowed()) throw Error('interrupted');
+            let pending=false;
+            for (const id of fields) {
+                const raw=index[bindings[id].id].value;
+                if (raw===want[id]) continue;
+                if (id!==changed || raw!==originals[id]) throw Error('external');
+                pending=true;
             }
-            throw Error('unconfirmed');
+            return !pending;
         };
         await check();
         for (const id of ids) {
@@ -177,8 +207,8 @@ class Audio {
             if (!allowed()) throw Error('interrupted');
             attempted.push(id);
             want[id]=draft[id];
-            await this.writePoint(bindings[id],draft[id]);
-            await check(id);
+            await this.writeConfirmed(bindings[id].key,draft[id],
+                ()=>this.writePoint(bindings[id],draft[id]),()=>check(id));
         }
     }
     async apply(bindings, draft, base, allowed, guard, confirm, primary) {

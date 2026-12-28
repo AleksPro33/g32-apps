@@ -95,27 +95,22 @@ async function change(audio,history,base,target,allowed) {
         const current=await read();
         if(!allowed()||!same(current,base))throw Error('external');
         sent=true;
-        await write(target);
-        // Wait for propagation. A third value indicates a competing native edit.
-        for(const delay of [0,30,60,90,180]){
-            if(delay)await new Promise(resolve=>setTimeout(resolve,delay));
+        await audio.writeConfirmed(37,target,()=>write(target),async()=>{
             const live=await read();
-            if(same(live,expected)){
-                await new Promise(resolve=>setTimeout(resolve,180));
-                const confirmed=await read();
-                if(same(confirmed,expected) && allowed()){
-                    if(valid(prior)){
-                        // The durable pending record already covers this transition.
-                        try { history.save({from:base.id,to:target}); }
-                        catch(e) { audio.note(e); }
-                    }
-                    return confirmed;
-                }
-                throw Error('unstable');
-            }
+            if(same(live,expected))return true;
             if(!same(live,base))throw Error('external');
+            return false;
+        });
+        // A notification must never shorten the stability check.
+        await new Promise(resolve=>setTimeout(resolve,180));
+        const confirmed=await read();
+        if(!same(confirmed,expected)||!allowed())throw Error('unstable');
+        if(valid(prior)){
+            // The durable pending record already covers this transition.
+            try { history.save({from:base.id,to:target}); }
+            catch(e) { audio.note(e); }
         }
-        throw Error('unconfirmed');
+        return confirmed;
     } catch(e) {
         let restored=!sent;
         if(sent && allowed()){
