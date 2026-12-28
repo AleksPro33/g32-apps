@@ -52,7 +52,7 @@ module.exports={
       "kind": "app",
       "name": "Прогрев",
       "source": "G32",
-      "version": "1.12.19",
+      "version": "1.12.20",
       "requires": {
         "idrive7-renderd": "2.1.15"
       }

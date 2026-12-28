@@ -67,6 +67,8 @@ class ReadOnlyDiag {
         this.log = log;
         this.gapMs = (opts && opts.gapMs) || 25;
         this.silentAfter = (opts && opts.silentAfter) || 5;
+        // Optional ceiling for repeated NRC 78 (each pending reply restarts the response timer).
+        this.hardTimeoutMs = opts && Number.isInteger(opts.hardTimeoutMs) && opts.hardTimeoutMs > 0 ? opts.hardTimeoutMs : 0;
         this.misses = {};             // address -> requests in a row without an answer
         this.stats = { sent: 0, replies: 0, missed: 0, silent: 0, blocked: 0, ms: 0, timed: 0 };
         this.chain = Promise.resolve();
@@ -101,7 +103,9 @@ class ReadOnlyDiag {
             this.stats.sent++;
             const t0 = Date.now();
             const gen = this.gen;
-            const uds = await LINKS.get(this).physical(target, sid, d, timeoutMs || 1500, accept, {current: () => this.gen === gen});
+            const options = {current: () => this.gen === gen};
+            if (this.hardTimeoutMs) options.hardTimeoutMs = this.hardTimeoutMs;
+            const uds = await LINKS.get(this).physical(target, sid, d, timeoutMs || 1500, accept, options);
             if (uds) { this.stats.ms += Date.now() - t0; this.stats.timed++; }
             if (!uds) {
                 this.stats.missed++;

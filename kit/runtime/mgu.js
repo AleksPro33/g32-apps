@@ -482,6 +482,8 @@ class Ui {
  */
 function patchStartWidgetEvents(app) {
     const orig = app._createStartWidgetRhmiApplication;
+    // SDK 26.23.1 uses its public entry point and dispatches creation events itself.
+    if (typeof orig !== 'function' && typeof app.createStartWidgetRhmiApplication === 'function') return;
     if (typeof orig !== 'function') { log.warn('widget: this SDK has no start widget support'); return; }
     const replay = (self, cfg, list) => {
         (list || []).forEach((ev) => {

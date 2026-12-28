@@ -22,7 +22,20 @@ const isNum = (v) => typeof v === 'number' && isFinite(v);
 const GO = '#2fd27a';
 // above these the value is no longer "fine" (check) and then too hot; the Warm-up tab eases off the gearbox at 125 deg C
 const HOT = { oil: [120, 135], coolant: [110, 118], gearbox: [110, 125] };
-const PILL = { ok: 'OK', cold: 'Cold', check: 'Check', hot: 'Too hot', none: 'No data' };
+const NAMES = { oil: 'масло', coolant: 'ОЖ', gearbox: 'АКПП' };
+const SHORT = { oil: 'Oil', coolant: 'Coolant', gearbox: 'ATF' };
+function alert(s) {
+    for (const level of [1, 0]) {
+        const keys = Object.keys(HOT).filter(k => isNum(s[k]) && s[k] >= HOT[k][level]);
+        if (keys.length) return {
+            critical: level === 1,
+            text: (level ? 'Перегрев · ' : 'Высокая t° · ') + keys.map(k => NAMES[k]).join(', '),
+            ascii: (level ? 'HOT ' : 'Check ') + keys.map(k => SHORT[k]).join('/'),
+        };
+    }
+    return null;
+}
+const PILL = { ok: 'OK', cold: 'Прогрев', check: 'Проверить', hot: 'Перегрев', none: 'Нет данных' };
 const HARD_RPM = 3800, HARD_KW = 90, GENTLE_RPM = 2800;   // as the cool-down in main.js
 
 function temp(key, label, v, warm) {
@@ -30,9 +43,9 @@ function temp(key, label, v, warm) {
     const zones = [{ from: -40, to: warm, color: 'cold' }, { from: warm, to: check, color: 'go' }, { from: check, to: hot, color: 'warn' }, { from: hot, to: 160, color: 'crit' }];
     const base = { key, label, value: v, unit: 'C', scale: [0, 150], zones, temp: true, warm };
     if (!isNum(v)) return Object.assign(base, { state: 'none', text: 'Нет свежих данных' });
-    if (v < warm) return Object.assign(base, { state: 'cold', text: 'warming up' });
-    if (v >= hot) return Object.assign(base, { state: 'hot', text: 'too hot: drive gently' });
-    if (v >= check) return Object.assign(base, { state: 'check', text: 'hot: keep an eye on it' });
+    if (v < warm) return Object.assign(base, { state: 'cold', text: 'Прогрев' });
+    if (v >= hot) return Object.assign(base, { state: 'hot', text: 'Выше верхнего порога' });
+    if (v >= check) return Object.assign(base, { state: 'check', text: 'Температура повышена' });
     return Object.assign(base, { state: 'ok', text: 'В диапазоне' });
 }
 
@@ -46,29 +59,36 @@ function checks(s, set) {
     out.push({ key: 'battery', label: '12 V battery', value: b, unit: '%', scale: [0, 100],
         zones: [{ from: 0, to: 50, color: 'crit' }, { from: 50, to: 70, color: 'warn' }, { from: 70, to: 100, color: 'go' }],
         state: !isNum(b) ? 'none' : b < 70 ? 'check' : 'ok',
-        text: !isNum(b) ? 'Нет свежих данных' : b < 50 ? 'low charge: a long drive charges it' : b < 70 ? 'charge is a little low' : 'charged' });
+        text: !isNum(b) ? 'Нет свежих данных' : b < 50 ? 'Низкий заряд' : b < 70 ? 'Заряд ниже 70%' : 'Заряд в норме' });
     const r = s.range;
-    out.push({ key: 'fuel', label: 'Fuel', value: r, unit: 'km', scale: [0, 800],
+    out.push({ key: 'fuel', label: 'Fuel', value: r, unit: 'км', scale: [0, 800],
         zones: [{ from: 0, to: 80, color: 'crit' }, { from: 80, to: 150, color: 'warn' }, { from: 150, to: 800, color: 'go' }],
         state: !isNum(r) ? 'none' : r < 150 ? 'check' : 'ok',
-        text: !isNum(r) ? 'Нет свежих данных' : (r < 80 ? 'fill up soon' : r < 150 ? 'under 150 km left' : 'range left') + (isNum(s.fuel) ? ', ' + Math.round(s.fuel) + ' l in the tank' : '') });
+        text: !isNum(r) ? 'Нет свежих данных' : (r < 80 ? 'Мало топлива' : r < 150 ? 'Осталось менее 150 км' : 'Запас хода') + (isNum(s.fuel) ? ', ' + Math.round(s.fuel) + ' л в баке' : '') });
     const ty = s.tyres || {}, lo = ty.lowest;
-    out.push({ key: 'tyres', label: 'Tyre pressure', value: isNum(lo) ? Math.round(lo * 100) : null, unit: '%', scale: [70, 110],
+    const partial = ty.count !== 4;
+    const tyreText = !isNum(lo) ? 'Нет свежих данных' :
+        (partial && lo >= 0.95 ? 'Данные ' + (ty.count || 0) + '/4' :
+            (ty.which || '') + (partial ? ' · ' + (ty.count || 0) + '/4' : '')) +
+        (isNum(ty.age) ? ' · ' + ty.age + ' с' : '');
+    out.push({ key: 'tyres', label: 'Tyre pressure', value: isNum(lo) && (!partial || lo < 0.95) ? Math.round(lo * 100) : null, unit: '%', scale: [70, 110],
         zones: [{ from: 70, to: 90, color: 'crit' }, { from: 90, to: 95, color: 'warn' }, { from: 95, to: 110, color: 'go' }],
-        state: !isNum(lo) ? 'none' : lo < 0.95 ? 'check' : 'ok',
-        text: !isNum(lo) ? 'Нет свежих данных' : (ty.which || '') + (isNum(ty.age) ? ' · ' + ty.age + ' с назад' : '') });
+        state: !isNum(lo) ? 'none' : partial || lo < 0.95 ? 'check' : 'ok',
+        text: tyreText });
     return out;
 }
 
 function verdict(list) {
     const temps = list.filter((c) => c.temp), seen = temps.filter((c) => c.state !== 'none');
-    const notes = list.filter((c) => !c.temp && c.state === 'check').map((c) => c.label + ': ' + c.text);
+    const notes = list.filter((c) => !c.temp && c.state === 'check').map(c =>
+        c.key === 'tyres' ? 'Шины · ' + c.text : c.key === 'battery' ? 'Заряд АКБ ' + c.value + '%' : 'Запас хода ' + c.value + ' км');
     const hot = temps.filter((c) => c.state === 'hot'), cold = temps.filter((c) => c.state === 'cold');
     const names = l => l.map(c => ({oil:'масло двигателя',coolant:'ОЖ',gearbox:'масло АКПП'})[c.key]).join(', ');
     if (!seen.length) return { word: 'Нет данных', state: 'none', why: 'Нет свежих температур масла, ОЖ и АКПП.', notes };
-    if (hot.length) return { word: 'Too hot', state: 'hot', why: 'Высокая температура (' + names(hot) + ').', notes };
-    if (cold.length) return { word: 'Not yet', state: 'cold', why: 'Ниже порога прогрева (' + names(cold) + ').', notes };
-    if (temps.some(c => c.state === 'check')) return { word: 'Внимание', state: 'check', why: 'Повышенная температура. Проверьте показания.', notes };
+    if (hot.length) return { word: 'Перегрев', state: 'hot', why: 'Высокая температура (' + names(hot) + ').', notes };
+    const elevated = temps.filter(c => c.state === 'check');
+    if (elevated.length) return { word: 'Внимание', state: 'check', why: 'Повышенная температура (' + names(elevated) + ').', notes };
+    if (cold.length) return { word: 'Прогрев', state: 'cold', why: 'Ниже порога прогрева (' + names(cold) + ').', notes };
     if (seen.length !== 3) return { word: 'Нет данных', state: 'none', why: 'Нужны свежие температуры масла, ОЖ и АКПП.', notes };
     return { word: 'В норме', state: 'ok', why: 'Три температуры в заданных пределах. Расчёт без поправки на Stage 1.', notes };
 }
@@ -117,11 +137,11 @@ function cooldown(cv, t, x, y, w, s) {
     if (f > 0) cv.roundRect(x, y + 58, Math.max(8, w * f), 8, 4, GO);
     const pts = s.power || [], top = Math.max(7000, ...pts.map((p) => p[1] || 0));
     G.chart(cv, t, x - 36, y + 74, w + 36, 78, { padLeft: 36, padBottom: 18, xMin: -3, xMax: 0, xStep: 1, yMin: 0, yMax: top, yStep: top / 2,
-        yFmt: (v) => (v ? Math.round(v / 1000) + 'k' : '0'), xFmt: (v) => (v === 0 ? 'now' : v + ' min'),
+        yFmt: (v) => (v ? Math.round(v / 1000) + 'k' : '0'), xFmt: (v) => (v === 0 ? 'сейчас' : v + ' мин'),
         marks: [{ y: HARD_RPM, color: t.crit }, { y: GENTLE_RPM, color: GO }],
         series: [{ pts: pts.map((p) => [(p[0] - s.now) / 60000, p[1]]), color: t.accent, width: 2 },
             { pts: pts.map((p) => [(p[0] - s.now) / 60000, (p[2] || 0) / HARD_KW * HARD_RPM]), color: t.warn, width: 1.5 }] });
-    cv.text('rpm (red: hard, green: gentle), power in amber', x + w, y + 74, 13, t.dim, { align: 'right' });
+    cv.text('Обороты и мощность за 3 мин', x + w, y + 74, 13, t.dim, { align: 'right' });
 }
 
 function draw(cv, t, s) {
@@ -132,32 +152,32 @@ function draw(cv, t, s) {
     let y = 172;
     wrap(cv, vd.why, 18, 392).forEach((l) => { cv.text(l, 48, y, 18, t.text); y += 24; });
     if (isNum(s.eta) && vd.state === 'cold') {
-        cv.text('Прогноз до порога ~' + Math.max(1, Math.round(s.eta)) + ' min', 48, y + 8, 16, t.text, { font: 'bold', spacing: 0.3 });
+        cv.text('Прогноз до порога ~' + Math.max(1, Math.round(s.eta)) + ' мин', 48, y + 8, 16, t.text, { font: 'bold', spacing: 0.3 });
         y += 30;
     }
     if (vd.notes.length) {
         y += 10;
-        cv.text('Also check', 48, y, 14, t.warn, { font: 'bold', spacing: 0.3 });
-        vd.notes.slice(0, 2).forEach((n) => { wrap(cv, n, 16, 392).forEach((l) => { y += 22; cv.text(l, 48, y, 16, t.text); }); });
+        cv.text('Проверьте', 48, y, 14, t.warn, { font: 'bold', spacing: 0.3 });
+        vd.notes.forEach(n => { y += 20; cv.text(n, 48, y, 16, t.text); });
     }
-    if (s.cool) cooldown(cv, t, 48, Math.max(y + 34, 328), 392, s);
+    if (s.cool) cooldown(cv, t, 48, Math.max(y + 20, 328), 392, s);
     else if (isNum(s.outside)) {
         const o = Math.round(s.T(s.outside)) + s.tU();
-        cv.text('Outside ' + o + (s.outside < 5 ? ': a cold day, warming takes longer' : s.outside > 30 ? ': a hot day, watch the temperatures' : ''), 48, 494, 15, t.dim);
+        cv.text('На улице ' + o, 48, 494, 15, t.dim);
     }
     const W0 = 480, cw = 354, gap = 17, ch = 226;
     s.list.forEach((c, i) => {
         const x = W0 + (i % 3) * (cw + gap), yy = 44 + Math.floor(i / 3) * (ch + 16), sc = stateCol(t, c.state);
         G.panel(cv, t, x, yy, cw, ch, c.label);
-        const word = c.temp && c.state === 'ok' ? 'В норме' : c.temp && c.state === 'check' ? 'Hot' : PILL[c.state];
+        const word = c.temp && c.state === 'ok' ? 'В норме' : c.temp && c.state === 'check' ? 'Повышена' : PILL[c.state];
         G.pill(cv, t, x + cw - 120, yy + 14, 104, 28, word, { color: sc, size: 15, spacing: 0.3 });
         const val = c.temp ? s.T(c.value) : c.value, unit = c.temp ? s.tU() : c.unit;
         const vw = cv.text(isNum(val) ? String(Math.round(val)) : '--', x + 20, yy + 104, 52, isNum(val) ? t.text : t.dim, { font: 'num' }) || 60;
-        cv.text(unit + (c.key === 'tyres' && isNum(val) ? ' of target' : ''), x + 28 + vw, yy + 104, 20, t.dim);
-        cv.text(c.text + (c.temp && c.state === 'cold' ? ': ready at ' + Math.round(s.T(c.warm)) + s.tU() : ''), x + 20, yy + 134, 16, c.state === 'none' ? t.dim : t.text);
+        cv.text(unit + (c.key === 'tyres' && isNum(val) ? ' от цели' : ''), x + 28 + vw, yy + 104, 20, t.dim);
+        cv.text(c.text + (c.temp && c.state === 'cold' ? ' до ' + Math.round(s.T(c.warm)) + s.tU() : ''), x + 20, yy + 134, 16, c.state === 'none' ? t.dim : t.text);
         const scale = c.temp ? { scale: [0, 150], zones: c.zones, edges: [c.warm, c.zones[3].from] } : c;
         band(cv, t, x + 20, yy + 166, cw - 40, 14, scale, c.value, c.temp ? s.T : (v) => v);
     });
 }
 
-module.exports = { checks, verdict, draw, HOT };
+module.exports = { checks, verdict, draw, HOT, alert };

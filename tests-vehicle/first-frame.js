@@ -35,10 +35,11 @@ async function check(stage,mode) {
     assert.strictEqual(spec.version,catalog.find(c=>c.id===spec.id).version);
     const main = spec.screens[0].name;
     const Display = load('display').Display, Client = load('renderd').RenderClient;
-    const events = [], soft = [];
+    const events = [], soft = [], bars = [];
     let visible = false, focus = true, settings = false, vis, foc;
     const ui = {
         onVisible(fn){ vis = fn; }, onFocus(fn){ foc = fn; },
+        visible(name, on) { bars.push([name, on]); },
         isVisible(n){ return n === main ? visible : n === 'SETTINGS' && settings; }, hasFocus(){ return focus; }
     };
     const d = new Display(ui,log,spec,{onChange(){},get(k){
@@ -71,7 +72,9 @@ async function check(stage,mode) {
         });
     }
     const start = now;
+    if (spec.screens[0].deferBarUntilVisible) assert.strictEqual(bars.length, 0);
     show(true);
+    if (spec.screens[0].deferBarUntilVisible) assert.strictEqual(bars.length, spec.screens[0].buttons.length);
     if (mode === 'cancel') {
         advance(20); show(false); advance(500); assert(!g.visible);
         assert(!events.some(e=>e[0] === 'SHOW')); return;

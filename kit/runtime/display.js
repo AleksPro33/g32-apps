@@ -126,6 +126,7 @@ class Display {
             if (name === 'SETTINGS') { this._syncVisible(); if (!v) this._lost(); return; }
             if (name !== this.screen.name) return;
             if (v) this.barOff = 0;                   // the HMI builds the screen afresh
+            if (v && this.screen.deferBarUntilVisible) this._hmiBar();
             if (!v) this.closeSheet();
             this._syncVisible();
         });
@@ -591,6 +592,11 @@ class Display {
     /** The HMI's own bar buttons: hidden where the kit runs the screen (its bar, tabs and page buttons
      *  take their place), so none shows around an HMI popup; shown for every other path. */
     _hmiBar() {
+        // An autostart can connect the GPU before the RHMI state has models.
+        if (this.screen.deferBarUntilVisible && !this.ui.isVisible(this.screen.name)) {
+            this.hmiBarHidden = undefined;
+            return;
+        }
         const hide = this.ownable() && !this.blocked;
         if (this.hmiBarHidden === hide) return;
         this.hmiBarHidden = hide;

@@ -14,6 +14,7 @@ const EventEmitter = require('events');
 const RUN_RPM = 400, STOP_RPM = 300;
 const OFF_MS = 30000;          // stopped this long: the next run is a new start
 const OIL_WAIT_MS = 30000;     // the first oil reading after a start, at most this late
+const TEMP_MS = 20000;
 const COLD_C = 40;
 const LAST = 8;
 
@@ -27,6 +28,7 @@ class ColdStarts extends EventEmitter {
         this.warm = o.warm || (() => 90);
         this.now = o.now || Date.now;
         this.oilC = null;
+        this.oilAt = null;
         this.running = false;
         this.stoppedAt = -Infinity;
         this.run = null;        // the run now: { at, oil, cold, revved, counted }
@@ -41,15 +43,17 @@ class ColdStarts extends EventEmitter {
     reset() { this.s = this._empty(); this._save(); }
 
     oil(c) {
-        if (!isNum(c)) return;
-        this.oilC = c;
+        const now = this.now();
+        this.oilC = isNum(c) ? c : null;
+        this.oilAt = isNum(c) ? now : null;
         const r = this.run;
-        if (r && !r.counted && this.now() - r.at <= OIL_WAIT_MS) this._count(c);
+        if (this.running && r && !r.counted && isNum(c) && now >= r.at && now - r.at <= OIL_WAIT_MS) this._count(c);
     }
 
     rpm(r) {
         if (!isNum(r)) return;
         const t = this.now();
+        if (this.oilAt !== null && (t < this.oilAt || t - this.oilAt >= TEMP_MS)) this.oil(null);
         if (!this.running && r > RUN_RPM) {
             this.running = true;
             if (t - this.stoppedAt >= OFF_MS || !this.run) {
@@ -89,4 +93,4 @@ class ColdStarts extends EventEmitter {
     }
 }
 
-module.exports = { ColdStarts, COLD_C, OFF_MS, RUN_RPM };
+module.exports = { ColdStarts, COLD_C, OFF_MS, RUN_RPM, TEMP_MS };

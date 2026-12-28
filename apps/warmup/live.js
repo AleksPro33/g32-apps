@@ -22,13 +22,24 @@ function live(ctx) {
                 receive(v || {});
             };
         });
-        return ctx.signals.watch(iface,id,handlers,log);
+        return ctx.signals.watch(iface,id,handlers,log,{
+            latestOnly: true,
+            onService(state) {
+                if (state !== 'offline' && state !== 'error') return;
+                for (const name of Object.keys(handlers)) {
+                    for (const field of fields[name] || []) at[field[0]] = null;
+                }
+            },
+        });
     }
     function filter(sample) {
         const now = Date.now(), d = Object.assign({}, sample);
         for (const key of ['oil','coolant','rpm','speed','torque']) {
             const ttl = key === 'oil' || key === 'coolant' ? 20000 : 5000;
-            if (!Number.isFinite(at[key]) || now < at[key] || now-at[key] >= ttl) d[key] = null;
+            if (!Number.isFinite(at[key]) || now < at[key] || now-at[key] >= ttl) {
+                d[key] = null;
+                at[key] = null;
+            }
         }
         return d;
     }
