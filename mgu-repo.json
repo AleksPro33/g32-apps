@@ -83,7 +83,7 @@
       "kind": "app",
       "title": "Ошибки",
       "description": "BMW G32 · 33 блока, русский словарь, сообщения приборки и единицы измерения iDrive",
-      "version": "2.16.3",
+      "version": "2.16.4",
       "path": "apps/dtc_scanner",
       "manifest": "app.json",
       "icon": "icon.png",
