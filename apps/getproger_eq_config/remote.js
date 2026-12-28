@@ -70,6 +70,7 @@ function attach(ctx, now=clock){
             if(ui.isVisible('MAIN'))return finish('already visible',false);
             pending=s;
             s.sent=true;
+            s.requested=now();
             log.info('remote: parked, requesting MAIN after '+(now()-s.start)+' ms');
             try{
                 await ui.rhmi.openState("MAIN");
@@ -129,15 +130,23 @@ function attach(ctx, now=clock){
     // The PNG encoder and software fallback share the Node 8 event loop
     // with SOME/IP. During a cold start or renderer reconnect, allow the
     // getters and 1 Hz selector event to run before another expensive frame.
-    return function canDraw(){
+    return function frameMode(){
         const s=active;
         if(!s || !s.sent)return true;
         const t=now();
         const gpu=ctx.display && ctx.display.gpu;
-        if(gpu && gpu.onScreen && gpu.ready)return true;
+        // On this ID7 the first foreground notification can cause the kit to
+        // reconnect to acquire the controller. With no cached frame yet the
+        // disconnect cannot synchronously replay and encode that frame again.
+        if(gpu && t-s.requested<2000 && (!gpu.ready || (gpu.native && gpu.info &&
+            !gpu.info.controller && !ctx.display.ctlTries)))return false;
+        if(gpu && gpu.onScreen && gpu.ready && s.full)return true;
         if(t-s.last[0]>520 || t-s.last[1]>160)return false;
         if(s.drawAt!==undefined && s.drawAt>=s.last[1])return false;
+        const first=s.drawAt===undefined;
         s.drawAt=t;
+        if(first && gpu)return 'preview';
+        s.full=true;
         return true;
     };
 }

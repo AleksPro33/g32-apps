@@ -2,7 +2,7 @@
 const assert=require('assert'),eq=assert.strictEqual;
 const {attach}=require('../dist/getproger_eq_config/source/javascript/remote');
 const settle=()=>new Promise(r=>setImmediate(r));
-function fixture(reason,delay){
+function fixture(reason,delay,display){
     const events={},fields={},opts=[],calls={open:0,close:0,seen:0,drop:0};
     let t=0,tick,release,visible=false;
     const pending=new Promise(r=>{release=r;});
@@ -18,7 +18,7 @@ function fixture(reason,delay){
     }};
     global.setInterval=f=>{tick=f;return f;};
     global.clearInterval=f=>{if(tick===f)tick=null;};
-    const draw=attach({app,ui,signals,log:{info(){},warn(){}},onPanic(f){events.panic=f;}},()=>t);
+    const draw=attach({app,ui,signals,display,log:{info(){},warn(){}},onPanic(f){events.panic=f;}},()=>t);
     function gear(g){fields.DataPowerTrain2({statusGearSelectionDrive:g});}
     function speed(v){fields.statusCarSpeed2({speedVehicleCentreOfGravity:v});}
     function at(ms){t=ms;if(tick)tick();}
@@ -63,6 +63,13 @@ async function test(){
     x.at(1480);eq(x.draw(),false);x.at(1560);x.speed(0);eq(x.draw(),false);
     x.at(1960);x.speed(0);x.at(2000);x.gear('P');eq(x.draw(),true);eq(x.draw(),false);
     x.events.entryPointExecute();eq(x.draw(),true);
+    const gpu={native:true,ready:true,info:{controller:false}}, display={gpu};
+    x=fixture('OTHER_APP',null,display);await x.run();eq(x.draw(),false);
+    display.ctlTries=1;gpu.ready=false;x.at(1450);x.speed(0);eq(x.draw(),false);
+    x.at(1950);x.speed(0);x.at(2000);x.gear('P');gpu.ready=true;
+    eq(x.draw(),'preview');eq(x.draw(),false);x.at(2410);x.speed(0);
+    eq(x.draw(),true);gpu.onScreen=true;eq(x.draw(),true);
+    x.speed(1);await settle();eq(x.calls.close,1);
     console.log('OK: remote, manual, configuration, stale/missing/conflicting signals, cancellation, delayed RHMI and shutdown');
 }
 const saved=[global.setInterval,global.clearInterval];

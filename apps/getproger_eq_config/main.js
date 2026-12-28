@@ -544,14 +544,15 @@ mgu.run({ completeConfigState:true, start(ctx) {
     };
     let remoteReady;
     async function render() {
-        if (remoteReady && !remoteReady()) return;
+        const frameMode=remoteReady ? remoteReady() : true;
+        if (!frameMode) return;
         if (stamp !== null && !fresh()) { invalidate(); note('Показания устарели', true); }
         if (last === null || Date.now() < last || Date.now() - last >= REFRESH) refresh(false);
         s.age = fresh() ? Math.floor(age()/1000) : null;
         if (s.arm && Date.now()>s.arm.until) { s.arm=null; s.note=''; }
         s.enabled = editable();
         const cv = ctx.canvas(1600,520);
-        s.photos=Pictures.prepare(ctx.display);
+        s.photos=frameMode!=='preview' && Pictures.prepare(ctx.display);
         view.draw(cv,ctx.theme(),s,actions);
         await ui.image('MAIN_GFX',cv);
     }
