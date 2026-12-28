@@ -11,7 +11,7 @@ mgu.run({
         const ui=ctx.ui;
         let page=0, shown=ui.isVisible('MAIN'), panic=false, link=false;
         let loop, dirty=true, last=0, revision=0, lastGate=false, drag=null, touches=[], buttons=[], focus=-1;
-        let watch=null, speed=null, at=0, epoch=0;
+        let watch=null, speed=null, at=0, epoch=0, sample=0, nextPoll=0;
         function now(){const t=process.hrtime();return t[0]*1000+Math.floor(t[1]/1e6);}
         function active(){return shown && ui.isVisible('MAIN') && (!ui.hasFocus||ui.hasFocus('MAIN'));}
         function stopped(){
@@ -19,6 +19,28 @@ mgu.run({
             return !!(active()&&!panic&&link&&watch&&watch.available&&!watch.error&&speed===0&&age>=0&&age<2500);
         }
         function redraw(){dirty=true;if(loop&&shown)loop.kick();}
+        function acceptSpeed(data,started){
+            const value=data&&typeof data==='object'?data.speedVehicleCentreOfGravity:null;
+            const expired=speed===0&&now()-at>=2500;
+            speed=Number.isInteger(value)&&value>=0&&value<65535?value:null;
+            at=started;
+            if(expired||!stopped())car.cancelConfirmation();
+            if(expired||lastGate!==stopped())redraw();
+        }
+        // Timestamp a getter at issue, never at delivery. Events, later reads,
+        // availability changes and leaving this page all supersede it.
+        function poll(t){
+            const sub=watch;
+            if(!link||!sub||!sub.available||sub.error||!sub.proxy||t<nextPoll)return;
+            nextPoll=t+1000;
+            const id=++sample;
+            try{
+                sub.proxy.getValue('statusCarSpeed2',950).then(data=>{
+                    if(id===sample&&watch===sub&&sub.available&&now()-t<1000)
+                        acceptSpeed(data,t);
+                }).catch(()=>{});
+            }catch(_){ /* No fresh speed means no confirmation. */ }
+        }
         const service=maps.create(status=>{car.observe(status);redraw();});
         const edit=studio.create(ctx.settings);
         const car=live.create(service,ctx.settings,stopped,redraw,edit.data.hud);
@@ -30,23 +52,24 @@ mgu.run({
             if(wanted===link)return;
             link=wanted;
             const token=++epoch;
-            speed=null;
+            speed=null;sample++;nextPoll=0;
             drop(watch);watch=null;
             car.reset();
             if(!link){service.close();return;}
             service.open();
             ctx.signals.watch('de.bmw.infotainment.vehicle.Vehicle2','1',{
                 statusCarSpeed2(data){
-                    if(token!==epoch)return;
-                    const value=data&&typeof data==='object'?data.speedVehicleCentreOfGravity:null;
-                    speed=Number.isInteger(value)&&value>=0&&value<65535?value:null;
-                    at=now();
-                    if(speed!==0)car.snapshot(); // invalidate any pending confirmation immediately
-                    if(lastGate!==stopped())redraw();
+                    if(token!==epoch||!watch||!watch.available)return;
+                    sample++;
+                    acceptSpeed(data,now());
                 }
-            },null,{pollMs:1000}).then(sub=>{
+            },null,{manualRead:true,fieldEvents:true,latestOnly:true,onService(state){
+                if(token!==epoch||state==='online')return;
+                sample++;speed=null;nextPoll=0;
+                car.cancelConfirmation();redraw();
+            }}).then(sub=>{
                 if(epoch!==token)return drop(sub);
-                watch=sub;redraw();
+                watch=sub;poll(now());redraw();
             }).catch(()=>{if(epoch===token){watch=null;redraw();}});
         }
         function invalidate(){
@@ -108,6 +131,7 @@ mgu.run({
         loop=ctx.loop('MAIN',8,()=>{
             sync();
             const t=now();
+            poll(t);
             if(lastGate!==stopped()){lastGate=stopped();invalidate();}
             if(!dirty&&t>=last&&t-last<1400)return;
             dirty=false;last=t;
@@ -119,7 +143,7 @@ mgu.run({
             if(b)r.strokeRoundRect(b.x,b.y,b.w,b.h,8,3,'#68e0ff');
             const state=service.read();
             const badges=[{
-                text:page?'Предпросмотр':panic?'Стоп':state.checking?'Сверка HUD':state.ready?'Карта на связи':'Нет связи',
+                text:page?'Предпросмотр':panic?'Стоп':state.checking?'Сверка HUD':state.ready?'Служба на связи':'Нет связи',
                 color:page?'#ffc383':state.ready?'#71e0c3':'#ff9877'
             }];
             if(!page&&state.ready&&!panic)badges.push({

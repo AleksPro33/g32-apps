@@ -48,7 +48,8 @@ function command(change) {
 function create(notify) {
     const state = {
         ready:false, busy:false, patchReady:false, checking:false, canSave:false, error:'', hud:0, cluster:0, width:0, x:0, y:0,
-        card:'off', carplayCard:false, theme:null, state:'', hudState:'', hosted:false, bmwRoute:false, cardBlocked:'',
+        card:'off', carplayCard:false, theme:null, state:'', hudState:'', hosted:false, hudHosted:false,
+        hasExtension:false, clusterLocked:false, waitingPhone:false, bmwRoute:false, cardBlocked:'',
         g32_hud:null, g32_ready:0, packageVersion:null
     };
     const channels = { ctl:null, patch:null };
@@ -123,6 +124,10 @@ function create(notify) {
             g32_crop_x:m.g32_crop_x===undefined?undefined:
                 profile.crop(m.g32_hud,m.g32_crop_x)?m.g32_crop_x:null,
             g32_ready:m.g32_ready===1?1:0,
+            hasExtension:m.g32_hud!==undefined||m.g32_ready!==undefined||m.g32_crop_x!==undefined,
+            hudHosted:m.hud_hosted!==undefined&&m.hud_hosted!==0,
+            clusterLocked:m.state==='starting'&&typeof m.reason==='string'&&/\bslot locked\b/.test(m.reason),
+            waitingPhone:typeof m.page==='string'&&/^waiting for CarPlay\b/.test(m.page),
             hosted:m.hosted === 1, bmwRoute:m.bmw_route === 1,
             cardBlocked:typeof m.turn_card_blocked === 'string' ? m.turn_card_blocked : ''
         });
@@ -131,11 +136,14 @@ function create(notify) {
         if (pending && pending.name==='ctl' && pending.want.g32_hud &&
             (!profile.allowed(state,pending.want.g32_hud)||!profile.sameProtocol(state,pending.want)))
             return settle('Окно G32 недоступно');
+        if (pending && pending.want.width!==undefined && !profile.area(state)) {
+            // A geometry reply after the HUD was taken away is not proof of placement.
+            if(pending.name==='patch')return fail('patch','Показ HUD прерван. Проверьте сохранение');
+            return settle('Настройка HUD сейчас недоступна');
+        }
         if (pending && state.checking) {
             // First status on a new socket, never a delayed reply on the old one.
             const w = pending.want;
-            if (state.hud !== 1 || state.hosted || state.hudState === 'disabled' || profile.active(state))
-                return settle('Настройка HUD сейчас недоступна');
             if (matches(w)) return settle(null);
             const geometry = v => (v.width ? v.width + '%' : 'Авто') + '  X ' + v.x + '  Y ' + v.y;
             const message = 'Проверьте границы HUD. Запрошено ' + geometry(w) + ' · Получено ' + geometry(state);
@@ -226,8 +234,8 @@ function create(notify) {
         if(wire.cmd==='turn_card'&&state.carplayCard)return done(protectedCard);
         if(wire.cmd==='g32_hud'&&(!profile.allowed(state,wire.value)||!profile.sameProtocol(state,change)))
             return done('Окно G32 недоступно');
-        if(wire.cmd==='hud'&&wire.hud_width_pct!==undefined&&profile.active(state))
-            return done('Сначала выключите окно G32');
+        if(wire.cmd==='hud'&&wire.hud_width_pct!==undefined&&!profile.area(state))
+            return done('Настройка размера HUD недоступна');
         const name = wire.cmd === 'carplay-view' ? 'patch' : 'ctl';
         if (name === 'patch' && !state.theme) return done('Тема CarPlay недоступна');
         if (wire.cmd === 'hud' && wire.on !== '0' && state.hudState === 'disabled') {
@@ -270,7 +278,7 @@ function create(notify) {
             commands.push(Object.assign({cmd:cmd},args));
             replies[cmd+'-reply']=expected;
         }
-        if(group==='area'&&state.hud===1&&!state.hosted&&state.hudState!=='disabled'&&!profile.active(state)){
+        if(group==='area'&&profile.area(state)){
             Object.assign(want,{width:state.width,x:state.x,y:state.y});
             add('hud-size',{hud_width_pct:state.width},{hud_width_pct:state.width});
             add('hud-pos',{hud_x:state.x,hud_y:state.y},{hud_offset_x:state.x,hud_offset_y:state.y});

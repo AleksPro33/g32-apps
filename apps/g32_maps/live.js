@@ -47,11 +47,12 @@ function create(service,settings,stationary,redraw,hud) {
     function observe(s){
         if(s && acknowledgement && (!s.ready || !equal(acknowledgement.value,s) ||
             (acknowledgement.saved && !s.canSave) ||
-            (group==='area' && (s.hud!==1 || s.hosted || s.hudState==='disabled' || profile.active(s))))) {
+            (group==='area' && !profile.area(s)))) {
             acknowledgement=null;
             message='Настройка изменилась. Перечитайте состояние';
         }
         if(s && question && question.save && !s.canSave)question=null;
+        if(s && question && group==='area' && (!profile.area(s)||!equal(question.was,s)))question=null;
         if(group==='card'&&s&&s.carplayCard&&(question||draft||base||message))reset();
         if(group==='g32_hud'&&s){
             const prior=question?question.was:base;
@@ -62,7 +63,7 @@ function create(service,settings,stationary,redraw,hud) {
     function available(s){
         return s.ready && !s.busy && valid(group,s) &&
             !(group==='card'&&s.carplayCard) &&
-            (group!=='area'||(s.hud===1 && !s.hosted && s.hudState!=='disabled'&&!profile.active(s)));
+            (group!=='area'||profile.area(s));
     }
     function permitted(s,want){
         return valid(group,want)&&(group!=='g32_hud'||
@@ -173,6 +174,7 @@ function create(service,settings,stationary,redraw,hud) {
             if(option!==undefined)draft[group]=option;
         }
     }
-    return {snapshot,action,reset,observe};
+    function cancelConfirmation(){question=null;}
+    return {snapshot,action,reset,observe,cancelConfirmation};
 }
 module.exports={create,summary,choices,label,groups,labels,equal};

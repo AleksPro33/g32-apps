@@ -59,8 +59,14 @@ function draw(cv,page,model,edit,action){
         const crop=supported&&Number.isInteger(s.g32_crop_x);
         const capability=!s.ready?'Настройки автомобиля':!supported?'Базовая служба':
             crop?'G32 Maps Engine   ·   Сдвиг X':'G32 Maps Engine';
-        banner('Maps 0.2.3   /   Пакет '+(s.packageVersion||'—')+'   /   '+capability,!s.ready?'Служба карт':
-            'Приборка · '+(status[s.state]||'—')+'     HUD · '+(status[s.hudState]||'—'));
+        const cluster=s.clusterLocked?'область занята':s.hosted&&s.state==='showing'?'в другой сцене':status[s.state];
+        const stream=s.hudState==='showing'||s.state==='showing'?'Карта видна':
+            s.waitingPhone?'Ждём CarPlay':s.hudState==='frozen'||s.state==='frozen'?'Поток замер':'Нет показа';
+        const hudHint=!s.hud?'Включите карту в разделе «Проекция».':
+            s.hudState!=='showing'?'Дождитесь карты на HUD для настройки.':
+            !profile.direct(s)?'Для настройки нужен прямой вывод на HUD.':'';
+        banner('Maps 0.2.4   /   Пакет '+(s.packageVersion||'—')+'   /   '+capability,!s.ready?'Служба карт':
+            stream+'    Приборка · '+(cluster||'—')+'     HUD · '+(status[s.hudState]||'—'));
         if(!s.ready){
             cv.roundRect(30,115,1540,275,14,'#121f2e');
             if(s.checking){
@@ -69,7 +75,7 @@ function draw(cv,page,model,edit,action){
                 return;
             }
             text(s.error||'Подключение к службе карт…',66,187,38,s.error?hot:ink,1400);
-            text('Проверьте службу карт в MGU Store и подключение телефона.',66,253,29,ink,1410);
+            text('Проверьте G32 Maps Engine в MGU Store. Служба устанавливается отдельно.',66,253,29,ink,1410);
             text('Закройте меню другого приложения карт и проверьте связь. Остальные вкладки работают без подключения.',66,321,25,muted,1430);
             btn('refresh','Проверить связь',30,417,480,75,true);
             btn('tab-1','Открыть предпросмотр',532,417,500,75);
@@ -96,7 +102,7 @@ function draw(cv,page,model,edit,action){
             btn('disable-profile','Выключить окно G32',crop?404:801,324,crop?334:769,62,false,blocked||!profile.active(s));
             if(crop){
                 const max=profile.limit(p.g32_hud),dx=p.g32_crop_x;
-                const locked=blocked||!profile.active(p)||s.g32_ready!==1;
+                const locked=blocked||!profile.active(p)||!profile.allowed(s,p.g32_hud);
                 text('Сдвиг окна X',775,365,25,ink,205);
                 btn('crop-left','←',994,324,92,62,false,locked||dx<=-max);
                 text((dx>0?'+':'')+dx+' px',1160,365,26,locked?muted:hot,135,'center');
@@ -114,7 +120,7 @@ function draw(cv,page,model,edit,action){
             });
             text('Сейчас    '+summary(g,s),806,220,27,ink,750);
             text(profile.active(s)?'Сначала выключите обработку в разделе «Окно G32».':
-                !s.hud?'Сначала включите карту в разделе «Проекция».':s.hosted?'Картой управляет другая сцена.':
+                hudHint?hudHint:
                 supported?'Для обрезки выберите «Окно G32».':
                 'Ширина меняет масштаб. Обрезка только в предпросмотре.',806,279,25,muted,750);
             btn('center','По центру',806,323,360,60,false,blocked);
@@ -134,11 +140,12 @@ function draw(cv,page,model,edit,action){
         }
         const note=g==='card'&&s.carplayCard?'Настройка карточки CarPlay защищена от изменений.':alert||(!standing?'Нужна подтверждённая нулевая скорость':
             g==='g32_hud'?(s.g32_crop_x===null?'Некорректный сдвиг окна. Перечитайте состояние службы.':
-                s.g32_ready!==1?'Включите показ карты на HUD. Проверьте совместимость службы и активность карты.':
+                hudHint?hudHint:
                 crop&&profile.active(p)?(profile.limit(p.g32_hud)===0?'При ширине 85% виден весь кадр. Для сдвига уменьшите окно.':
                     'Сдвиг выреза внутри кадра. Если машина справа от центра, сдвиньте окно вправо.'):
                 questionText[g]):
             g==='area'&&profile.active(s)?'Изменение размера и положения недоступно при активном окне G32.':
+            g==='area'&&blocked?'Размер и положение HUD можно изменить только при прямом показе карты.':
             g==='theme'||g==='card'?'Сохраняется в службе карт':s.canSave?
             'Применить до перезапуска. Для сохранения нажмите «Запомнить» после проверки.':
             'До перезапуска службы. Общая запись недоступна.');

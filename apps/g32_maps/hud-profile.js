@@ -24,9 +24,17 @@ function sameProtocol(state,want){
     if(state.g32_crop_x===undefined)return want.g32_crop_x===undefined;
     return crop(state.g32_hud,state.g32_crop_x)&&crop(want.g32_hud,want.g32_crop_x);
 }
+// In Engine 0.18.502 g32_ready requires an unhosted, direct HUD layer.
+// The generic hosted flag describes the cluster only. Legacy services
+// without the extension report the HUD state but no ownership bit.
+function direct(s){
+    return s.hud===1&&s.hudState==='showing'&&!s.hudHosted&&
+        (!s.hasExtension||(valid(s.g32_hud)&&s.g32_ready===1));
+}
+function area(s){return direct(s)&&!active(s);}
 function allowed(state,value){
     if(!valid(state.g32_hud)||!valid(value))return false;
-    return value.startsWith('off:') ? value===off : state.g32_ready===1;
+    return value.startsWith('off:') ? value===off : direct(state)&&state.g32_ready===1;
 }
 function profile(hud){
     if(!hud||!['day','night'].includes(hud.theme)||!Array.isArray(hud.map)||
@@ -42,4 +50,4 @@ function describe(value){
     if(a[0]==='off')return 'Выключено';
     return (a[0]==='day'?'День':'Ночь')+'   ·   Окно '+a[1]+'%   ·   Прозрачность '+a[2]+'%   ·   Маршрут '+a[3]+'%   ·   Машина '+a[4]+'%   ·   Улицы '+a[5]+'%';
 }
-module.exports={off,valid,active,allowed,profile,describe,limit,crop,sameProtocol};
+module.exports={off,valid,active,direct,area,allowed,profile,describe,limit,crop,sameProtocol};
