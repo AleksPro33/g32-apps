@@ -1,8 +1,8 @@
 'use strict';
 const assert=require('assert'),eq=assert.strictEqual;
-const {attach}=require('../dist/getproger_eq_config/source/javascript/remote');
+const {prepare}=require('../dist/getproger_eq_config/source/javascript/remote');
 const settle=()=>new Promise(r=>setImmediate(r));
-function fixture(reason,delay,display){
+function fixture(reason,delay,display,early=false,argv=['--startReason',reason]){
     const events={},fields={},opts=[],calls={open:0,close:0,seen:0,drop:0};
     let t=0,tick,release,visible=false;
     const pending=new Promise(r=>{release=r;});
@@ -14,11 +14,17 @@ function fixture(reason,delay,display){
     const signals={async watch(iface,instance,h,log,o){
         Object.assign(fields,h);opts.push(o);eq(o.latestOnly,true);
         o.onService('offline');o.onService('online');
+        if(delay==='watch')await pending;
         return {available:true,shutdown(){calls.drop++;}};
     }};
     global.setInterval=f=>{tick=f;return f;};
     global.clearInterval=f=>{if(tick===f)tick=null;};
-    const draw=attach({app,ui,signals,display,log:{info(){},warn(){}},onPanic(f){events.panic=f;}},()=>t);
+    const ctx={app,ui,signals,display,log:{info(){},warn(){}},onPanic(f){events.panic=f;}};
+    const boot=prepare(ctx,argv,()=>t);
+    let draw;
+    function bind(){draw=boot.bind(ctx);}
+    function ready(){boot.ready(ctx);}
+    if(!early){bind();ready();}
     function gear(g){fields.DataPowerTrain2({statusGearSelectionDrive:g});}
     function speed(v){fields.statusCarSpeed2({speedVehicleCentreOfGravity:v});}
     function at(ms){t=ms;if(tick)tick();}
@@ -26,9 +32,40 @@ function fixture(reason,delay,display){
         await settle();gear('P');speed(0);at(500);speed(0);at(999);gear(3);speed(0);eq(calls.open,0);at(1000);await settle();
     }
     const remote=()=>events.changeVisibility({visible:true,reason:'OTHER_APP'});
-    return {calls,events,opts,fields,gear,speed,at,run,remote,release,draw};
+    return {calls,events,opts,fields,gear,speed,at,run,remote,release,draw,app,ui,bind,ready,boot};
 }
 async function test(){
+    const cold=()=>fixture('OTHER_APP',null,null,true);
+    const y=cold();await y.run();eq(y.calls.open,0);y.bind();await settle();eq(y.calls.open,0);
+    y.ready();await settle();eq(y.calls.open,1);eq(y.opts.length,2);
+    for(const argv of [[],['--startReason'],['--startReason','UNKNOWN'],
+        ['--startReason','OTHER_APP','--startReason','OTHER_APP']]){
+        const a=fixture('OTHER_APP',null,null,false,argv);eq(a.opts.length,0);
+    }
+    for(const abort of [
+        a=>a.events.shutdown(),a=>a.events.entryPointExecute(),a=>a.events.changeVisibility({visible:false}),
+        a=>a.events.changeVisibility({visible:true,reason:'ENTRY_POINT'}),
+        a=>a.boot.cancel(),a=>a.boot.ready(null),a=>{a.app.startReason='CONFIG_STATE';},
+        a=>{a.app.shuttingDown=true;},a=>{a.app.getLastExecutedEntryPointUuid=()=>'manual';},
+        a=>{a.ui.isVisible=k=>k==='SETTINGS';},a=>a.speed(2),a=>a.gear('N'),
+        a=>{a.opts[1].onService('offline');a.opts[1].onService('online');},
+        a=>a.at(4001)
+    ]){
+        const a=cold();await settle();abort(a);a.remote();await a.run();a.bind();a.ready();await settle();
+        eq(a.calls.drop,2);eq(a.calls.open,0);eq(a.opts.length,2);
+    }
+    const p=cold();await p.run();p.bind();p.events.panic(true);p.events.panic(false);p.ready();await settle();
+    eq(p.calls.open,0);eq(p.calls.drop,2);
+    const late=fixture('OTHER_APP','watch',null,true);
+    late.events.entryPointExecute();late.release();await settle();eq(late.calls.drop,2);eq(late.calls.open,0);
+    const expired=cold();await expired.run();expired.at(1090);expired.bind();expired.ready();await settle();
+    eq(expired.calls.open,0);expired.speed(0);await settle();eq(expired.calls.open,1);
+    const deadline=cold();await deadline.run();
+    for(let n=1500;n<=4000;n+=500){deadline.at(n);deadline.gear('P');deadline.speed(0);}
+    deadline.bind();deadline.at(4001);deadline.ready();await settle();eq(deadline.calls.open,0);
+    const aged=fixture('OTHER_APP','prep');await aged.run();aged.at(1160);aged.speed(0);aged.release();
+    await settle();eq(aged.calls.open,0);
+    console.log('OK: early parking, SDK readiness, cancellation before UI, delayed watches, original deadline and fresh samples');
     for(const reason of ['CONFIG_STATE','ENTRY_POINT','BOOKMARK','LUM','AUTOSTART',undefined]){
         const x=fixture(reason);eq(x.opts.length,0);
         x.events.changeVisibility({visible:true,reason:'UNKNOWN'});eq(x.opts.length,0);

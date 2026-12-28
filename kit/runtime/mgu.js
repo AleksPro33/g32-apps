@@ -809,6 +809,11 @@ async function runInner(impl) {
         patchStartWidgetEvents(app);
         app.on('startWidgetInitialized', (rhmiApp) => { log.info('widget initialized'); widget.attach(rhmiApp); });
     }
+    // Optional passive startup work. The app can observe cancellation before
+    // the SDK starts; UI requests must wait for run() to resolve with a ctx.
+    if (impl && typeof impl.beforeSdkStart === 'function') {
+        impl.beforeSdkStart({ app, signals: require('./signals'), log });
+    }
     await app.start();
     // SDK 26.23.1 initialized() unconditionally starts analytics and its USSO
     // client, even for local apps without login. Publish the existing status

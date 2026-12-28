@@ -352,7 +352,7 @@
       "kind": "app",
       "title": "Звук",
       "description": "Cockpit v2.0. Пять профилей BMW, тембр, салон и диагностика. M1–M3 запоминают настройки вместе с доступным профилем BMW.",
-      "version": "1.0.4",
+      "version": "1.0.5",
       "path": "apps/getproger_eq_config",
       "manifest": "app.json",
       "icon": "icon.png",

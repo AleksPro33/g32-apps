@@ -90,7 +90,7 @@ function header(r,s,a,targets,main){
         }
     }
     text(s.bmwLayout||s.bmw?'688 HARMAN KARDON  ·  B&W MENU':'688 HARMAN KARDON',1398,32,14,gold,'right',.9);
-    text('ЗВУК 1.0.4',1490,32,15,gold,'right',1);
+    text('ЗВУК 1.0.5',1490,32,15,gold,'right',1);
     for(let i=0;i<74;i++){
         const color=i<37?'#2078ff':'#00d494';
         const opacity=Math.min(210,Math.min(i+1,74-i)*10);

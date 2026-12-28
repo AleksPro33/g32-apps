@@ -5,8 +5,8 @@ function clock(){
     const t=process.hrtime();
     return t[0]*1000+Math.floor(t[1]/1e6);
 }
-function attach(ctx, now=clock){
-    const {app,ui,signals,log}=ctx;
+function prepare({app,signals,log}, argv, now=clock){
+    let ctx=null, ui=null, initialized=false;
     let pending=null, active=null, stopped=false, panic=false, closing=false;
     function finish(reason,close){
         const s=active;
@@ -26,13 +26,18 @@ function attach(ctx, now=clock){
         Promise.resolve().then(()=>ui.rhmi.closeState('MAIN'))
             .then(()=>{closing=false;},()=>{closing=false;log.warn('remote: close rejected');});
     }
-    function request(){
-        if(pending||active||stopped||panic||closing||!ui.rhmi||ui.isVisible('MAIN'))return;
+    function occupied(){
+        return ui.isVisible('MAIN') || ui.isVisible('SETTINGS');
+    }
+    function request(cold){
+        if(pending||active||stopped||panic||closing||app.shuttingDown)return;
+        if(!cold && (!initialized||!ui.rhmi||occupied()))return;
         const s=active={start:now(),subs:[],last:[],count:[0,0],since:null};
+        s.check=check;
         function current(){
             if(active!==s)return false;
             const t=now();
-            if(t<s.start || (!s.accepted && t-s.start>4000) ||
+            if(app.shuttingDown || t<s.start || (!s.accepted && t-s.start>4000) ||
                s.last.some((at,i)=>t<at || t-at>(i===0?1150:800)) ||
                s.subs.some(sub=>sub.error || (s.since!==null && sub.available!==true))){
                 finish('parking confirmation expired, age ms '+s.last.map(at=>t-at).join('/'),true);
@@ -57,8 +62,8 @@ function attach(ctx, now=clock){
         function check(){
             if(!current()||s.sent||s.subs.length!==2||s.subs.some(sub=>sub.available!==true)||!s.count[0]||!s.count[1])return;
             if(s.since===null)s.since=now();
-            if(now()-s.since<1000||s.count[0]<2||s.count[1]<2||s.preparing||!aligned())return;
-            if(ui.isVisible('MAIN'))return finish('already visible',false);
+            if(!initialized||now()-s.since<1000||s.count[0]<2||s.count[1]<2||s.preparing||!aligned())return;
+            if(occupied())return finish('already visible',false);
             s.preparing=true;
             open().catch(()=>{if(active===s)finish('MAIN rejected',s.sent);});
         }
@@ -67,7 +72,7 @@ function attach(ctx, now=clock){
             if(main && main.updateResources)await main.updateResources();
             if(!current())return;
             if(!aligned()){s.preparing=false;return;}
-            if(ui.isVisible('MAIN'))return finish('already visible',false);
+            if(occupied())return finish('already visible',false);
             pending=s;
             s.sent=true;
             s.requested=now();
@@ -102,7 +107,7 @@ function attach(ctx, now=clock){
             if(sub.error)finish('subscription failed',true);
         }
         s.timer=setInterval(check,50);
-        log.info('remote: checking parking');
+        log.info('remote: checking parking'+(cold?' during SDK startup':''));
         const failed=()=>{if(active===s)finish('signals unavailable',true);};
         watch('de.bmw.infrastructure.VehicleInformation',{
             DataPowerTrain2:v=>sample(0,v && (v.statusGearSelectionDrive==='P'||v.statusGearSelectionDrive===3)),
@@ -119,18 +124,43 @@ function attach(ctx, now=clock){
     app.on('shutdown',()=>{stopped=true;finish('shutdown',false);});
     app.on('changeVisibility',e=>{
         log.info('remote: visibility event, OTHER_APP='+!!(e && e.reason==='OTHER_APP'));
-        if(e && e.visible===true && e.reason==='OTHER_APP')request();
-        else if(e && e.visible===false)finish('hidden by HMI',false);
+        if(e && e.visible===true && e.reason==='OTHER_APP')request(false);
+        else if(e && (e.visible===false || !initialized))finish('HMI navigation',false);
     });
-    ui.onVisible((name,on)=>{
-        if(name==='MAIN' && active && (on?!active.sent:active.accepted))finish('HMI navigation',false);
-    });
-    ctx.onPanic(on=>{panic=on;if(on)finish('stop all',true);});
-    if(app.startReason==='OTHER_APP')request();
+    // The command-line hint only starts read-only watches. Never use it to
+    // authorize MAIN, restart a cancelled request or reset the 4 s deadline.
+    const index=argv.indexOf('--startReason');
+    if(index>=0 && index===argv.lastIndexOf('--startReason') && argv[index+1]==='OTHER_APP')request(true);
+    function bind(value){
+        ctx=value;
+        ui=ctx.ui;
+        ui.onVisible((name,on)=>{
+            if(!active)return;
+            if((name==='MAIN' && (on?!active.sent:active.accepted)) ||
+                (name==='SETTINGS' && on && !active.sent))finish('HMI navigation',false);
+        });
+        ctx.onPanic(on=>{panic=on;if(on)finish('stop all',true);});
+        return frameMode;
+    }
+    function cancel(){
+        stopped=true;
+        finish('startup cancelled',false);
+    }
+    function ready(value){
+        if(stopped||!ctx||ctx!==value||ctx.app!==app||!ui.rhmi||app.shuttingDown)return cancel();
+        initialized=true;
+        if(!active)return;
+        if(app.startReason!=='OTHER_APP'||panic||occupied()||
+           (app.getLastExecutedEntryPointUuid && app.getLastExecutedEntryPointUuid())){
+            return finish('remote start not confirmed',false);
+        }
+        active.check();
+    }
+    return {bind,ready,cancel};
     // The PNG encoder and software fallback share the Node 8 event loop
     // with SOME/IP. During a cold start or renderer reconnect, allow the
     // getters and 1 Hz selector event to run before another expensive frame.
-    return function frameMode(){
+    function frameMode(){
         const s=active;
         if(!s || !s.sent)return true;
         const t=now();
@@ -148,6 +178,6 @@ function attach(ctx, now=clock){
         if(first && gpu)return 'preview';
         s.full=true;
         return true;
-    };
+    }
 }
-module.exports={attach};
+module.exports={prepare};

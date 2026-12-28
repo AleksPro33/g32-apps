@@ -16,7 +16,12 @@ const EQ = M.controls, ALL = Studio.keys;
 const REFRESH = 5000, EXPIRE = 15000;
 const mode = (v) => v === 'stereo' ? 'stereo' : 'extended';
 
-mgu.run({ completeConfigState:true, start(ctx) {
+let remote;
+const startup=mgu.run({ completeConfigState:true,
+    beforeSdkStart(base) {
+        remote=require('./remote').prepare(base,process.argv);
+    },
+    start(ctx) {
     const {ui, settings, log} = ctx;
     if (ctx.display) {
         ctx.display.theme=()=>view.palette(ctx.theme());
@@ -557,6 +562,10 @@ mgu.run({ completeConfigState:true, start(ctx) {
         await ui.image('MAIN_GFX',cv);
     }
     loop = ctx.loop('MAIN', 8, render);
-    if (ctx.app) remoteReady = require('./remote').attach(ctx);
+    if (remote) remoteReady = remote.bind(ctx);
     if (visible()) enter();
 }});
+if (startup && startup.then) startup.then(
+    ctx=>{if(remote)remote.ready(ctx);},
+    ()=>{if(remote)remote.cancel();}
+);
