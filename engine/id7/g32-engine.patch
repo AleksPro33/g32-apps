@@ -1,11 +1,16 @@
 diff --git a/native/waze-on-cluster/CHANGELOG.md b/native/waze-on-cluster/CHANGELOG.md
-index 201d4ae..8786659 100644
+index 201d4ae..7a7fbe7 100644
 --- a/native/waze-on-cluster/CHANGELOG.md
 +++ b/native/waze-on-cluster/CHANGELOG.md
-@@ -1,6 +1,15 @@
+@@ -1,6 +1,20 @@
  # Changelog
-
+ 
 -## Unreleased
++## 0.18.503
++
++2026-12-28 G32 Maps Engine. Restore an explicitly remembered shared HUD
++profile on compatible ID7 layers. Explicit Off clears the preference.
++
 +## 0.18.502
 +
 +2026-12-20 G32 Maps Engine. Require narrow contrast for colour enhancement,
@@ -16,16 +21,41 @@ index 201d4ae..8786659 100644
 +2026-12-20 G32 Maps Engine. Add even-pixel horizontal crop adjustment. Add a session-only, opt-in 85% reference crop and
 +day/night tone controls for the direct iDrive 7 800x480 HUD. Disable on
 +incompatible layouts. Off by default.
-
+ 
  ## 0.18.5
-
-@@ -453,4 +462,3 @@ restart; where CarPlay already runs the earlier patch, none.
+ 
+@@ -453,4 +467,3 @@ restart; where CarPlay already runs the earlier patch, none.
  The diagnostic journal is kept in memory and written to storage only around
  failures and at shutdown, which greatly reduces writes to the head unit's
  storage.
 -
+diff --git a/native/waze-on-cluster/README.md b/native/waze-on-cluster/README.md
+index c622418..a1e6b55 100644
+--- a/native/waze-on-cluster/README.md
++++ b/native/waze-on-cluster/README.md
+@@ -1,5 +1,20 @@
+ # waze-on-cluster
+ 
++## G32 ID7 build 0.18.503
++
++The separate G32 Store package is for iDrive 7 only. The optional
++g32_remember control message takes the same canonical value and crop_x
++strings as g32_hud. It stores a shared preference only on direct, compatible
++HUD geometry, without enabling HUD or acquiring a navigation slot.
++g32_saved and g32_saved_crop_x are the preference. g32_hud and g32_crop_x
++describe the current layer. Check g32_shared, g32_save_error, g32_ready and
++hud_state separately. An idle layer is no evidence of video. The standard
++g32_hud message is temporary except that explicit Off clears a saved profile.
++The renderer writes state/g32-hud.state.conf independently of patchd.
++Restoration is suspended for individual profiles and Android Auto.
++
++## Upstream service
++
+ The part of [Maps on cluster](../../apps/robertn_waze_cluster) that runs in
+ the background: it puts the CarPlay or Android Auto map on the instrument
+ cluster of a BMW with iDrive 7 or iDrive 8.
 diff --git a/native/waze-on-cluster/component.json b/native/waze-on-cluster/component.json
-index ea4f286..8924b2e 100644
+index ea4f286..f27c98d 100644
 --- a/native/waze-on-cluster/component.json
 +++ b/native/waze-on-cluster/component.json
 @@ -1,18 +1,17 @@
@@ -33,7 +63,7 @@ index ea4f286..8924b2e 100644
    "id": "waze-on-cluster",
    "kind": "tool",
 -  "version": "0.18.5",
-+  "version": "0.18.502",
++  "version": "0.18.503",
    "license": "GPL-3.0-or-later",
 -  "title": "Maps on cluster",
 -  "description": "Runs the cluster map in the background. It is installed with the Maps on cluster app, which you use to control it.",
@@ -56,7 +86,7 @@ index eced0b1..bcb30c4 100644
 --- a/native/waze-on-cluster/src/atlas_scale.cpp
 +++ b/native/waze-on-cluster/src/atlas_scale.cpp
 @@ -652,6 +652,7 @@ bool ScaleWorker::take(std::vector<uint8_t> *out, uint64_t *id, const ScaleShape
-
+ 
  void ScaleWorker::run()
  {
 +    std::vector<uint8_t> reference;
@@ -99,11 +129,11 @@ index 3df2684..d68fcfb 100644
 @@ -17,6 +17,7 @@
  #ifndef WOC_ATLAS_SCALE_H
  #define WOC_ATLAS_SCALE_H
-
+ 
 +#include "g32_hud.h"
  #include <stddef.h>
  #include <stdint.h>
-
+ 
 @@ -103,11 +104,12 @@ struct ScaleShape {
      unsigned level_bits = 0;
      uint32_t radius = 0;
@@ -120,12 +150,12 @@ index 3df2684..d68fcfb 100644
  };
 diff --git a/native/waze-on-cluster/src/g32_hud.h b/native/waze-on-cluster/src/g32_hud.h
 new file mode 100644
-index 0000000..f478b74
+index 0000000..5cbaeaa
 --- /dev/null
 +++ b/native/waze-on-cluster/src/g32_hud.h
 @@ -0,0 +1,170 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
-+// G32 HUD experiment, 2026-12-20. Session only. One decoded YUV atlas.
++// G32 HUD experiment, 2026-12-20. One decoded YUV atlas.
 +#pragma once
 +#include <algorithm>
 +#include <cstdint>
@@ -294,33 +324,155 @@ index 0000000..f478b74
 +    }
 +};
 +}  // namespace woc
+diff --git a/native/waze-on-cluster/src/g32_preference.h b/native/waze-on-cluster/src/g32_preference.h
+new file mode 100644
+index 0000000..688121d
+--- /dev/null
++++ b/native/waze-on-cluster/src/g32_preference.h
+@@ -0,0 +1,86 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++#pragma once
++#include "g32_hud.h"
++#include <cerrno>
++#include <cstdio>
++#include <fcntl.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++namespace woc {
++// Separate from patchd's map.state.conf and from the app's preview.
++// Only the shared settings case is supported. Never pick a driver by name.
++class G32Preference {
++    std::string dir_, file_, profiles_;
++    static std::string encode(const G32Hud &v)
++    {
++        return v.wire() + " " + std::to_string(v.crop_x) + "\n";
++    }
++public:
++    G32Hud saved;
++    bool error = false;
++
++    bool shared() const
++    {
++        struct stat st;
++        return !profiles_.empty() && lstat(profiles_.c_str(), &st) < 0 && errno == ENOENT;
++    }
++
++    void open_store(const std::string &base)
++    {
++        dir_ = base + "/state";
++        file_ = dir_ + "/g32-hud.state.conf";
++        profiles_ = base + "/profiles.json";
++        saved = G32Hud();
++        error = false;
++        int fd = open(file_.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
++        if (fd < 0) {
++            error = errno != ENOENT;
++            return;
++        }
++        struct stat st;
++        char buf[64];
++        const ssize_t n = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size < 64
++                        ? read(fd, buf, sizeof(buf)) : -1;
++        close(fd);
++        error = true;
++        if (n <= 0 || n != st.st_size || buf[n-1] != '\n')
++            return;
++        std::string row(buf, n);
++        const auto sep = row.find(' ');
++        G32Hud p;
++        if (sep != std::string::npos && G32Hud::parse(row.substr(0, sep), &p, row.substr(sep+1, n-sep-2))
++            && encode(p) == row) {
++            saved = p;
++            error = false;
++        }
++    }
++
++    bool save(const G32Hud &v)
++    {
++        if (!shared())
++            return false;
++        error = true;
++        const int dir = open(dir_.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
++        if (dir < 0)
++            return false;
++        std::string tmp = file_ + ".XXXXXX";
++        const int fd = mkstemp(&tmp[0]);
++        bool replaced = false;
++        if (fd >= 0) {
++            const auto row = encode(v);
++            const bool flushed = write(fd, row.data(), row.size()) == ssize_t(row.size()) && fsync(fd) == 0;
++            const bool closed = close(fd) == 0;
++            replaced = flushed && closed && shared() && rename(tmp.c_str(), file_.c_str()) == 0;
++            if (replaced) {
++                saved = v;
++                error = fsync(dir) != 0;
++            } else {
++                unlink(tmp.c_str());
++            }
++        }
++        close(dir);
++        return replaced;
++    }
++};
++}
 diff --git a/native/waze-on-cluster/src/main.cpp b/native/waze-on-cluster/src/main.cpp
-index 7a553a2..7f0af8d 100644
+index 7a553a2..9b46b04 100644
 --- a/native/waze-on-cluster/src/main.cpp
 +++ b/native/waze-on-cluster/src/main.cpp
-@@ -93,6 +93,9 @@ std::string status_line(const FeedStatus &s, const TurnCardSetting &card, const
+@@ -93,6 +93,13 @@ std::string status_line(const FeedStatus &s, const TurnCardSetting &card, const
             ",\"guide_disabled\":" + (s.guide_disabled ? "1" : "0") +
             ",\"cluster\":" + (s.cluster ? "1" : "0") +
             ",\"hud\":" + (s.hud ? "1" : "0") + ",\"hud_state\":" + json_escape(s.hud_state) +
++           ",\"g32_saved\":" + json_escape(s.g32_saved.wire()) +
++           ",\"g32_saved_crop_x\":" + std::to_string(s.g32_saved.crop_x) +
++           ",\"g32_shared\":" + (s.g32_shared ? "1" : "0") +
++           ",\"g32_save_error\":" + (s.g32_save_error ? "1" : "0") +
 +           ",\"g32_hud\":" + json_escape(s.g32.wire()) +
 +           ",\"g32_crop_x\":" + std::to_string(s.g32.crop_x) +
 +           ",\"g32_ready\":" + (s.g32_ready ? "1" : "0") +
             ",\"hud_width_pct\":" + std::to_string(s.hud_width_pct) +
             (s.hud_standard_pct ? ",\"hud_standard_pct\":" + std::to_string(s.hud_standard_pct) : std::string()) +
             ",\"hud_x\":" + std::to_string(s.hud_offset_x) + ",\"hud_y\":" + std::to_string(s.hud_offset_y) +
-@@ -154,6 +157,12 @@ public:
+@@ -154,6 +161,12 @@ public:
               * gives it back to the map's host */
              test_layout_ = msg.count("id") ? msg.at("id") : std::string();
              log_info("layouts: a test asks for %s", test_layout_.empty() ? "nothing" : test_layout_.c_str());
-+        } else if (cmd == "g32_hud") {
++        } else if (cmd == "g32_hud" || (!id8_ && cmd == "g32_remember")) {
 +            G32Hud profile;
 +            const auto dx = msg.find("crop_x");
 +            if (msg.count("value") && G32Hud::parse(msg.at("value"), &profile,
 +                    dx == msg.end() ? "0" : dx->second))
-+                feeds_->set_g32(profile);
++                feeds_->set_g32(profile, cmd == "g32_remember");
          } else if (cmd == "cluster" && on != msg.end() && (on->second == "0" || on->second == "1")) {
              if (!id8_)
                  feeds_->set_cluster(on->second == "1");
+@@ -590,6 +603,8 @@ int serve(Config cfg)
+         producer.set_layout(mid);
+     }
+     MapFeeds feed(fc, !id8 && cfg.num("cluster") == 1, cfg.num("hud") == 1, (unsigned)cfg.num("hud_fps"));
++    if (!id8)
++        feed.open_g32("/var/opt/waze-on-cluster");
+     TurnCardSetting card(cfg.str("turn_card"), cfg.str("turn_card_state_file"));
+     if (!id8) feed.set_turn_card(card.mode() != TurnCardSetting::Off, card.mode() == TurnCardSetting::Top);
+     Server server(&feed, &guide, &card, id8);
+@@ -733,6 +748,7 @@ int serve(Config cfg)
+             map_aa = provider == 2;
+         else if (producer.sequence(&seq_w, &seq_h))
+             map_aa = alt_state != AltScreen::Connected && ((seq_w == 1280 && seq_h == 720) || (seq_w == 1920 && seq_h == 1080));
++        feed.g32_android(map_aa);
+         if (!id8 && card.set_projection(map_aa, layouts.has_phone_layout())) {
+             log_info("turn card: %s on %s", card.phone() ? "phone" : card.name(), map_aa ? "Android Auto" : "CarPlay");
+             feed.set_turn_card(card.mode() != TurnCardSetting::Off, card.mode() == TurnCardSetting::Top);
+@@ -774,6 +790,8 @@ int serve(Config cfg)
+         const bool status_write_due = last_status_write < 0 || now - last_status_write >= 1000;
+         const bool status_due = last_status_report < 0 || now - last_status_report >= 500 ||
+                                 control_ev || renderer_ev || stream_changed || status_write_due;
++        if (status_write_due && !id8)
++            feed.check_g32();
+         if (status_due) {
+             FeedStatus fs = feed.status(producer.decode_status(), producer.stream_reason());
+             /* iDrive 8's cluster feed is always off: only the HUD's counts there */
 diff --git a/native/waze-on-cluster/src/map_feed.cpp b/native/waze-on-cluster/src/map_feed.cpp
 index 7cf3767..8a3ed89 100644
 --- a/native/waze-on-cluster/src/map_feed.cpp
@@ -359,7 +511,7 @@ index 7cf3767..8a3ed89 100644
 @@ -513,6 +521,14 @@ void MapFeed::set_hud_keep_shown(bool keep)
      }
  }
-
+ 
 +void MapFeed::set_g32(const G32Hud &v)
 +{
 +    if (v == g32_ || (v.mode && !g32_ready()))
@@ -372,19 +524,20 @@ index 7cf3767..8a3ed89 100644
  {
      if (pct == cfg_.hud_width_pct)
 diff --git a/native/waze-on-cluster/src/map_feed.h b/native/waze-on-cluster/src/map_feed.h
-index c02e90c..1390c94 100644
+index c02e90c..353a04d 100644
 --- a/native/waze-on-cluster/src/map_feed.h
 +++ b/native/waze-on-cluster/src/map_feed.h
-@@ -168,6 +168,8 @@ struct FeedStatus {
+@@ -168,6 +168,9 @@ struct FeedStatus {
      bool cluster = true;           /* the cluster setting (MapFeeds) */
      bool hud = false;              /* the HUD setting (MapFeeds) */
      bool bmw_route = false;        /* BMW's own route keeps the map away (MapFeeds::set_bmw_route) */
-+    G32Hud g32;
++    G32Hud g32, g32_saved;
++    bool g32_save_error = false, g32_shared = false;
 +    bool g32_ready = false;
      std::string hud_state = "off";   /* off, disabled, or the HUD feed's state */
      unsigned hud_width_pct = 0;   /* the HUD map's size setting (0: the default) */
      unsigned hud_standard_pct = 0;   /* the default's width, % of the HUD's: iDrive 8's widest, else 0 (not said) */
-@@ -227,6 +229,9 @@ public:
+@@ -227,6 +230,9 @@ public:
      /* The HUD map's size (FeedConfig::hud_width_pct), applied at once to a
       * map on the HUD. */
      void set_hud_width(unsigned pct);
@@ -394,9 +547,9 @@ index c02e90c..1390c94 100644
      /* The HUD map moved (FeedConfig::hud_offset_x/y), at once: the layer
       * only changes place, no new texture. Held inside the HUD: the offset
       * the map is at (hud_offset_x/y, the status's) then is as far as it
-@@ -358,6 +363,15 @@ private:
+@@ -358,6 +364,15 @@ private:
      void sync_card();
-
+ 
      FeedConfig cfg_;
 +    G32Hud g32_;
 +    bool g32_target() const
@@ -411,10 +564,76 @@ index c02e90c..1390c94 100644
      bool layout() const { return cfg_.video.w != tex_w_ || cfg_.video.h != tex_h_; }
      /* On the HUD, not hosted: the part of the frames it shows
 diff --git a/native/waze-on-cluster/src/map_feeds.cpp b/native/waze-on-cluster/src/map_feeds.cpp
-index 1162b2f..a49dd95 100644
+index 1162b2f..617e267 100644
 --- a/native/waze-on-cluster/src/map_feeds.cpp
 +++ b/native/waze-on-cluster/src/map_feeds.cpp
-@@ -317,6 +317,8 @@ FeedStatus MapFeeds::status(const std::string &decode, const std::string &stream
+@@ -227,8 +227,54 @@ bool MapFeeds::poll(int64_t now_ms, const std::vector<pollfd> &fds, size_t first
+     return renderer_ev;
+ }
+ 
++void MapFeeds::open_g32(const std::string &base)
++{
++    pref_.open_store(base);
++    session_ = false;
++    check_g32();
++}
++
++void MapFeeds::check_g32()
++{
++    const bool shared = pref_.shared();
++    if (shared_ && !shared && hud_)
++        hud_->set_g32(G32Hud());
++    shared_ = shared;
++}
++
++void MapFeeds::g32_android(bool aa)
++{
++    if (aa && !android_ && hud_ && !session_ && pref_.saved.mode)
++        hud_->set_g32(G32Hud());
++    android_ = aa;
++}
++
++void MapFeeds::set_g32(const G32Hud &v, bool remember)
++{
++    check_g32();
++    if (v.mode && (!hud_ || !hud_->g32_ready()))
++        return;
++    // Legacy edits stay temporary. Explicit off also cancels a saved choice.
++    if (remember || (!v.mode && pref_.saved.mode && shared_)) {
++        if ((android_ && v.mode) || !pref_.save(v)) {
++            log_warn("G32: preference unavailable, no change");
++            return;
++        }
++        if (pref_.error)
++            log_warn("G32: preference directory sync failed");
++    }
++    session_ = !remember && v.mode;
++    if (hud_)
++        hud_->set_g32(v);
++}
++
+ void MapFeeds::feed_hud(int64_t now_ms)
+ {
++    // Never switch on a target or take it from BMW. A rebuilt layer may
++    // become eligible again even if the stream size stayed unchanged.
++    if (shared_ && !android_ && !session_ && pref_.saved.mode && hud_ && hud_->g32_ready()
++        && !(hud_->g32() == pref_.saved))
++        hud_->set_g32(pref_.saved);
+     if (cluster_ && hud_ && hud_->takes_frames() && hud_->wants_picture(now_ms) && cluster_->latest(&copy_))
+         hud_->offer(&copy_, id_, now_ms);
+ }
+@@ -309,6 +355,10 @@ FeedStatus MapFeeds::status(const std::string &decode, const std::string &stream
+         s.page = decode;
+         s.guide_hold = base_.guide_hold;
+     }
++    if (shared_)
++        s.g32_saved = pref_.saved;
++    s.g32_shared = shared_;
++    s.g32_save_error = pref_.error;
+     s.cluster = cluster_on_;
+     s.hud = hud_on_;
+     s.bmw_route = bmw_route_;
+@@ -317,6 +367,8 @@ FeedStatus MapFeeds::status(const std::string &decode, const std::string &stream
      } else {
          const FeedStatus h = hud_->status(decode, stream);
          s.hud_state = h.disabled ? "disabled" : h.state;
@@ -424,17 +643,37 @@ index 1162b2f..a49dd95 100644
          if (!cluster_) {
              s.upload_cap_kb = h.upload_cap_kb;
 diff --git a/native/waze-on-cluster/src/map_feeds.h b/native/waze-on-cluster/src/map_feeds.h
-index 2683aef..388d5ba 100644
+index 2683aef..198132d 100644
 --- a/native/waze-on-cluster/src/map_feeds.h
 +++ b/native/waze-on-cluster/src/map_feeds.h
-@@ -72,6 +72,7 @@ public:
+@@ -45,6 +45,7 @@
+ #include <vector>
+ 
+ #include "map_feed.h"
++#include "g32_preference.h"
+ #include "turn_card.h"
+ 
+ namespace woc {
+@@ -72,6 +73,10 @@ public:
      /* The HUD map's size and place as asked, kept for a HUD feed made
       * later; the status has the place as far as the HUD's feed puts it. */
      void set_hud_width(unsigned pct);
-+    void set_g32(const G32Hud &v) { if (hud_) hud_->set_g32(v); }
++    void set_g32(const G32Hud &v, bool remember = false);
++    void open_g32(const std::string &base);
++    void check_g32();
++    void g32_android(bool aa);
      void set_hud_offset(int dx, int dy);
      /* The HUD map kept shown over the stock HMI's pop-ups or not, kept for a
       * HUD feed made later. */
+@@ -145,6 +150,8 @@ private:
+     /* The card the settings and the manoeuvre make, to the cluster's feed. */
+     void send_card();
+ 
++    G32Preference pref_;
++    bool shared_ = false, android_ = false, session_ = false;
+     FeedConfig base_;
+     unsigned hud_fps_;
+     bool cluster_on_, hud_on_;
 diff --git a/native/waze-on-cluster/test/atlas_scale_test.cpp b/native/waze-on-cluster/test/atlas_scale_test.cpp
 index 5ee054e..9720ec2 100644
 --- a/native/waze-on-cluster/test/atlas_scale_test.cpp
@@ -442,7 +681,7 @@ index 5ee054e..9720ec2 100644
 @@ -36,8 +36,308 @@ static std::vector<uint8_t> atlas(uint32_t w, uint32_t h, uint8_t y, uint8_t u,
      return a;
  }
-
+ 
 +static void test_g32()
 +{
 +    G32Hud p;
@@ -747,9 +986,9 @@ index 5ee054e..9720ec2 100644
 +    test_g32();
      AtlasScaler s;
      std::vector<uint8_t> out;
-
+ 
 diff --git a/native/waze-on-cluster/test/map_feed_test.cpp b/native/waze-on-cluster/test/map_feed_test.cpp
-index ddeaaac..8bbfe5e 100644
+index ddeaaac..f19a2cb 100644
 --- a/native/waze-on-cluster/test/map_feed_test.cpp
 +++ b/native/waze-on-cluster/test/map_feed_test.cpp
 @@ -1492,10 +1492,25 @@ static void renderer_hud_resized()
@@ -807,7 +1046,7 @@ index ddeaaac..8bbfe5e 100644
      ok("HUD, a layout: the layer as woc/map's (452x200 at 173,140)", !map_op.empty() && wide_op == map_op);
      feed.set_frame_size(1632, 720, HudPart{0, 0, 640, 282});
      run();
-@@ -2402,6 +2436,29 @@ int main()
+@@ -2402,6 +2436,112 @@ int main()
      ok("100 %: held to the widest, 85 % (680x300), the picture's shape kept, centred",
         hl && hl->params.rect.w == 680 && hl->params.rect.h == 300 && hl->params.rect.x == 60 && hl->params.rect.y == 90 &&
             feeds.status("decode").hud_width_pct == 85);
@@ -833,6 +1072,89 @@ index ddeaaac..8bbfe5e 100644
 +        ok("G32 both: off restores 85% with original corners and background, cluster pixels unchanged",
 +           !feeds.status("decode").g32.mode && layer_on(2) && layer_on(2)->params.rect.w == 680 &&
 +           shown_r8("hud", restored) && shown_r8("map", f2));
++
++        char tmp[] = "/tmp/woc-g32-XXXXXX";
++        if (!mkdtemp(tmp)) std::abort();
++        const std::string root(tmp), dir = root + "/state", file = dir + "/g32-hud.state.conf";
++        const std::string drivers = root + "/profiles.json";
++        G32Hud chosen;
++        ok("G32 parse day profile", G32Hud::parse("day:55:100:65:90:40", &chosen));
++        feeds.open_g32(root);
++        feeds.set_g32(chosen, true);
++        ok("G32 failed save is not applied", feeds.status("").g32_save_error && !feeds.status("").g32.mode);
++        if (mkdir(dir.c_str(), 0700)) std::abort();
++        feeds.set_g32(chosen, true);
++        bpump(800, &f2);
++        auto verify = [&]() {
++            const auto s = feeds.status("");
++            chosen.render(full, 440, 192, &window);
++            return s.g32_ready && s.g32 == chosen && s.g32_saved == chosen && !s.g32_save_error &&
++                   layer_on(2) && layer_on(2)->params.rect.w == 440 && layer_on(2)->params.rect.h == 192 &&
++                   shown_r8("hud", window) && shown_r8("map", f2);
++        };
++        ok("G32 day 55%: 440x192, exact HUD and cluster pixels", verify());
++        feeds.set_g32(day);
++        bpump(800, &f2);
++        ok("G32 legacy edit only for session", feeds.status("").g32 == day && feeds.status("").g32_saved == chosen);
++        feeds.set_hud(false);
++        feeds.open_g32(root);
++        bpump(300, &f2);
++        ok("G32 reload never forces HUD on", !feeds.status("").hud && !feeds.status("").g32.mode);
++        feeds.set_hud(true);
++        bpump(1500, &f2);
++        ok("G32 reload on new HUD feed", verify());
++        feeds.set_frame_size(1088, 480, HudPart{32, 0, 1024, 480});
++        bpump(800, &f2);
++        ok("G32 incompatible part suspends saved HUD", !feeds.status("").g32.mode && !feeds.status("").g32_ready);
++        feeds.set_frame_size(1088, 480);
++        bpump(1500, &f2);
++        ok("G32 compatible geometry resumes", verify());
++        feeds.set_bmw_route(true);
++        bpump(300, &f2);
++        ok("G32 BMW guidance takes priority", !feeds.hud_feed() && !feeds.status("").g32.mode);
++        feeds.set_bmw_route(false);
++        bpump(300, nullptr);
++        ok("G32 ready before a new frame, not showing", feeds.status("").g32 == chosen &&
++            feeds.status("").hud_state != "showing");
++        boffered.clear();  // Both old feeds are gone. Deliver a full frame, not a repeat ID.
++        bpump(2500, &f2);
++        ok("G32 BMW route ended", verify());
++        feeds.g32_android(true);
++        bpump(800, &f2);
++        ok("G32 Android Auto suspends shared profile", !feeds.status("").g32.mode);
++        feeds.g32_android(false);
++        bpump(800, &f2);
++        ok("G32 CarPlay resumes", verify());
++        if (mkdir(drivers.c_str(), 0700)) std::abort();
++        feeds.check_g32();
++        bpump(800, &f2);
++        ok("G32 no shared profile with individual settings", !feeds.status("").g32.mode && !feeds.status("").g32_shared);
++        rmdir(drivers.c_str());
++        feeds.check_g32();
++        bpump(800, &f2);
++        ok("G32 shared again", verify());
++        feeds.set_g32(G32Hud());
++        feeds.open_g32(root);
++        bpump(800, &f2);
++        ok("G32 explicit off survives reload", !feeds.status("").g32_saved.mode && !feeds.status("").g32.mode &&
++            shown_r8("hud", restored) && shown_r8("map", f2));
++        G32Preference reader;
++        reader.open_store(root);
++        chosen.crop_x = -20;
++        ok("G32 save nonzero X", reader.save(chosen));
++        reader.open_store(root);
++        ok("G32 reload X", reader.saved == chosen && !reader.error);
++        for (auto line : {"day:55:100:65:90:40 0", "day:55:100:65:90:40 1\n", "day:55:100:65:90:40 0\nx\n"}) {
++            FILE *fp = fopen(file.c_str(), "w");
++            if (!fp) std::abort();
++            fputs(line, fp);
++            fclose(fp);
++            reader.open_store(root);
++            ok("G32 reject malformed saved profile", reader.error && !reader.saved.mode);
++        }
++        unlink(file.c_str());
++        rmdir(dir.c_str());
++        rmdir(root.c_str());
 +    }
      feeds.set_hud_width(40);
      bpump(300, &f2);
