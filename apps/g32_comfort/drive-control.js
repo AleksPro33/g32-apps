@@ -1,6 +1,6 @@
 'use strict';
 const net=require('net');
-const {SOCKET,side}=require('./comfort-probe');
+const {SOCKET,side,isolated}=require('./comfort-probe');
 const verified=require('./drive-policy');
 const {time}=require('./parking');
 const SEATS=['driver','passenger'];
@@ -16,7 +16,7 @@ const PERIOD=300, POLL_LEAD=120;
 const note={
     returning:'Ожидается возврат кресла',
     unsafe:'Проверка условий не пройдена', lost:'Нет связи с Comfort', busy:'Кресло занято',
-    invalid:'Нет данных привода', fault:'Ошибка привода', changed:'Другая регулировка',
+    invalid:'Нет данных привода', fault:'Ошибка привода', refused:'Блок кресла отклонил команду', changed:'Другая регулировка',
     timeout:'Нет ответа Comfort', stop:'Запрошена остановка', uncertain:'Остановка не подтверждена',
     released:'Касание отменено', limit:'Отпустите стрелку', idle:'', wait:'Удерживайте кнопку',
     sent:'Команда отправлена', active:'Команда принята блоком', waiting:'Ждём ответ блока кресла', legacy:'Команда в Comfort'
@@ -27,6 +27,15 @@ function create(options){
     const open=options.connect||(path=>net.createConnection(path));
     let current=null, stopping=null, sequence=0, after=0, message='idle', blocked=false, feedback=null;
     let recheck=null;
+    const refusedUntil=new Map();
+    const key=(seat,axis,dir)=>seat+' '+axis+' '+dir;
+    function refused(index,axis,direction){
+        const seat=SEATS[index],dir=verified[seat][axis]*direction;
+        return clock()<(refusedUntil.get(key(seat,axis,dir))||0);
+    }
+    function matches(j,f){
+        return !!j&&!!f&&f.seat===j.seat&&f.axis===j.axis&&f.dir===j.dir&&f.moveNrc===0x22;
+    }
     // Keep only the outcome of the last gesture. Never persist Hall readings.
     function result(j,reason){
         if(!j.sent){
@@ -46,11 +55,15 @@ function create(options){
             message:note[message],uncertain:message==='uncertain',
             cooldown:!!stopping||clock()<after,stopping:!!stopping,blocked,recheck:!!recheck,feedback};
     }
-    // Called only for a new passive status after a confirmed telemetry timeout.
+    // Called only for a new passive status after an addressed STOP.
     // An idle status alone can never clear a failed or missing STOP.
     function verifyIdle(sample){
-        if(!recheck||stopping||current||clock()<after||sample.state!=='snapshot'||
-            !sample.scopedIdle||sample.inhibit)return false;
+        if(!recheck||stopping||current||clock()<after||sample.state!=='snapshot')return false;
+        if(!sample.scopedIdle||sample.inhibit){
+            const f=sample.manualRefusal;
+            if(!f||sample.inhibit!=='fault'||f.isolated!==true||f.moveNrc!==0x22)return false;
+            if(!matches(recheck.refusal?recheck:recheck.previous,f))return false;
+        }
         const side=sample.sides[recheck.index],axis=recheck.axis;
         if(!side||side.state!=='ok'||!Number.isInteger(side.drives[axis]))return false;
         const reading=side.samples&&side.samples[axis];
@@ -67,18 +80,25 @@ function create(options){
         const elapsed=clock()-j.stopAt;
         const valid=ack&&ack.id===j.id&&ack.seat===j.seat&&ack.axis===j.axis&&ack.dir===j.dir&&
             elapsed>=0&&elapsed<COOLDOWN;
-        if(!valid||(ack.result!=='confirmed'&&ack.result!=='rest')){
+        const local=valid&&j.refusal&&ack.result==='refusedStopped'&&
+            ['refused','released','timeout','limit','unsafe'].includes(j.cause)&&
+            Number.isSafeInteger(ack.sampleAt)&&ack.sampleAt>=j.sentWall&&ack.sampleAt<=Date.now();
+        if(local){
+            blocked=true;
+            refusedUntil.set(key(j.seat,j.axis,j.dir),clock()+6000);
+            recheck={index:j.index,seat:j.seat,axis:j.axis,dir:j.dir,since:ack.sampleAt,refusal:true};
+        }else if(!valid||j.sawRefusal||(ack.result!=='confirmed'&&ack.result!=='rest')){
             blocked=true;
             message='uncertain';
         }else if(j.cause==='timeout'&&ack.result==='confirmed'){
-            recheck={index:j.index,axis:j.axis,since:j.stopWall};
+            recheck={index:j.index,axis:j.axis,since:j.stopWall,previous:j.previous};
         }else if(j.quick&&ack.result==='confirmed'&&!blocked){
             after=0;
             message='idle';
         }
         j.sock.destroy();
         changed();
-        const result=valid&&['confirmed','rest','uncertain'].includes(ack.result)?ack.result:
+        const result=local?'refusedStopped':valid&&['confirmed','rest','uncertain'].includes(ack.result)?ack.result:
             failure||(elapsed>=COOLDOWN?'late':'invalid');
         const state=recheck?'recheck':blocked?'blocked':after===0?'ready':'rest';
         if(options.onStop)try{options.onStop(elapsed,state,j.cause,result);}catch(_){}
@@ -88,9 +108,12 @@ function create(options){
         try{packet=JSON.parse(line);}catch(_){return completeStop(j,null);}
         if(packet&&packet.jogStopG32)return completeStop(j,packet.jogStopG32);
         const s=packet&&packet.state&&packet.state.seats;
-        if(!s||s.g32JogAck!==1||s.stopUnconfirmed!==false||s.failed!==null||s.job!==null||
+        const own=s&&j.refusal&&s.g32Refusal===1&&matches(j,s.failed)&&!s.failed.isolated;
+        if(own)j.sawRefusal=true;
+        if(!s||s.g32JogAck!==1||s.stopUnconfirmed!==false||s.job!==null||
+            (s.failed!==null&&!own&&!(j.refusal&&isolated(s)&&!matches(j,s.failed)))||
             s.jobSeat!=null||(s.moving&&(s.moving.seat!==j.seat||s.moving.axis!==j.axis))||
-            (j.cause==='timeout'&&(s.g32Guard!==1||s.roomOut||(s.pre&&(s.pre.driver||s.pre.passenger))||
+            ((j.refusal||j.cause==='timeout')&&(s.g32Guard!==1||s.roomOut||(s.pre&&(s.pre.driver||s.pre.passenger))||
                 (s.sampleError&&s.sampleError[j.seat]&&s.sampleError[j.seat][j.axis])))){
             completeStop(j,null,'conflict');
         }
@@ -104,7 +127,7 @@ function create(options){
         message=reason||'released';
         if(j.sent){
             after=clock()+COOLDOWN;
-            if(foreign||reason==='lost'||reason==='timeout'||reason==='fault'||reason==='invalid')blocked=true;
+            if(foreign||reason==='lost'||reason==='timeout'||reason==='fault'||reason==='invalid'||reason==='refused')blocked=true;
         }
         // Legacy STOP is service-wide. Never retry or queue a new gesture.
         if(j.sock){
@@ -165,6 +188,7 @@ function create(options){
             j.sent=true;j.last=t;j.renew=t+PERIOD;message='sent';
             j.payload={op:'jog',seat:j.seat,axis:j.axis,dir:j.dir};
             if(j.scoped){j.payload.op='jogG32';j.payload.id=j.id;}
+            if(j.refusal){j.payload.refusal=1;j.sentWall=Date.now();}
             if(!send(j,j.payload))return;
             changed();
         }else if(j.sent){
@@ -195,7 +219,7 @@ function create(options){
         }
         if(s.roomOut||(s.pre&&(s.pre.driver||s.pre.passenger)))return finish('returning');
         if(typeof parked!=='boolean')return finish('invalid');
-        if(s.failed!==null||s.stopUnconfirmed)return finish('fault');
+        if(s.stopUnconfirmed)return finish('fault');
         let values;
         try{values=side(s,j.seat);}catch(_){return finish('invalid');}
         if(values.state!=='ok'||!Number.isInteger(values.drives[j.axis]))return finish('invalid');
@@ -205,8 +229,19 @@ function create(options){
         const scoped=j.guarded&&s.g32JogAck===1;
         if(j.valid&&j.scoped!==scoped)return finish('invalid');
         if(!j.valid)j.scoped=scoped;
+        const refusal=scoped&&s.g32Refusal===1;
+        if(j.valid&&j.refusal!==refusal)return finish('invalid');
+        j.refusal=refusal;
         if(j.scoped&&s.stopUnconfirmed!==false)return finish('invalid');
         if(reading&&reading.error)return finish('fault');
+        if(s.failed!==null){
+            if(j.sent&&j.refusal&&matches(j,s.failed)&&!s.failed.isolated){
+                j.sawRefusal=true;
+                return finish('refused');
+            }
+            if(!isolated(s)||matches(j,s.failed))return finish('fault');
+            if(!j.sent)j.previous=s.failed;
+        }
         if(!check(j))return;
         const good=!j.guarded||(reading&&reading.at);
         if(!j.sent){
@@ -231,7 +266,7 @@ function create(options){
         if(current){finish('released');return false;}
         if(stopping||blocked||clock()<after||![0,1].includes(index)||!AXES.includes(axis)||![1,-1].includes(direction))return false;
         const seat=SEATS[index],sign=verified[seat][axis];
-        if(![1,-1].includes(sign))return false;
+        if(![1,-1].includes(sign)||refused(index,axis,direction))return false;
         try{if(guard(index,axis)!==true)return false;}catch(_){return false;}
         const j=current={id:++sequence,seat,index,axis,direction,dir:sign*direction,start:clock(),sent:false,valid:false};
         // Independent of the repeat timer. Status packets cannot extend this gesture.
@@ -258,7 +293,7 @@ function create(options){
         }catch(_){finish('lost');return false;}
         changed();return current===j;
     }
-    return {press,status,verifyIdle,release:()=>finish('released',false,true),cancel:()=>finish('unsafe')};
+    return {press,status,verifyIdle,refused,release:()=>finish('released',false,true),cancel:()=>finish('unsafe')};
 }
 function allowed(index,axis){
     return [0,1].includes(index)&&AXES.includes(axis)&&[1,-1].includes(verified[SEATS[index]][axis]);

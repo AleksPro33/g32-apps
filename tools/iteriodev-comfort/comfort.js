@@ -609,7 +609,16 @@ function main() {
     const permitted = () => (!memoryClient || mono() < holdDeadline) && (!roomClient || roomSafe()) &&
         (!exitClient || exitSafe(jobSeat)) && !shuttingDown && !cancelled && stationary() && !(owner && owner.destroyed) &&
         (busyJob !== 'back' || readyToReturn(jobSeat));
-    const mover = new seat.Mover(diag, permitted, log, () => push());
+    const mover = new seat.Mover(diag, permitted, log, () => {
+        const m = mover.motion;
+        // Capture at refusal, before STOP. No extra bus traffic or disk I/O
+        // on the path from a fault to the motor stop commands.
+        if (m && m.holder && m.err && !m.faultContext) {
+            const speed = fresh(car.speedAt) ? (car.speed === 0 ? 'zero' : 'moving') : 'unknown';
+            m.faultContext = `speed=${speed} parked=${stationary()}`;
+        }
+        push();
+    });
     function stopJob() {
         if (busyJob) cancelled = true;
         mover.halt();
@@ -843,7 +852,7 @@ function main() {
         seats: { g32ReadAxes: 1, g32Exit: 1, exitRevision, exitReady:per(exitReady), exitOwned: !!exitClient && client === exitClient,
             g32Room: 1, roomRevision, roomOwned: !!roomClient && client === roomClient,
             occupancySchema: confidence !== null, passengerEmpty:passengerEmpty(),
-            g32Guard: 1, g32JogAck: 1, g32Restore: 1, exitPositions: data.exit, seatMemory: true, stationary: stationary(), pos: mover.pos,
+            g32Guard: 1, g32JogAck: 1, g32Refusal: 1, g32Restore: 1, exitPositions: data.exit, seatMemory: true, stationary: stationary(), pos: mover.pos,
             sampleAt: mover.sampleAt, sampleError: mover.sampleError, stopUnconfirmed: !!mover.stopUnconfirmed,
             moving: mover.motion ? { seat: mover.motion.seat, axis: mover.motion.axis,
                 phase: mover.motion.why ? 'stopping' : mover.motion.accepted ? 'accepted' : 'pending' } : null, job: busyJob,
@@ -906,19 +915,40 @@ function main() {
             g.released = true;
             g.cleanRelease = !!(owned && !g.motion.why);
             if (owned) stopJob();
-            g.done.then(why => {
+            g.done.then(async why => {
+                const m = g.motion;
+                const refused = g.refusal && m.moveRefused && m.failure && m.stopReplies === 2 &&
+                    mover.stopFailures === g.failures;
+                const final = refused ? await m.finalRead : null;
                 if (c.destroyed || !clients.has(c)) return;
-                const idle = !seatWork() && !mover.motion && !mover.stopUnconfirmed && !mover.failed &&
+                const quiet = !seatWork() && !mover.motion && !mover.stopUnconfirmed &&
                     !restoreUncertain && !shuttingDown && owner === c;
+                const idle = quiet && (!mover.failed || (g.refusal && mover.failed === g.previous && g.previous.isolated));
                 const clean = idle && g.cleanRelease && why === 'stopped' && g.motion.accepted === true &&
                     mover.stopFailures === g.failures;
+                const at = final && mover.sampleAt[g.seat][g.axis];
+                const isolated = quiet && final && mover.failed === m.failure && mover.stopFailures === g.failures &&
+                    !data.room && !data.pre.driver && !data.pre.passenger && !snapshotReads &&
+                    Number.isInteger(final[g.axis]) && final[g.axis] >= 8192 && final[g.axis] <= 57344 &&
+                    !mover.sampleError[g.seat][g.axis] && Number.isSafeInteger(at) && at >= m.failure.at;
                 if (owner === c && !seatWork() && !mover.motion) owner = null;
-                const result = clean ? 'confirmed' : idle && why !== 'error' ? 'rest' : 'uncertain';
-                c.write(JSON.stringify({jogStopG32:{id:g.id,seat:g.seat,axis:g.axis,dir:g.dir,result}}) + '\n');
+                const result = isolated ? 'refusedStopped' : m.moveRefused ? 'uncertain' :
+                    clean ? 'confirmed' : idle && why !== 'error' ? 'rest' : 'uncertain';
+                const reply = {id:g.id,seat:g.seat,axis:g.axis,dir:g.dir,result};
+                if (isolated) {
+                    // Keep the six-second failure visible to all other operations.
+                    m.failure.isolated = true;
+                    reply.sampleAt = at;
+                    push();
+                }
+                c.write(JSON.stringify({jogStopG32:reply}) + '\n');
             });
             return;
         }
-        if (shuttingDown || restoreUncertain || mover.failed || mover.stopUnconfirmed || c.destroyed) return;
+        const f = mover.failed;
+        if (shuttingDown || restoreUncertain || mover.stopUnconfirmed || c.destroyed) return;
+        if (f && !(q.refusal === 1 && f.isolated &&
+            (q.seat !== f.seat || q.axis !== f.axis || q.dir !== f.dir))) return;
         if (g) {
             if (!owned || g.released || g.motion.why) return;
             mover.jog(g.seat, g.axis, g.dir);
@@ -936,7 +966,16 @@ function main() {
                 return;
             }
             owner = c;
-            gestures.set(c, {id:q.id, seat:q.seat, axis:q.axis, dir:q.dir, motion:mover.motion, failures, done});
+            const motion = mover.motion;
+            gestures.set(c, {id:q.id, seat:q.seat, axis:q.axis, dir:q.dir, motion, failures, done,
+                refusal:q.refusal === 1, previous:f});
+            done.then(() => {
+                if (!motion.err) return;
+                const err = motion.err;
+                const stage = err.gateway ? 'gateway' : ({16:'session',34:'read',46:'move'})[err.sid] || 'transport';
+                const phase = motion.accepted ? 'after-accept' : 'initial';
+                log(`manual fault ${q.seat} ${q.axis} ${q.dir} stage=${stage} phase=${phase} ${motion.faultContext || 'speed=unknown'} stopReplies=${motion.stopReplies || 0}`);
+            });
         }
         c.write(JSON.stringify(status(c)) + '\n');
     }

@@ -313,7 +313,7 @@ class Mover {
                     if (me.why || !parked()) { me.why = me.why || 'not parked'; break; }
                     sent = now;
                     if (this.sess[seat]) this.sess[seat] = now;
-                    if (this.failed && this.failed.seat === seat) { this.failed = null; this.changed(); }   // it moves now
+                    if (this.failed && !this.failed.isolated && this.failed.seat === seat) { this.failed = null; this.changed(); }
                 }
                 if (blind) {
                     const u = until(null, Date.now() - t0, 0);
@@ -341,7 +341,13 @@ class Mover {
         } catch (e) {
             // a stop / newer move during a retry keeps its reason (review: easy exit read a stopped column as failed, the
             // seat went on)
-            if (!me.why) { me.why = 'error: ' + e.message; me.err = e; }
+            // A release can race the reply to MOVE, including a renewal. A
+            // previous successful write must never make this a clean release.
+            if (me.holder && !wheel && tried && !e.gateway && e.sid === 0x2e && e.code === 0x22 &&
+                (!me.why || me.why === 'stopped')) {
+                me.moveRefused = true;
+            }
+            if (!me.why || me.moveRefused) { me.why = 'error: ' + e.message; me.err = e; }
         } finally {
             // held on at its end stop, or refused by the seat module itself (M8 with the car on: NRC 22 to every press):
             // the holder's next repeats (while the stops go out, too) do not push or ask again until it is let go (jog)
@@ -349,6 +355,9 @@ class Mover {
             if (me.holder && (me.why === 'end stop' || refused)) this.blocked = { k: `${seat} ${axis} ${dir}`, at: Date.now() };
             if (me.err) {                             // told to the app for FAIL_MS (it did nothing, and why)
                 const f = this.failed = { seat, axis, why: me.why, at: Date.now() };
+                if (me.moveRefused) {
+                    f.moveNrc = 0x22; f.dir = dir; me.failure = f;
+                }
                 clearTimeout(this.failTimer);
                 this.failTimer = setTimeout(() => { if (this.failed === f) { this.failed = null; this.changed(); } }, FAIL_MS);
                 if (this.failTimer.unref) this.failTimer.unref();
@@ -364,6 +373,7 @@ class Mover {
                 try {
                     await this.uds.send(UNITS[seat], 0x2e, wheel ? WHEEL_STOP : stop(axis));
                     confirmed = true;
+                    me.stopReplies = (me.stopReplies || 0) + 1;
                 } catch (e) {
                     this.stopFailures++; this.log('STOP unconfirmed: ' + e.message); stops = 2;
                 }
@@ -377,7 +387,11 @@ class Mover {
             this.busy = false;
             this.changed();
             this.log(`${seat} ${axis} ${dir > 0 ? '+' : '-'}: ${me.why}`);
-            if (!blind && !handover && !o.fast && tried) this.read(seat, true).catch(() => {});
+            if (!blind && !handover && !o.fast && tried) {
+                // Reuse the normal final Hall read. Never retry a rejected MOVE.
+                const final = this.read(seat, true).catch(() => null);
+                if (me.moveRefused) me.finalRead = final;
+            }
         }
         return me.why;
     }

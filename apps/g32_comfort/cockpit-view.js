@@ -121,7 +121,7 @@ function shell(cv, hits, tabIndex, accent, fiber) {
             x += tw + 8;
         }
         cv.text('G32 COMFORT', 1488, 30, 16, C.champagne, R);
-        cv.text('1.0.10', 1560, 30, 16, '#6c8099', R);
+        cv.text('1.0.11', 1560, 30, 16, '#6c8099', R);
     }
     cv.gradientRect(0, 504, 1600, 13, [[0, alpha(acc, 0)], [1, alpha(acc, 0.18)]]);
     cv.rampRect(0, 517, 1600, 3, 0, fiber || ['#0c40a8', acc, C.emerald]);
@@ -480,13 +480,13 @@ function renderSeats(cv, snap, hits) {
     cv.text(activeTile.sub, sx + 20, 203, 15, C.champagne, L);
 
     if (m) {
-        const enabled = !!m.enabled;
         const btns = [
-            { label: activeTile.minus, x: sx, dir: -1, pressed: m.direction === -1, id: enabled ? 'hold-minus' : 'locked-minus' },
-            { label: activeTile.plus, x: sx + 292, dir: 1, pressed: m.direction === 1, id: enabled ? 'hold-plus' : 'locked-plus' }
+            { label: activeTile.minus, x: sx, dir: -1, pressed: m.direction === -1, enabled: m.enabled && !m.minusLocked },
+            { label: activeTile.plus, x: sx + 292, dir: 1, pressed: m.direction === 1, enabled: m.enabled && !m.plusLocked }
         ];
         for (let bi = 0; bi < btns.length; bi++) {
             const b = btns[bi], y = 236, w = 274, h = 182;
+            const enabled = b.enabled;
             if (b.pressed) {
                 cv.card(b.x, y, w, h, 6, [[0, alpha(C.ice, 0.34)], [1, alpha(C.ice, 0.12)]]);
                 cv.line(b.x, y + h - 2, b.x + w, y + h - 2, 3, C.ice);
@@ -505,7 +505,7 @@ function renderSeats(cv, snap, hits) {
                 cv.polyline([[cx + 6 * b.dir, cy - 15], [cx + 24 * b.dir, cy], [cx + 6 * b.dir, cy + 15]], 3.5, col);
             }
             cv.text(b.label, cx, y + 136, 25, !enabled ? C.muted : (b.pressed ? C.white : '#d2e2f5'), BM);
-            hit(hits, b.id, b.x, y, w, h);
+            hit(hits, (enabled ? 'hold-' : 'locked-') + (b.dir === 1 ? 'plus' : 'minus'), b.x, y, w, h);
         }
         const statusTxt = m.detail || m.reason || 'Удерживайте пальцем · отпустите для остановки';
         cv.text(statusTxt, sx + 283, 464, 16, m.detail ? C.champagne : C.muted, M);

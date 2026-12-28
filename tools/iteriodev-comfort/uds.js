@@ -141,7 +141,7 @@ class Uds {
         const u = r.uds;
         if (u[0] === 0x7f && u[1] === c.sid) {
             if (u[2] === 0x78) { c.pending = true; this.arm(PENDING_MS); return; }
-            this.finish(null, Object.assign(new Error('NRC ' + hex2(u[2])), { code: u[2] }));
+            this.finish(null, Object.assign(new Error('NRC ' + hex2(u[2])), { code: u[2], sid: c.sid }));
         } else if (u[0] === c.sid + 0x40) {
             // Match echoed DIDs/subfunctions as well as unit/SID. This rejects
             // a late reply for another identifier, not a late identical request.

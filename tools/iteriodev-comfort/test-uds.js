@@ -112,6 +112,14 @@ test('ordinary motor and column writes retain FIFO order', async () => {
     equal(t.wire[2], t.api.line(0x6d, 0x2e, [0xd7, 8, 0, 1, 100])); t.event(0x6d, [0x6e, 0xd7, 8]); await move;
     equal(t.wire[3], t.api.line(0x40, 0x2e, [0xd0, 0x72, 1, 0])); t.event(0x40, [0x6e, 0xd0, 0x72]); await column; t.done();
 });
+test('NRC 22 identifies the rejected service, not just its error text', async () => {
+    for (const sid of [0x10,0x22,0x2e]) {
+        const t=fixture(),p=t.u.send(0x6d,sid,[0xd7,8]).catch(e=>e);
+        await flush();t.event(0x6d,[0x7f,sid,0x22]);
+        const error=await p;
+        equal(error.sid,sid);equal(error.code,0x22);equal(t.wire.length,1);t.done();
+    }
+});
 test('negative UDS and gateway errors reject without write replay', async () => {
     const t = fixture(); const p = t.observed(t.u.send(0x6d, 0x2e, [0xd7, 8, 0, 1, 100])); await flush();
     t.event(0x6d, [0x7f, 0x22, 0x31]); equal(t.u.cur !== null, true);

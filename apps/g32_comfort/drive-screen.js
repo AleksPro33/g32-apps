@@ -35,7 +35,7 @@ function create(ctx,probe,changed){
         if(['lost','timeout','offline','denied'].includes(sample.state))return 'Нет связи с Comfort · откройте вкладку заново';
         if(sample.state==='busy')return 'Кресло занято · откройте вкладку позже';
         if(sample.state!=='snapshot')return 'Обновите данные кресел';
-        if(sample.inhibit==='fault')return 'Проверьте привод и обновите данные';
+        if(sample.inhibit==='fault'&&!sample.manualRefusal)return 'Проверьте привод и обновите данные';
         if(sample.inhibit==='returning')return 'Ожидается возврат кресла';
         const s=sample.sides[index];
         if(s.state!=='ok'||s.drives[axis]===undefined)return 'Нет данных привода';
@@ -64,7 +64,7 @@ function create(ctx,probe,changed){
             }
             if(sample.state==='reading'||!control.verifyIdle(sample))return false;
             checking=false;notice='';
-            if(ctx.log&&ctx.log.info)ctx.log.info('manual status verified after timeout');
+            if(ctx.log&&ctx.log.info)ctx.log.info('manual status verified after STOP');
             return true;
         }
         if(c.blocked||!sample.renewable||sample.state!=='expired')return false;
@@ -120,13 +120,15 @@ function create(ctx,probe,changed){
         const why=s.blocked?'Нужна проверка остановки':reason();
         const f=s.feedback;
         const same=f&&f.index===index&&f.axis===drive.AXES[zone];
+        const minus=control.refused(index,drive.AXES[zone],-1),plus=control.refused(index,drive.AXES[zone],1);
         const detail=s.stopping?'Останавливаем кресло…':s.uncertain?
             'Остановка не подтверждена · проверьте кресло':s.recheck?
             (contact?'Отпустите стрелку':s.cooldown?'Остановка подтверждена · пауза':
                 !checking||probe.snapshot().state==='reading'?'Проверяем состояние кресла…':
-                reason()||'Нет свежих данных · откройте вкладку заново'):f&&(same||s.blocked)?f.text:'';
+                reason()||'Нет свежих данных · откройте вкладку заново'):
+            !s.running&&!s.blocked&&(minus||plus)?'Блок кресла отклонил команду · повтор позже':f&&(same||s.blocked)?f.text:'';
         return {zone,index,presets:presets&&presets.view(),gear:v.gear,speed:v.speed,direction:s.direction,
-            enabled:!why&&!s.cooldown,reason:why||((!f||same)&&s.message)||'Удерживайте пальцем на экране',
+            enabled:!why&&!s.cooldown,minusLocked:minus,plusLocked:plus,reason:why||((!f||same)&&s.message)||'Удерживайте пальцем на экране',
             detail:s.stopping||s.uncertain||s.blocked?detail:why?'':notice||(detail!==(why||s.message)?detail:'')};
     }
     function hint(key){

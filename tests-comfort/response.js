@@ -80,6 +80,125 @@ function silence(){
         assert.strictEqual(s.frames.length,2);
     }
 }
+function refusalClient(){
+    for(const mode of ['good','release','otherSeat','unknown','unconfirmed','invalid','wrongId','wrongAxis','wrongDir',
+        'legacy','lost','missing','late','stale','future','noStamp','wrongResult','rest','aborted']){
+        const b=bench(),c=b.control,m=armed(),seats=m.state.seats;
+        if(mode!=='legacy')seats.g32Refusal=1;
+        assert(c.press(0,'LBV',-1));
+        const s=b.socket;s.data(m);b.advance(180);
+        const q=s.frames[0];assert.strictEqual(q.refusal,mode==='legacy'?undefined:1);
+        if(mode==='release')c.release();
+        seats.moving={seat:'driver',axis:'LBV',phase:'stopping'};
+        seats.failed={seat:'driver',axis:'LBV',dir:-1,moveNrc:0x22};
+        if(mode==='otherSeat')seats.failed.seat='passenger';
+        if(mode==='unknown')delete seats.failed.moveNrc;
+        if(mode==='unconfirmed')seats.stopUnconfirmed=true;
+        s.data(m);assert.strictEqual(s.frames[1].op,'stopJogG32');
+        c.release();assert(!c.press(1,'LBV',-1));
+        const ack=Object.assign({},q,{result:'refusedStopped',sampleAt:Date.now()});
+        if(mode==='wrongId')ack.id++;
+        if(mode==='wrongAxis')ack.axis='SHV';
+        if(mode==='wrongDir')ack.dir=1;
+        if(mode==='noStamp')delete ack.sampleAt;
+        if(mode==='stale')ack.sampleAt-=60000;
+        if(mode==='future')ack.sampleAt+=60000;
+        if(mode==='invalid')s.emit('data','?\n');
+        if(mode==='wrongResult')ack.result='confirmed';
+        if(mode==='rest')ack.result='rest';
+        if(mode==='lost')s.destroy();
+        if(mode==='late')b.advance(1500);
+        if(mode==='aborted')ack.result='uncertain';
+        if(mode!=='missing')s.data({jogStopG32:ack});
+        const clean={state:'snapshot',scopedIdle:true,sides:[{state:'ok',drives:{LBV:32800},samples:{LBV:{at:Date.now(),error:false}}}]};
+        b.advance(1499);assert(!c.verifyIdle(clean));
+        b.advance(1);
+        assert(!c.verifyIdle(Object.assign({},clean,{inhibit:'fault'})));
+        assert(!c.verifyIdle(Object.assign({},clean,{sides:[{state:'ok',drives:{LBV:32800},samples:{LBV:{at:1}}}]})));
+        const good=mode==='good'||mode==='release';
+        assert.strictEqual(c.verifyIdle(clean),good,mode);
+        assert(!c.press(0,'LBV',-1));
+        assert.strictEqual(c.press(1,'LBV',-1),good,mode);
+        assert.strictEqual(s.frames.length,2);
+    }
+}
+// Real manualJog and Mover. Inject only diagnostic replies and the socket.
+async function refusal(mode){
+    const f=fixture(),m=f.h.mover,stops=[],replies=[];
+    let rejectMove,finishRead,moves=0;
+    const err=sid=>Object.assign(Error('NRC 22'),{code:0x22,sid,gateway:mode==='gateway'});
+    const uds={send(unit,sid,data){
+        if(sid===0x10)return mode==='session'?Promise.reject(err(sid)):Promise.resolve();
+        if(sid===0x22){
+            if(mode==='read'&&!stops.length)return Promise.reject(err(sid));
+            if(stops.length)return new Promise((ok,no)=>{finishRead=()=>mode==='badRead'?no(err(sid)):ok([0x62,0xd7,2,128,20]);});
+            return Promise.resolve([0x62,0xd7,2,128,10]);
+        }
+        assert.strictEqual(sid,0x2e);
+        if(data[3]===0){
+            assert.deepStrictEqual(data,stop('SLV'));
+            return new Promise((ok,no)=>stops.push(good=>good?ok():no(Error('no reply'))));
+        }
+        moves++;
+        if(mode==='read'||(mode==='renewal'&&moves===1))return Promise.resolve();
+        return new Promise((ok,no)=>{rejectMove=()=>no(err(sid));});
+    }};
+    Object.setPrototypeOf(m,Mover.prototype);
+    Object.assign(m,new Mover(uds,()=>true,null,m.changed));clearInterval(m.idle);
+    f.h.speed('0200');
+    m.hall=()=>true;m.axes=()=>['SLV'];m.found.driver='ok';m.pos.driver.SLV=33000;
+    m.nap=async()=>{};
+    const c=new EE();c.setEncoding=()=>{};
+    c.write=line=>{const p=JSON.parse(line);if(p.jogStopG32)replies.push(p.jogStopG32);};
+    f.connect(c);
+    const send=q=>c.emit('data',JSON.stringify(q)+'\n');
+    const q={op:'jogG32',id:7,seat:'driver',axis:'SLV',dir:-1,refusal:1};
+    if(mode==='legacy')delete q.refusal;
+    const end=Object.assign({},q,{op:'stopJogG32'});
+    const now=Date.now;
+    let wall=now();
+    try{
+        if(mode==='renewal')Date.now=()=>wall;
+        send(q);const motion=m.motion;
+        if(mode==='renewal'){
+            // Advance past the renewal boundary after the first MOVE.
+            await tick();
+            wall+=510;
+        }
+        await tick();
+        if(mode==='early'||mode==='renewal')send(end);
+        if(rejectMove)rejectMove();
+        await tick();
+        if(mode!=='early'&&mode!=='renewal')send(end);
+        await tick();
+        if(mode!=='session'){
+            assert.strictEqual(stops.length,1,mode);assert(!replies.length);
+            stops[0](mode!=='oneStop'&&mode!=='noStop');await tick();
+            assert.strictEqual(stops.length,2);assert(!replies.length);
+            stops[1](mode!=='noStop');await tick();
+            if(mode==='drop')c.emit('close');
+            if(mode==='busy')m.next={};
+            if(mode==='foreign')m.failed={seat:'passenger',axis:'SLV'};
+            if(['normal','early','renewal','badRead'].includes(mode))assert(!replies.length,mode);
+            assert(finishRead,mode);finishRead();await tick();
+        }
+        if(mode==='drop'){assert(!replies.length);return;}
+        assert.strictEqual(replies.length,1,mode);
+        const good=['normal','early','renewal'].includes(mode);
+        assert.strictEqual(replies[0].result,good?'refusedStopped':'uncertain',mode);
+        if(good){
+            assert.strictEqual(motion.faultContext,'speed=moving parked=false');
+            assert.strictEqual(replies[0].sampleAt,m.sampleAt.driver.SLV);
+            assert.strictEqual(m.failed.isolated,true);
+            assert.strictEqual(moves,mode==='renewal'?2:1);
+            const other=new EE();other.setEncoding=()=>{};other.write=()=>{};f.connect(other);
+            other.emit('data',JSON.stringify(q)+'\n');assert(!m.motion);
+            other.emit('data',JSON.stringify(Object.assign({},q,{dir:1}))+'\n');
+            assert(m.motion&&m.motion.dir===1);
+            other.emit('close');await tick();
+        }else assert(!m.failed||!m.failed.isolated);
+    }finally{Date.now=now;clearTimeout(m.failTimer);clearInterval(m.idle);}
+}
 async function service(mode){
     const f=fixture(),m=f.h.mover,stops=[],writes=[];
     let read;
@@ -143,6 +262,10 @@ async function climate(){
 (async()=>{
     client();
     silence();
+    refusalClient();
+    console.log('19 NRC 22 client cases OK');
+    for(const mode of ['normal','early','renewal','oneStop','noStop','badRead','session','read','gateway','foreign','drop','busy','legacy'])await refusal(mode);
+    console.log('13 NRC 22 service cases OK');
     for(const mode of ['confirmed','rest','uncertain','drop'])await service(mode);
     await climate();
     console.log('32 scoped reversals, 11 fallback and failure cases, 14 timeout cases, real STOP sequencing, disconnect, schema cache and redraw OK');

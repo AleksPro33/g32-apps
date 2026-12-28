@@ -50,6 +50,50 @@ function reply(m){
     peer.emit('data',JSON.stringify(m)+'\n');assert(peer.closed);
 }
 function fire(phase,t){assert(t);d._touch(phase,t.x+t.w/2,t.y+t.h/2);}
+function refused(mode){
+    const m=packet(),seats=m.state.seats;
+    seats.g32Refusal=1;
+    const minus=target('hold-minus');
+    fire(1,minus);const s=b.socket;s.data(m);b.advance(180);
+    const q=s.frames[0];assert.strictEqual(q.op,'jogG32');
+    if(mode==='slide')d._touch(2,0,0);
+    seats.moving={seat:q.seat,axis:q.axis,phase:'stopping'};
+    seats.failed={seat:q.seat,axis:q.axis,dir:q.dir,moveNrc:34};
+    s.data(m);b.advance(100);s.data(m);
+    assert.strictEqual(s.frames[1].op,'stopJogG32');
+    assert(!s.destroyed,'keep the socket open for the two STOP replies');
+    fire(3,minus);
+    const at=Date.now();
+    s.data({jogStopG32:Object.assign({},q,{result:'refusedStopped',sampleAt:at})});
+    b.advance(1399);draw();assert(target('locked-plus'));assert.strictEqual(peers.length,1);
+    b.advance(1);draw();assert.strictEqual(peers.length,2);
+    seats.moving=null;seats.failed.isolated=true;seats.sampleAt={driver:{SLV:at}};
+    reply(m);draw();
+    assert(target('locked-minus'));assert(target('hold-plus'));
+    fire(1,minus);fire(3,minus);assert.strictEqual(b.sockets.length,1);
+    const axis=target('axis-1');fire(1,axis);fire(3,axis);draw();
+    assert(target('hold-minus')&&target('hold-plus'));
+    const next=target('hold-minus');fire(1,next);b.socket.data(m);b.advance(180);
+    assert.strictEqual(b.socket.frames[0].axis,'SHV');
+    if(mode==='overlap'){
+        seats.moving={seat:'driver',axis:'SHV',phase:'accepted'};
+        b.socket.data(m);b.advance(400);seats.moving=null;
+    }
+    fire(3,next);b.socket.data({jogStopG32:Object.assign({},b.socket.frames[0],{result:'confirmed'})});
+    if(mode==='overlap'){
+        b.advance(1500);draw();assert.strictEqual(peers.length,3);
+        seats.sampleAt.driver.SHV=Date.now();reply(m);draw();assert(target('hold-plus'));
+    }
+    assert.strictEqual(s.frames.length,2);assert.strictEqual(b.sockets.length,2);
+    const first=target('axis-0');fire(1,first);fire(3,first);draw();assert(target('locked-minus'));
+    // Advance the renderer's wall clock as well as the controller's clock.
+    const now=Date.now;
+    try{Date.now=()=>now()+6000;b.advance(6000);draw();assert(target('hold-minus'));}
+    finally{Date.now=now;}
+    const before=peers.length;b.advance(300000);draw();assert.strictEqual(peers.length,before+1);
+    reply(packet());draw();assert(target('hold-minus'));assert.strictEqual(b.sockets.length,2);
+    console.log('Isolated refusal: opposite direction and another axis enabled after STOP and fresh status');
+}
 function repeat(failure){
     const t=target('hold-plus');
     fire(1,t);
@@ -108,6 +152,7 @@ async function run(){
     d.onTab(1);reply(packet());await Promise.resolve();draw();
     assert(target('hold-plus'));
     if(process.argv[2]==='repeat')return repeat(process.argv[3]);
+    if(process.argv[2]==='refused')return refused(process.argv[3]);
     b.advance(299999);draw();assert.strictEqual(peers.length,1);
     b.advance(1);draw();draw();
     console.log('300s:',status.snapshot().state,'connections:',peers.length);

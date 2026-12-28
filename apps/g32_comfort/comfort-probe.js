@@ -47,6 +47,12 @@ function side(seats, key) {
     }
     return {state:'ok',drives,samples};
 }
+function isolated(s) {
+    const f=s.failed;
+    return s.g32Guard===1&&s.g32JogAck===1&&s.g32Refusal===1&&s.stopUnconfirmed===false&&
+        !!f&&f.isolated===true&&f.moveNrc===0x22&&['driver','passenger'].includes(f.seat)&&
+        AXES.includes(f.axis)&&[1,-1].includes(f.dir);
+}
 function decode(line) {
     const msg = JSON.parse(line);
     if (!object(msg) || !object(msg.state) || !object(msg.state.seats)) return {state:'invalid'};
@@ -61,9 +67,10 @@ function decode(line) {
     const memory=s.g32Guard===1&&s.seatMemory===true&&typeof s.stationary==='boolean'&&typeof s.stopUnconfirmed==='boolean';
     const support=!memory?'basic':s.g32Exit!==1||s.g32Room!==1?'memory':
         s.occupancySchema===false?'schema':typeof s.passengerEmpty!=='boolean'?'unknown':s.passengerEmpty?'empty':'occupied';
+    const quiet=s.g32Guard===1&&s.g32JogAck===1&&s.stopUnconfirmed===false&&
+        s.jobSeat===null&&s.roomOut===false&&!!s.pre&&s.pre.driver===false&&s.pre.passenger===false;
     return {state:'snapshot',sides,inhibit,support,wheel:s.wheel === true,
-        scopedIdle:s.g32Guard===1&&s.g32JogAck===1&&s.stopUnconfirmed===false&&s.failed===null&&
-            s.jobSeat===null&&s.roomOut===false&&!!s.pre&&s.pre.driver===false&&s.pre.passenger===false,
+        scopedIdle:quiet&&s.failed===null,manualRefusal:quiet&&isolated(s)?s.failed:null,
         exitInfo:!!s.exit && (typeof s.exit.driver === 'boolean' || typeof s.exit.passenger === 'boolean')};
 }
 function failure(e) {
@@ -90,7 +97,7 @@ function create(changed, connect, clock) {
         if (stamp !== null && (t < stamp || t-stamp >= TTL)) {
             // Drop old positions. Only a normal expiry may trigger a passive
             // reconnect. Clock rollback, faults and pending returns may not.
-            const renewable=t>=stamp&&result.state==='snapshot'&&!result.inhibit&&
+            const renewable=t>=stamp&&result.state==='snapshot'&&(!result.inhibit||!!result.manualRefusal)&&
                 result.sides.every(s=>s.state==='ok'&&!Object.keys(s.samples).some(k=>s.samples[k].error));
             stamp = null;
             result = {state:'expired',renewable};
@@ -156,4 +163,4 @@ function create(changed, connect, clock) {
     }
     return {start,clear,snapshot};
 }
-module.exports = {create,AXES,SOCKET,side};
+module.exports = {create,AXES,SOCKET,side,isolated};
