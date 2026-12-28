@@ -109,7 +109,10 @@ function fileLog(level, msg) {
     const original = sdkLog.info;
     sdkLog.info = (...args) => {
         const message = args.map((x) => x && x.stack || String(x)).join(' ');
-        if (/conditionalLoading|_createRhmiApplication/.test(message) && message.indexOf(SPEC.id + ': ') !== 0) fileLog('SDK_INFO', message);
+        if (message.indexOf(SPEC.id + ': ') !== 0) {
+            if (/Can't get resources due to|Not creating RHMI App/i.test(message)) fileLog('SDK_ERROR', message);
+            else if (/conditionalLoading|_createRhmiApplication|Skipping creation of RHMI Application/i.test(message)) fileLog('SDK_INFO', message);
+        }
         return original.apply(sdkLog, args);
     };
 }
@@ -743,6 +746,21 @@ async function runInner(impl) {
         app.on('startWidgetInitialized', (rhmiApp) => { log.info('widget initialized'); widget.attach(rhmiApp); });
     }
     await app.start();
+    // On installation the SDK deliberately creates no RHMI in CONFIG_STATE.
+    // registerActive() alone does not publish the status until initialized().
+    // Leave shutdown to MainApp and keep the previous safe-boot history intact.
+    if (impl && impl.completeConfigState === true && !impl.background && !SPEC.startWidget &&
+        app.startReason === 'CONFIG_STATE' && !app.rhmiApplication) {
+        log.info('CONFIG_STATE: no screens requested by MainApp');
+        try {
+            await active();
+            await app.initialized();
+            log.info('CONFIG_STATE: notified MainApp (' + upMs() + ' ms)');
+        } catch (e) {
+            log.error('CONFIG_STATE: could not notify MainApp', e);
+        }
+        return;
+    }
     active();
     // safe boot (safeboot.js): two failed starts in a row and this one is safe mode: no background work, the
     // settings' defaults in memory only, a page saying what failed
@@ -782,10 +800,8 @@ async function runInner(impl) {
     if (!app.rhmiApplication) {
         // The SDK did not create the app's screens: nothing can be shown. Stay up (idle) rather than throw: a
         // crash makes CorruptAppsHandler wipe the app's data, and a second one uninstalls it (issue #39).
-        log.error('the SDK created no RHMI application, so the app has no screens and does not start. ' +
-            'Causes: the SDK config has rhmiLoadingEnabled off (an SDK extracted from a newer donor app; build.py ' +
-            'turns it on - rebuild the app), a CONFIG_STATE start, or the HMI could not load the app\'s resources ' +
-            '(see the SDK_ lines above). Idle until MainApp stops it.');
+        log.error('the SDK created no RHMI application (start reason ' + (app.startReason || 'UNKNOWN') +
+            '). Check rhmiLoadingEnabled and SDK resource messages. Idle until MainApp stops it.');
         return;
     }
     // resolved by the app's first ctx.loop: it can draw its page (startApp)

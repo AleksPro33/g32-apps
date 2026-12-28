@@ -46,8 +46,9 @@ function harness(spec) {
     const h = {
         root, kit, dataDir,
         /** mgu.run(impl) in a fresh copy of the kit's modules; resolves once its start is through */
-        async start(impl) {
+        async start(impl, configureSdk) {
             Object.keys(require.cache).forEach((k) => { if (k.indexOf(root) === 0) delete require.cache[k]; });
+            if (configureSdk) configureSdk(require(sdk));
             const mgu = require(path.join(kit, 'mgu.js'));
             return mgu.run(impl);
         },

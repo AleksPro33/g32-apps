@@ -7,6 +7,7 @@ done
 if [[ -n "${G32_PREVIEW:-}" ]]; then mkdir -p "$G32_PREVIEW"; fi
 node tests-light-maps/comfort.js
 node tests-light-maps/maps.js
+node tests-light-maps/rhmi.js
 if [[ "${1:-}" = --full ]]; then
     for f in kit/tools/test_ambient_*.js; do node "$f"; done
 fi

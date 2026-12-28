@@ -8,7 +8,7 @@ const stage=path.resolve(__dirname,'../dist/g32_maps');
 const {headUnit}=require('../kit/tools/hu-stub');
 const eq=assert.strictEqual;
 const spec=require(path.join(stage,'source/javascript/kit/app-spec.json'));
-eq(spec.version,'0.2.5');
+eq(spec.version,'0.2.6');
 assert(!(spec.signals||{})['de.bmw.infotainment.vehicle.Vehicle2']);
 const installed=require(path.join(stage,'source/javascript/service')).installed;
 for(const v of ['0.18.501','0.18.502','bogus',null]){
@@ -143,7 +143,7 @@ async function run(){
         await tap('x-');await tap('apply');await tap('confirm');timer(3000);
         shown=false;visible('MAIN',false);
         assert(!Array.from(timers).some(t=>t.delay===150));eq(service.read().ready,false);eq(writes.length,8);
-        console.log('Maps 0.2.5: HUD limits, readback without replay, focus, panic, no speed dependency, apply/undo/save latency, patch loss, external changes and stale events OK');
+        console.log('Maps 0.2.6: HUD limits, readback without replay, focus, panic, no speed dependency, apply/undo/save latency, patch loss, external changes and stale events OK');
     } finally {[global.setTimeout,global.clearTimeout,process.hrtime]=real;}
 }
 run().catch(e=>{console.error(e);process.exitCode=1;});
