@@ -24,8 +24,8 @@ load('kit/readonly-diag').ReadOnlyDiag = class {
         return did === 0x6000 ? [0x62,0x60,0,126] : [0x62,0x44,0xbe,2,48];
     }
     async physical(addr,sid,args) {
-        const pid=args[0], mask=({0:[0,0,0,1],32:[0,0,0,1],64:[64,0,0,1],96:[0,1,0,0],
-            112:[7,0x1f,0x40,0x12,0xc0,0,0,0,0,2],66:[52,8]})[pid];
+        const pid=args[0], mask=({0:[0,0,0,1],32:[0,0,32,1],64:[64,0,0,1],96:[0,1,0,0],
+            51:[99],112:[2,0,0,0x0c,0xe9,0,0,0,0,0],66:[52,8]})[pid];
         pids.push(pid);
         assert(mask,'Unexpected PID '+pid);
         return [0x41,pid].concat(mask);
@@ -120,7 +120,26 @@ function checkTemperatures() {
         }
     }
 }
+function checkBoost() {
+    const text=[],noop=()=>{};
+    const cv={roundRect:noop,strokeRoundRect:noop,quad:noop,fillRect:noop,
+        textWidth:()=>10,text:s=>text.push(s)};
+    for (const [unit,n,expected] of [
+        ['bar',4.28125,'0,04 бар'],['kpa',4.28125,'4,3 кПа'],['psi',4.28125,'0,6 psi'],
+        ['bar',-2,'-0,02 бар'],['bar',-0.125,'0,00 бар'],['bar',0,'0,00 бар'],
+        ['bar',null,'Атм. · Устарело']
+    ]) {
+        text.length=0;
+        const displayUnits=load('units').units(k=>k==='pressureUnit'?unit:null);
+        const relativeBoost=n===null?{why:expected}:{n};
+        engine(cv,{}, {},{matched:true,displayUnits,relativeBoost,regen:'idle'},noop,noop);
+        const i=text.indexOf('НАДДУВ ОТН. АТМОСФЕРЫ');
+        assert(i>=0);
+        assert.strictEqual(text[i+1],expected);
+    }
+}
 async function run(){
+    checkBoost();
     checkTyres();
     checkTemperatures();
     const values={flow:{n:2},speed:{n:0},torque:{n:-10},rpm:{n:1200},pFL:{n:2.5},tank:{n:0}};
@@ -195,15 +214,32 @@ async function run(){
     await tick(100);
     assert.strictEqual(frame,sameWheels,'invisible rpm must not repaint wheel data');
     assert(!pids.includes(0x70),'the main dashboard does not request boost');
+    assert(!pids.includes(0x33));
     hu.display.onTab(3);
-    for(let i=0;i<60&&!pids.includes(0x70);i++) await wait(10);
+    for(let i=0;i<150&&(!pids.includes(0x70)||!pids.includes(0x33));i++) await wait(10);
     await tick(100);
-    assert.strictEqual(engineData.boostA.n,150);
+    assert.strictEqual(engineData.relativeBoost.n,4.28125);
+    assert.strictEqual(pids.filter(p=>p===0x33).length,1);
     assert.strictEqual(pids.filter(p=>p===0x70).length,1);
     assert.strictEqual(engineData.fuelRate.why,'Нет поддержки');
     assert(!pids.includes(0x5e));
     assert.deepStrictEqual([engineData.atf,engineData.rpm,engineData.rpmSource,engineData.coolantSource],[86,1000,'CDS','CDS']);
     save('engine');
+    // At 2 s only boost is due. At 5 s renew atmospheric pressure too.
+    async function renew(ms, pid, count) {
+        await tick(ms);
+        for(let i=0;i<150&&pids.filter(p=>p===pid).length<count;i++) await wait(10);
+        await tick(1);
+        assert.strictEqual(pids.filter(p=>p===pid).length,count);
+    }
+    await renew(2000,0x70,2);
+    assert.strictEqual(pids.filter(p=>p===0x33).length,1);
+    await renew(3000,0x33,2);
+    // The extra 5 s on the overview also makes a new DPF mode/request cycle due.
+    const requestCount=()=>reads.filter(r=>r[1]===0x44bb).length;
+    for(let i=0;i<80&&requestCount()<2;i++) await wait(10);
+    assert.strictEqual(requestCount(),2);
+    const boostReads=pids.filter(p=>p===0x70).length;
     hu.display.onTab(0); await tick(100);
     async function refresh() {
         now+=10000;
@@ -218,12 +254,14 @@ async function run(){
     requestCode=4;
     await refresh();
     assert.strictEqual(last.regen,'requested');
+    assert.strictEqual(requestCount(),3);
     save('requested');
     modeByte=3;
     await refresh();
     assert.strictEqual(last.regen,'active');
-    assert.strictEqual(pids.filter(p=>p===0x70).length,1,'no boost polling after leaving the engine overview');
-    assert.strictEqual(reads.filter(r=>r[1]===0x44bb).length,2);
+    assert.strictEqual(pids.filter(p=>p===0x70).length,boostReads,'no boost polling after leaving the engine overview');
+    assert.strictEqual(pids.filter(p=>p===0x33).length,2,'no ambient polling after leaving the engine overview');
+    assert.strictEqual(requestCount(),3,'active mode skips the request flag');
     save('active');
     hu.display.onTab(2); await tick(100);
     handlers.statusNewCurrentUnitsStatusExt({unitOfMeasurementAirPressure:2});

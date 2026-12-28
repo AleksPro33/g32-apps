@@ -75,37 +75,57 @@ function display(row, r, now, unitText) {
 // SAE J1979-DA, service 01. PID 70 is a compound response, so keep it
 // out of the generic scalar decoder and the automatic Read All sweep.
 const boostRow = {kind:'obd', key:'OBD 70', e:{sid:1, id:0x70}};
+const directPids = {
+    0x33:{key:'OBD 33',length:3,ttl:10000},
+    0x70:{key:'OBD 70',length:12,ttl:3500},
+    0x5e:{key:'OBD 5E',length:4,ttl:1500}
+};
 function direct(pid, reply) {
     if (!reply || !reply.length) return {why:'Нет ответа'};
     if (reply[0] === 0x7f) return {why:'Отказ DDE'};
-    if ((pid !== 0x70 && pid !== 0x5e) || reply.length !== (pid === 0x70 ? 12 : 4) ||
+    if (!directPids[pid] || reply.length !== directPids[pid].length ||
         reply[0] !== 0x41 || reply[1] !== pid) return {why:'Формат ответа'};
     for (let i=2; i<reply.length; i++) {
         if (!Number.isInteger(reply[i]) || reply[i] < 0 || reply[i] > 255) return {why:'Формат ответа'};
+    }
+    if (pid === 0x33) {
+        return reply[2]===0 || reply[2]===255 ? {why:'Нет значения'} : {n:reply[2]};
     }
     if (pid === 0x5e) {
         const raw = reply[2]*256 + reply[3];
         return raw === 65535 ? {why:'Нет значения'} : {n:raw/20};
     }
     // Data A bit 1 enables BP_A_ACT at D,E. B,C are the commanded value.
-    // The DDE reports kPa. Do not silently subtract atmospheric pressure.
+    // Keep absolute kPa here. Only the overview combines the two readings.
     const mask = reply[2], status = reply[11] & 3;
     if (mask & 0xc0) return {why:'Формат ответа'};
     if (!(mask & 2)) return {why:'Нет канала A', unsupported:true};
     if ((mask & 4) && (status === 3 || status === 0)) return {why:'Сбой сигнала'};
     const raw = reply[5]*256 + reply[6];
-    return raw === 65535 ? {why:'Нет значения'} : {n:raw/32};
+    return raw === 0 || raw === 65535 ? {why:'Нет значения'} : {n:raw/32};
 }
 
 function reading(u, pid, now) {
     if (!matches(u) || u.silent) return {why:'Нет связи'};
     if (!u.obd || u.obd.indexOf(pid) < 0)
         return {why:!u.obd || (u.obdRetry && pid > u.obdBase) ? 'Проверка' : 'Нет поддержки'};
-    const r = u.res[pid === 0x70 ? 'OBD 70' : 'OBD 5E'];
-    if (!r) return {why:'Ожидание'};
+    const channel = directPids[pid];
+    if (!channel) return {why:'Нет поддержки'};
+    const r = u.res[channel.key];
+    if (!r) return {why:'Ожидание',pending:true};
     if (r.direct && r.direct.unsupported) return r.direct;
-    if (!(now >= r.t && now - r.t < (pid === 0x70 ? 3500 : 1500))) return {why:'Устарело'};
+    if (!(Number.isFinite(r.t) && now >= r.t && now - r.t < channel.ttl)) return {why:'Устарело'};
     return r.direct || {why:'Нет данных'};
 }
 
-module.exports = { matches, summary, sample, due, value, display, boostRow, direct, reading };
+// Signed gauge pressure in kPa. Never mix units, ECU profiles or scan sessions.
+function relativeBoost(u, now) {
+    const absolute = reading(u, 0x70, now);
+    const ambient = reading(u, 0x33, now);
+    if (absolute.why && !absolute.pending) return absolute;
+    if (ambient.why) return {why:'Атм. · ' + ambient.why};
+    if (absolute.why) return absolute;
+    return {n:absolute.n - ambient.n};
+}
+
+module.exports = { matches, summary, sample, due, value, display, boostRow, direct, reading, relativeBoost };

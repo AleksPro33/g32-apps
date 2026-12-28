@@ -10,7 +10,8 @@ assert.strictEqual(read(Buffer.from(frame)).n,150);
 assert.strictEqual(read(replace(2,2)).n,150); // no status supported
 for (const bytes of [null,[],[0x7f,1,0x31],frame.slice(0,-1),frame.concat(0),replace(0,0x62),
     replace(1,0x33),replace(2,1),replace(2,0x10),replace(2,255),replace(5,-1),
-    replace(6,256),replace(11,3),replace(11,0),frame.map((v,i)=>i===5||i===6?255:v)]) {
+    replace(6,256),replace(11,3),replace(11,0),frame.map((v,i)=>i===5||i===6?255:v),
+    frame.map((v,i)=>i===5||i===6?0:v)]) {
     assert(read(bytes).why && read(bytes).n===undefined);
 }
 assert.strictEqual(B.direct(0x5e,[0x41,0x5e,0,100]).n,5);
@@ -28,4 +29,30 @@ assert.strictEqual(B.reading(unit,0x5e,2499).n,5);
 assert.strictEqual(B.reading(unit,0x5e,2500).n,undefined);
 for(const change of [{demo:true},{index:'0F2678'},{variant:'DME8FF_R'},{silent:true},{addr:0x18},{obd:[]}])
     assert.strictEqual(B.reading(Object.assign({},unit,change),0x70,1050).n,undefined);
-console.log('DDE 70/5E: masks, actual vs command, status, units, expiry and profile OK');
+const ambient = bytes => B.direct(0x33,bytes);
+const noBaro=Object.assign({},unit,{obd:[112],res:{}});
+assert.strictEqual(B.relativeBoost(noBaro,1000).why,'Атм. · Нет поддержки');
+for(const bad of [null,[],[65,51],[65,51,0],[65,51,255],[65,51,99,0],[65,51,1.5],[65,52,99],[127,1,49]])
+    assert(ambient(bad).why);
+assert.strictEqual(B.relativeBoost(unit,1400).why,'Атм. · Ожидание');
+unit.res['OBD 33']={t:1000,direct:ambient([65,51,99])};
+assert.strictEqual(B.relativeBoost(unit,1400).n,51);
+assert.strictEqual(B.relativeBoost(unit,4500).n,undefined);
+assert.strictEqual(B.relativeBoost(Object.assign({},unit,{obd:[112]}),1400).n,undefined);
+assert.strictEqual(B.relativeBoost(Object.assign({},unit,{obd:[51]}),1400).n,undefined);
+// Real DDE 70 and 33 replies, 28 Dec 2026. Preserve precision until the UI.
+for(const [hex,kPa] of [['0ce3',4.09375],['0ce6',4.1875],['0ce9',4.28125]]){
+    const direct=read(Buffer.from('4170020000'+hex+'0000000000','hex'));
+    unit.res['OBD 70']={t:10000,direct};
+    assert.strictEqual(B.relativeBoost(unit,10999).n,kPa);
+    assert.strictEqual(B.relativeBoost(unit,11000).why,'Атм. · Устарело');
+    assert.strictEqual(B.reading(unit,112,10999).n,kPa+99);
+}
+unit.res['OBD 33']={t:11001,direct:ambient([65,51,97])};
+assert.strictEqual(B.relativeBoost(unit,11000).n,undefined);
+assert.strictEqual(B.relativeBoost(unit,11001).n,6.28125);
+unit.res['OBD 33']={t:11002,direct:ambient([65,51,104])};
+assert.strictEqual(B.relativeBoost(unit,11002).n,-0.71875);
+unit.res['OBD 33']={t:11003,direct:ambient(null)};
+assert.strictEqual(B.relativeBoost(unit,11003).n,undefined);
+console.log('DDE 70/33/5E: recorded frames, pressure difference, masks, command, status, expiry and profile OK');

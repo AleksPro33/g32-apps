@@ -788,7 +788,7 @@ mgu.run({
                 atf: dv.atf,
                 volt: obdNum('OBD 42'),
                 maf: obdNum('OBD 10'),
-                boostA: B57.reading(u, 0x70, now),
+                relativeBoost: B57.relativeBoost(u, now),
                 fuelRate: B57.reading(u, 0x5e, now),
                 soot: dv.soot,
                 ash: b57Num('44BD'),
@@ -1288,7 +1288,8 @@ mgu.run({
                 // how long this identifier's reply is: what lets it share a request with others
                 if (reply[0] === 0x62 && row.e.sid === 0x22) (u.len || (u.len = {}))[row.e.id] = reply.length - 3;
             }
-            if (!u.demo && (row.key === 'OBD 70' || row.key === 'OBD 5E')) {
+            if (!u.demo && (row.key === 'OBD 70' || row.key === 'OBD 5E' ||
+                (row.key === 'OBD 33' && B57.matches(u)))) {
                 r.direct = B57.direct(row.e.id, reply);
                 if (r.direct.why && r.ok) { delete r.ok; r.why = r.direct.why; }
                 if (row.key === 'OBD 70' && (!prev || !prev.direct || prev.direct.why !== r.direct.why)) {
@@ -1405,8 +1406,13 @@ mgu.run({
             if (!sigDemo()) {
                 const u = engineUnit();
                 const direct = pg && pg.group === 'engine' && pg.hero && B57.matches(u) && dashActive();
-                if (direct && maybe(u, B57.boostRow) && !B57.reading(u,0x70,Date.now()).unsupported)
-                    shown.push([u, [B57.boostRow], 1500]);
+                if (direct && maybe(u, B57.boostRow) && !B57.reading(u,0x70,Date.now()).unsupported) {
+                    const ambient = rowsOf(u).find(r => r.key === 'OBD 33');
+                    if (ambient && maybe(u, ambient)) {
+                        shown.push([u, [ambient], 5000]);
+                        shown.push([u, [B57.boostRow], 1500]);
+                    }
+                }
                 const backup = flow.lph(Date.now()) === null && fuelShown() && (fg || widgetOn());
                 if (direct || backup || tripsNeedDme()) {
                     const d = dmeFuel();

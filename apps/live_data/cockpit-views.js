@@ -147,9 +147,11 @@ function drawEngineHero(cv, t, G, d, onDetails, onEnergy) {
         { label: 'РАСХОД ВОЗДУХА · OBD-II', val: finite(d.maf) ? (fmtDec(d.maf, 2) + ' г/с') : '—', col: C.ice }
     ];
     if (d.matched) {
-        const boost = d.boostA || {}, fuel = d.fuelRate || {};
+        const boost = d.relativeBoost || {}, fuel = d.fuelRate || {};
+        const decimals = show.unit('bar') === 'бар' ? 2 : 1;
+        const pressure = show.text(boost.n / 100,'bar',decimals).replace(/^-(?=0,0+ )/,'');
         leftRows.push(
-            {label:'НАДДУВ A · DDE 70', val:boost.why || show.text(boost.n / 100,'bar',show.unit('bar') === 'бар' ? 2 : 1), col:C.ice, note:boost.why},
+            {label:'НАДДУВ ОТН. АТМОСФЕРЫ', val:boost.why || pressure, col:C.ice, note:boost.why},
             {label:'РАСХОД ТОПЛИВА · DDE 5E', val:fuel.why || show.text(fuel.n,'l/h',2), col:C.white, note:fuel.why}
         );
     }
