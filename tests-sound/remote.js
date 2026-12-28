@@ -6,9 +6,9 @@ function fixture(reason,delay){
     const events={},fields={},opts=[],calls={open:0,close:0,seen:0,drop:0};
     let t=0,tick,release,visible=false;
     const pending=new Promise(r=>{release=r;});
-    const app={startReason:reason,on(k,f){events[k]=f;},appDescription:{application:{entryPoints:[{uuid:'entry'}]}}};
+    const app={startReason:reason,on(k,f){events[k]=f;}};
     const ui={onVisible(f){events.visible=f;},isVisible:()=>visible,comp(){return {updateResources:()=>delay==='prep'?pending:Promise.resolve()};},
-        rhmi:{async openEntryState(id){eq(id,'entry');calls.open++;if(delay==='error')throw Error('rejected');if(delay==='open')await pending;},
+        rhmi:{async openState(id){eq(id,'MAIN');calls.open++;if(delay==='error')throw Error('rejected');if(delay==='open')await pending;},
             async closeState(id){eq(id,'MAIN');calls.close++;}},
         _setVisible(id,on){eq(id,'MAIN');visible=on;calls.seen++;events.visible(id,on);}};
     const signals={async watch(iface,instance,h,log,o){

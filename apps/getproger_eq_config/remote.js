@@ -28,9 +28,6 @@ function attach(ctx, now=clock){
     }
     function request(){
         if(pending||active||stopped||panic||closing||!ui.rhmi||ui.isVisible('MAIN'))return;
-        const desc=app.appDescription && app.appDescription.application;
-        const entry=desc && desc.entryPoints && desc.entryPoints[0];
-        if(!entry||!entry.uuid){log.warn('remote: entry unavailable');return;}
         const s=active={start:now(),subs:[],last:[],count:[0,0],since:null};
         function current(){
             if(active!==s)return false;
@@ -57,7 +54,7 @@ function attach(ctx, now=clock){
             if(now()-s.since<1000||s.count[0]<2||s.count[1]<2||s.preparing)return;
             if(ui.isVisible('MAIN'))return finish('already visible',false);
             s.preparing=true;
-            open().catch(()=>{if(active===s)finish('entry rejected',s.sent);});
+            open().catch(()=>{if(active===s)finish('MAIN rejected',s.sent);});
         }
         async function open(){
             const main=ui.comp('MAIN');
@@ -66,9 +63,9 @@ function attach(ctx, now=clock){
             if(ui.isVisible('MAIN'))return finish('already visible',false);
             pending=s;
             s.sent=true;
-            log.info('remote: parked, requesting entry after '+(now()-s.start)+' ms');
+            log.info('remote: parked, requesting MAIN after '+(now()-s.start)+' ms');
             try{
-                await ui.rhmi.openEntryState(entry.uuid);
+                await ui.rhmi.openState("MAIN");
             }finally{
                 pending=null;
                 if(s.close) dismiss();
@@ -76,7 +73,7 @@ function attach(ctx, now=clock){
             if(active!==s)return;
             if(!current()){dismiss();return;}
             s.accepted=true;
-            log.info('remote: entry accepted');
+            log.info('remote: MAIN accepted');
             ui._setVisible('MAIN',true);
         }
         async function watch(iface,handlers){
