@@ -128,6 +128,10 @@ function catalog(sgbd) {
 }
 
 mgu.run({
+    // The kit verifies the installed local, login-free package and exact SDK
+    // before opting out of analytics. Other packages keep SDK initialization.
+    localStatusOnly: true,
+    deferHiddenRhmi: true,
     background: INJECTION.background,
     async start(ctx) {
         const { ui, settings, log } = ctx;
@@ -796,7 +800,7 @@ mgu.run({
                 volt: obdNum('OBD 42'),
                 maf: obdNum('OBD 10'),
                 relativeBoost: B57.relativeBoost(u, now),
-                fuelRate: B57.reading(u, 0x5e, now),
+                fuelRate: B57.fuelRate(u, now),
                 soot: dv.soot,
                 ash: b57Num('44BD'),
                 sinceRegen: b57Num('44BF'),
@@ -1409,11 +1413,12 @@ mgu.run({
                     pair[1] = pair[1].filter(r => (r.key !== 'OBD 0C' || rpm) && (r.key !== 'OBD 05' || coolant));
                 });
             }
-            // Only the identified B57 overview can request the compound PID.
+            // Only the identified B57 overview can request DDE 4456 and the compound PID.
             // readRow checks the support bitmap again before transmission.
             if (!sigDemo()) {
                 const u = engineUnit();
                 const direct = pg && pg.group === 'engine' && pg.hero && B57.matches(u) && dashActive();
+                if (direct) shown.push([u, [B57.fuelRow], 1000]);
                 if (direct && maybe(u, B57.boostRow) && !B57.reading(u,0x70,Date.now()).unsupported) {
                     const ambient = rowsOf(u).find(r => r.key === 'OBD 33');
                     if (ambient && maybe(u, ambient)) {
@@ -1422,7 +1427,7 @@ mgu.run({
                     }
                 }
                 const backup = flow.lph(Date.now()) === null && fuelShown() && (fg || widgetOn());
-                if (direct || backup || tripsNeedDme()) {
+                if (backup || tripsNeedDme()) {
                     const d = dmeFuel();
                     if (d) shown.push([d.u, d.rows, 1000]);
                 }
@@ -1438,7 +1443,7 @@ mgu.run({
                     seen[id] = 1;
                     const r = u.res[row.key];
                     if (row.kind === 'b57') {
-                        if (!B57.matches(u) || !B57.due(u.b57 && u.b57[row.key], Date.now())) return;
+                        if (!B57.matches(u) || !B57.due(u.b57 && u.b57[row.key], Date.now(), every)) return;
                     } else {
                         const normal = overview && row.kind === 'obd' ? G32.obdInterval(row.key) : age;
                         const delay = state(r) === 'absent' ? 30000 : r && !r.ok ? 5000 : every || normal;
@@ -1747,8 +1752,9 @@ mgu.run({
             if (hunter) hunterTab.sync(true);
         }
         function buttons() {
-            const pg = current();
             syncReaders();
+            if (!ui.isVisible('MAIN')) return;
+            const pg = current();
             ui.text('BTN_ACTION', inline ? 'Done' : pg.dashboard ? 'Следующая страница' : pg.group === 'hunter' ? hunterTab.actionLabel(pg.p) : pg.screen ? 'Layout: ' + SCR.layout(pg.screen.layout).name
                 : pg.group === 'trips' ? (tc.price ? 'Fuel price: ' + tc.price.toFixed(2) + ' ' + currency() : 'Set the fuel price')
                     : pg.group === 'units' && pg.unit ? (sweep && sweep.u === pg.unit ? 'Stop reading' : 'Read all') : busy ? 'Scanning...' : 'Scan units');
@@ -2104,8 +2110,11 @@ mgu.run({
             return moved;
         });
         if (ctx.onLayout) ctx.onLayout(() => changed());
-        let glideUntil = 0, imgAdapterLogged = false;
+        let glideUntil = 0, imgAdapterLogged = false, firstFrame = true;
+        // The offline PNG preview has no RHMI or visibility events.
+        const preview = !ctx.app && !ui.rhmi && !ctx.signals.hasNative;
         async function render(force) {
+            if (!preview && !ui.isVisible('MAIN')) return;
             // Let moving instruments settle. Idle screens still refresh freshness, peaks and traces.
             const pg0 = current();
             const clock = Date.now();
@@ -2158,6 +2167,7 @@ mgu.run({
             G.frame(cv, t, tabs.map((x) => x[1]), Math.max(0, tabs.findIndex((x) => x[0])),
                 [demoNow && { text: 'DEMO' }, browsing && { text: 'KNOB', color: 'accent' }]);
             await ui.image('MAIN_GFX', cv);
+            if (firstFrame) { firstFrame = false; log.info('first frame done'); }
         }
 
         /* ---------- home-screen widget: the screen Settings names ---------- */
@@ -2244,7 +2254,9 @@ mgu.run({
             if (key === 'hunter' || key === 'advanced' || key === 'demo' || key === 'trips') { pagesCache = null; syncReaders(); }
             relayout();
         });
-        buttons();
-        render(true).then(() => log.info('first frame done')).catch((e) => log.warn('first render: ' + e));
+        // Subscribe immediately even on AUTOSTART. The loop will deliver the
+        // first frame when MAIN actually opens, including widget entry.
+        syncReaders();
+        if (preview || ui.isVisible('MAIN')) render(true).catch((e) => log.warn('first render: ' + e));
     },
 });

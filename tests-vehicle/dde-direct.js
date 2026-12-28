@@ -55,4 +55,23 @@ unit.res['OBD 33']={t:11002,direct:ambient([65,51,104])};
 assert.strictEqual(B.relativeBoost(unit,11002).n,-0.71875);
 unit.res['OBD 33']={t:11003,direct:ambient(null)};
 assert.strictEqual(B.relativeBoost(unit,11003).n,undefined);
-console.log('DDE 70/33/5E: recorded frames, pressure difference, masks, command, status, expiry and profile OK');
+// D83BX7C0, 28 Dec 2026. A valid 4456 is independent of support for OBD 5E.
+const car={addr:0x12,index:'0F1FE8',variant:'D83BX7C0',obd:[],b57:{}};
+const fuel=hex=>car.b57['4456']=B.sample(B.fuelRow,hex && Buffer.from(hex,'hex'),1000);
+assert(B.fuelRate(car,1000).why);
+assert.strictEqual(B.fuelRow.e.sid,0x22);
+assert(!B.summary([]).some(r=>r.key==='4456'));
+const valid=fuel('624456000d');
+assert.strictEqual(B.fuelRate(car,4499).n,0.65);
+assert(!B.due(valid,1999,1000) && B.due(valid,2000,1000));
+for(const t of [999,4500]) assert.strictEqual(B.fuelRate(car,t).n,undefined);
+for(const change of [{demo:true},{index:'0F2678'},{variant:'DME8FF_R'},{silent:true},{addr:0x18}])
+    assert.strictEqual(B.fuelRate(Object.assign({},car,change),1000).n,undefined);
+fuel('6244560000');
+assert.strictEqual(B.fuelRate(car,1000).n,0);
+for(const hex of ['62482d8000','624456ff','624456ffff','624456000d00','414456000d','7f2231',null]) {
+    fuel(hex);
+    assert(B.fuelRate(car,1000).why && B.fuelRate(car,1000).n===undefined);
+}
+assert(!B.due(fuel('7f2231'),99999,1000));
+console.log('DDE 4456 and OBD 70/33/5E: recorded frames, pressure difference, masks, command, status, expiry and profile OK');

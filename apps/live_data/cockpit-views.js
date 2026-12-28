@@ -152,7 +152,7 @@ function drawEngineHero(cv, t, G, d, onDetails, onEnergy) {
         const pressure = show.text(boost.n / 100,'bar',decimals).replace(/^-(?=0,0+ )/,'');
         leftRows.push(
             {label:'НАДДУВ ОТН. АТМОСФЕРЫ', val:boost.why || pressure, col:C.ice, note:boost.why},
-            {label:'РАСХОД ТОПЛИВА · DDE 5E', val:fuel.why || show.text(fuel.n,'l/h',2), col:C.white, note:fuel.why}
+            {label:'РАСХОД · DDE 4456', val:fuel.why || show.text(fuel.n,'l/h',2), col:C.white, note:fuel.why}
         );
     }
     leftRows.forEach((r, i) => {

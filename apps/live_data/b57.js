@@ -1,6 +1,6 @@
 'use strict';
 
-// Only the readouts already used on this DDE in apps/dpf/dde-profiles.js.
+// Particulate filter readouts already used on this DDE in apps/dpf/dde-profiles.js.
 // Keep them out of Read all, gauges, widgets and the generic DME catalog.
 const channels = [
     ['44BE', 'Сажа', 2, 0.01525902, 0, 'g', 2],
@@ -72,6 +72,19 @@ function display(row, r, now, unitText) {
     return { text: unitText(r.n, row.u, row.decimals) };
 }
 
+// D83BX7C0 rev 22.010, FlSys_dvolFlConsAvrg. One-second average.
+// Deliberately separate from the OBD map, generic sweeps and trip calibration.
+const fuelRow = {kind:'b57',key:'4456',bytes:2,k:0.05,o:0,e:{sid:0x22,id:0x4456}};
+function fuelRate(u, now) {
+    if (!matches(u) || u.silent) return {why:'Нет связи'};
+    const r = u.b57 && u.b57[fuelRow.key];
+    if (!r) return {why:'Ожидание'};
+    if (r.nrc !== undefined) return {why:'Отказ DDE'};
+    if (!r.ok) return {why:r.why || 'Нет данных'};
+    const n = value(r, now);
+    return n === null || now - r.t >= 3500 ? {why:'Устарело'} : {n};
+}
+
 // SAE J1979-DA, service 01. PID 70 is a compound response, so keep it
 // out of the generic scalar decoder and the automatic Read All sweep.
 const boostRow = {kind:'obd', key:'OBD 70', e:{sid:1, id:0x70}};
@@ -128,4 +141,4 @@ function relativeBoost(u, now) {
     return {n:absolute.n - ambient.n};
 }
 
-module.exports = { matches, summary, sample, due, value, display, boostRow, direct, reading, relativeBoost };
+module.exports = { matches, summary, sample, due, value, display, boostRow, direct, reading, relativeBoost, fuelRow, fuelRate };

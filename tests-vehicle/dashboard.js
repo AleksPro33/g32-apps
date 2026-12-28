@@ -19,6 +19,7 @@ load('kit/readonly-diag').ReadOnlyDiag = class {
     async discover(){return new Map([[0x12,'0F1FE8'],[0x18,'0F21D0']]);}
     async read(addr,did){
         reads.push([addr,did]);
+        if (did===0x4456) return [0x62,0x44,0x56,0,13];
         if (did===0x467e) return [0x62,0x46,0x7e,0,0x21,0,modeByte];
         if (did===0x44bb) return [0x62,0x44,0xbb,requestCode];
         return did === 0x6000 ? [0x62,0x60,0,126] : [0x62,0x44,0xbe,2,48];
@@ -132,7 +133,10 @@ function checkBoost() {
         text.length=0;
         const displayUnits=load('units').units(k=>k==='pressureUnit'?unit:null);
         const relativeBoost=n===null?{why:expected}:{n};
-        engine(cv,{}, {},{matched:true,displayUnits,relativeBoost,regen:'idle'},noop,noop);
+        engine(cv,{}, {},{matched:true,displayUnits,relativeBoost,fuelRate:{n:0.65},regen:'idle'},noop,noop);
+        const fuelIndex=text.indexOf('РАСХОД · DDE 4456');
+        assert(fuelIndex>=0);
+        assert.strictEqual(text[fuelIndex+1],'0,65 л/ч');
         const i=text.indexOf('НАДДУВ ОТН. АТМОСФЕРЫ');
         assert(i>=0);
         assert.strictEqual(text[i+1],expected);
@@ -215,17 +219,20 @@ async function run(){
     assert.strictEqual(frame,sameWheels,'invisible rpm must not repaint wheel data');
     assert(!pids.includes(0x70),'the main dashboard does not request boost');
     assert(!pids.includes(0x33));
+    const fuelCount=()=>reads.filter(r=>r[1]===0x4456).length;
+    assert.strictEqual(fuelCount(),0);
     hu.display.onTab(3);
-    for(let i=0;i<150&&(!pids.includes(0x70)||!pids.includes(0x33));i++) await wait(10);
+    for(let i=0;i<150&&(!pids.includes(0x70)||!pids.includes(0x33)||!fuelCount());i++) await wait(10);
     await tick(100);
     assert.strictEqual(engineData.relativeBoost.n,4.28125);
     assert.strictEqual(pids.filter(p=>p===0x33).length,1);
     assert.strictEqual(pids.filter(p=>p===0x70).length,1);
-    assert.strictEqual(engineData.fuelRate.why,'Нет поддержки');
+    assert.strictEqual(fuelCount(),1);
+    assert.strictEqual(engineData.fuelRate.n,0.65);
     assert(!pids.includes(0x5e));
     assert.deepStrictEqual([engineData.atf,engineData.rpm,engineData.rpmSource,engineData.coolantSource],[86,1000,'CDS','CDS']);
     save('engine');
-    // At 2 s only boost is due. At 5 s renew atmospheric pressure too.
+    // At 2 s boost and fuel are due. At 5 s renew atmospheric pressure too.
     async function renew(ms, pid, count) {
         await tick(ms);
         for(let i=0;i<150&&pids.filter(p=>p===pid).length<count;i++) await wait(10);
@@ -240,6 +247,8 @@ async function run(){
     for(let i=0;i<80&&requestCount()<2;i++) await wait(10);
     assert.strictEqual(requestCount(),2);
     const boostReads=pids.filter(p=>p===0x70).length;
+    const fuelReads=fuelCount();
+    assert(fuelReads>=2 && reads.every(r=>r[1]!==0x4456||r[0]===0x12));
     hu.display.onTab(0); await tick(100);
     async function refresh() {
         now+=10000;
@@ -260,6 +269,7 @@ async function run(){
     await refresh();
     assert.strictEqual(last.regen,'active');
     assert.strictEqual(pids.filter(p=>p===0x70).length,boostReads,'no boost polling after leaving the engine overview');
+    assert.strictEqual(fuelCount(),fuelReads,'no DDE fuel polling after leaving the engine overview');
     assert.strictEqual(pids.filter(p=>p===0x33).length,2,'no ambient polling after leaving the engine overview');
     assert.strictEqual(requestCount(),3,'active mode skips the request flag');
     save('active');
