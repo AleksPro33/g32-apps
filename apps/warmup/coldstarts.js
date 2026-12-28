@@ -40,6 +40,16 @@ class ColdStarts extends EventEmitter {
 
     stats() { return this.s; }
 
+    // Reattach the counter to the saved run, never to its old sensor samples.
+    resume(at, stoppedAt) {
+        const last = this.s.last[0];
+        this.run = last && Math.abs(last.at - at) <= 1000 ? last :
+            { at, oil: null, cold: false, revved: false, counted: false };
+        this.running = stoppedAt === null;
+        this.stoppedAt = this.running ? -Infinity : stoppedAt;
+        if (this.running && !this.run.counted && isNum(this.oilC)) this.oil(this.oilC);
+    }
+
     reset() { this.s = this._empty(); this._save(); }
 
     oil(c) {

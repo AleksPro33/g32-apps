@@ -5,6 +5,7 @@ const load = name => require(root + 'javascript/' + name);
 const spec = load('kit/app-spec.json'), manifest = require(root + 'manifest.json');
 const descriptor = require('../apps/warmup/app.json');
 const store = require('../mgu-repo.json').components.find(c => c.id === 'warmup');
+eq(store.requires['iteriodev-comfort'],'0.7.0');
 const suite = require('../apps/g32_lab/suite-catalog').rows.find(c => c.id === 'warmup');
 for (const item of [spec, descriptor, suite, require(root + 'package.json')]) eq(item.version, store.version);
 for (const item of [descriptor, suite]) assert.deepStrictEqual(item.requires, store.requires);

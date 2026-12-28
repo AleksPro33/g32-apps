@@ -1,0 +1,46 @@
+'use strict';
+const assert = require('assert'), fs = require('fs'), os = require('os'), path = require('path');
+const load = name => require('../dist/warmup/source/javascript/' + name);
+const Profile = load('profile');
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(),'warmup-profile-'));
+let mode = 'auto';
+const opts = {dataDir, settings:{get:k=>k==='engine'?mode:0}, log:{info(){},warn(){}}};
+const engine = new Profile(opts);
+engine.feed({typeEngine:'SIGNAL_UNGUELTIG'});
+assert.strictEqual(engine.detected(),null);
+assert.strictEqual(engine.redline(),5000);
+assert(!fs.existsSync(path.join(dataDir,'engine.json')));
+engine.feed({typeEngine:4});
+engine.feed({typeEngine:15});
+assert.strictEqual(new Profile(opts).profile(),'petrol');
+mode='diesel';
+assert.strictEqual(engine.profile(),'diesel');
+mode='petrol';
+engine.feed({typeEngine:6});
+assert.strictEqual(engine.profile(),'petrol');
+mode='auto';
+assert.strictEqual(engine.profile(),'diesel');
+
+const original=Date.now;
+let ms=10000, last, config, notify;
+Date.now=()=>ms;
+const signals={watch(i,id,h,log,o){config=o;notify=h.statusCarSpeed2;}};
+const inputs=load('live')({signals});
+inputs.context.signals.watch(Profile.SIGNAL[0],'1',{statusCarSpeed2(v){last=v.speedVehicleCentreOfGravity/64;}});
+assert(config.latestOnly && config.pollMs>0 && config.pollMs<5000);
+const speed=()=>inputs.filter({speed:last}).speed;
+for(let n=0;n<40;n++){
+    notify({speedVehicleCentreOfGravity:0});
+    ms+=config.pollMs;
+    assert.strictEqual(speed(),0);
+}
+ms+=5000;
+assert.strictEqual(speed(),null);
+notify({speedVehicleCentreOfGravity:65535});
+assert.strictEqual(speed(),null);
+notify({speedVehicleCentreOfGravity:64*45});
+assert.strictEqual(speed(),45);
+config.onService('offline');
+assert.strictEqual(speed(),null);
+Date.now=original;
+console.log('Warmup: steady zero renewed, stale and invalid speed discarded, diesel fallback and overrides OK');

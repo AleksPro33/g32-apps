@@ -27,7 +27,6 @@ const mgu = require('./kit/mgu');
 const { withAlpha, ScaledCanvas } = require('./kit/canvas');
 const G = require('./kit/gauges');
 const Car = require('./kit/car');
-const Engine = require('./kit/engine');
 const { COLD_C } = require('./coldstarts');
 const { Gearbox } = require('./gearbox');
 const { auxiliary } = require('./auxiliary');
@@ -59,29 +58,34 @@ function limitFor(engine, settings, oil) {
 const background = bg => require('./background')(bg, limitFor);
 
 mgu.run({
+    localStatusOnly: true,
     background,
     async start(ctx) {
         const { ui, settings } = ctx;
         const bgd = ctx.background || await background(ctx), cs = bgd.cs, drives = bgd.drives;
         let page = 0, dview = 0, sel = 0, markSel = 0, armed = 0;
         // engine profile (diesel / petrol): the Auto redline and cold limit
-        const engine = new Engine({ settings, dataDir: ctx.dataDir, log: ctx.log });
+        const engine = bgd.engine;
         const aux = auxiliary(ctx);
         const inputs = require('./live')(ctx);
-        const car = new Car(inputs.context, ['rpm', 'speed', 'temps', 'torque'], {
-            [Engine.SIGNAL[0]]: engine.handlers(),
-        });
+        const car = new Car(inputs.context, ['rpm', 'speed', 'temps', 'torque']);
         let lastWarm = null;
         if (ui.onVisible) ui.onVisible((name, on) => {
-            if (name === 'MAIN') { lastWarm = null; aux.visible(on); }
+            if (name === 'MAIN') { lastWarm = null; bgd.atf.visible(on); aux.visible(on); }
         });
-        aux.visible(!ui.isVisible || ui.isVisible('MAIN'));
+        const shown = !ui.isVisible || ui.isVisible('MAIN');
+        bgd.atf.visible(shown);
+        aux.visible(shown);
         car.setRedline(engine.redline());
         engine.onChange(() => car.setRedline(engine.redline()));
         const gearbox = new Gearbox(ctx, ctx.log, () => ctx.ui.isVisible('MAIN'), bgd.transmission).start();
         drives.dashboardActive = () => ui.isVisible('MAIN');
         // the gearbox oil: the unit's / the signal's, or in the demo one that follows the oil a little behind
-        const gearT = (d) => (d.demo ? (G.isNum(d.oil) ? d.oil - 12 : null) : gearbox.temp());
+        const gearT = (d) => {
+            if (d.demo) return G.isNum(d.oil) ? d.oil - 12 : null;
+            const value = gearbox.temp();
+            return G.isNum(value) || drives.dashboardActive() ? value : bgd.reserve.get(Date.now());
+        };
 
         /* ---------- tracking ---------- */
         const hist = [];             // [t, oil, coolant, rpm, speed, gearbox] every 5 s, 20 min; t = steady clock (mono)

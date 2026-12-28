@@ -23,6 +23,8 @@ function live(ctx) {
             };
         });
         return ctx.signals.watch(iface,id,handlers,log,{
+            // Vehicle2 notifies on change. Only a fresh reply renews the speed.
+            pollMs: handlers.statusCarSpeed2 ? 1500 : undefined,
             latestOnly: true,
             onService(state) {
                 if (state !== 'offline' && state !== 'error') return;

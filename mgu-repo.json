@@ -203,7 +203,7 @@
       "kind": "app",
       "title": "Прогрев",
       "description": "Прогрев масла, антифриза и АКПП, охлаждение турбины и история поездок",
-      "version": "1.12.20",
+      "version": "1.12.21",
       "path": "apps/warmup",
       "manifest": "app.json",
       "icon": "icon.png",
@@ -233,7 +233,8 @@
         ]
       },
       "requires": {
-        "idrive7-renderd": "2.1.15"
+        "idrive7-renderd": "2.1.15",
+        "iteriodev-comfort": "0.7.0"
       }
     },
     {

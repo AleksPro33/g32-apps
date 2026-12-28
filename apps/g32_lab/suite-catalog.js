@@ -19,7 +19,7 @@ module.exports={
       "kind": "app",
       "name": "Шасси",
       "source": "G32",
-      "version": "0.3.4",
+      "version": "0.3.5",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "mgu-inputgate": "1.1.0"
@@ -64,9 +64,10 @@ module.exports={
       "kind": "app",
       "name": "Прогрев",
       "source": "G32",
-      "version": "1.12.20",
+      "version": "1.12.21",
       "requires": {
-        "idrive7-renderd": "2.1.15"
+        "idrive7-renderd": "2.1.15",
+        "iteriodev-comfort": "0.7.0"
       }
     },
     {
@@ -106,7 +107,7 @@ module.exports={
       "kind": "app",
       "name": "Звук",
       "source": "G32",
-      "version": "1.0.3",
+      "version": "1.0.4",
       "requires": {}
     },
     {
