@@ -125,7 +125,7 @@ function create(ctx,probe,changed){
         const f=s.feedback;
         const same=f&&f.index===index&&f.axis===drive.AXES[zone];
         const minus=control.refused(index,drive.AXES[zone],-1),plus=control.refused(index,drive.AXES[zone],1);
-        const detail=s.stopping?'Останавливаем кресло…':s.uncertain?
+        const detail=s.awaitingCancel?'Ждём ответ · проверьте остановку кресла':s.stopping?'Останавливаем кресло…':s.uncertain?
             'Остановка не подтверждена · проверьте кресло':s.recheck?
             (contact?'Отпустите стрелку':s.cooldown?'Остановка подтверждена · пауза':
                 !checking||probe.snapshot().state==='reading'?'Проверяем состояние кресла…':

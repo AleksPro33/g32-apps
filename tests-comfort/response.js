@@ -237,6 +237,48 @@ async function service(mode){
     a.emit('close');assert(!m.motion.why);b.emit('end');read();await tick();
     stops[2](true);await tick();stops[3](true);await tick();assert(!m.motion);
 }
+// G32, 02 Jan: UP at 242 ms, extended session only 2792 ms after UP.
+async function delayedSession(mode){
+    const b=bench(),ctrl=b.control,f=fixture(),m=f.h.mover,io=[],replies=[];
+    let wake;
+    Object.setPrototypeOf(m,Mover.prototype);
+    Object.assign(m,new Mover({send(unit,sid){
+        io.push(sid);assert.strictEqual(sid,0x10);
+        return new Promise(ok=>{wake=ok;});
+    }},()=>true,null,m.changed));
+    clearInterval(m.idle);
+    m.hall=()=>true;m.axes=()=>['SLV'];m.found.driver='ok';m.pos.driver.SLV=33000;
+    const p=new EE();p.setEncoding=()=>{};
+    p.write=line=>{const a=JSON.parse(line).jogStopG32;if(a)replies.push(a);};
+    f.connect(p);
+    assert(ctrl.press(0,'SLV',1));
+    const s=b.socket,packet=armed(),seats=packet.state.seats;
+    const send=i=>p.emit('data',JSON.stringify(s.frames[i])+'\n');
+    s.data(packet);b.advance(180);send(0);await tick();
+    b.advance(62);ctrl.release();send(1);
+    if(mode==='accepted'){
+        seats.moving={seat:'driver',axis:'SLV',phase:'accepted'};s.data(packet);
+    }
+    b.advance(1503);assert(!ctrl.press(0,'SLV',1));
+    if(mode==='ok')assert(!s.destroyed,'preserve the addressed reply after 1500 ms');
+    b.advance(mode==='expired'?5000:1289);
+    if(mode==='lost')s.destroy();
+    wake();await tick();
+    assert.deepStrictEqual(io,[0x10]);assert(!m.motion&&!m.busy);
+    assert.strictEqual(replies.length,1);
+    const ack=replies[0];assert.strictEqual(ack.notStarted,true);
+    assert.strictEqual(ack.result,'rest');
+    if(mode==='old')delete ack.notStarted;
+    if(mode==='wrong')ack.id++;
+    if(mode==='uncertain')ack.result='uncertain';
+    if(mode==='confirmed')ack.result='confirmed';
+    if(mode==='untyped')ack.notStarted=1;
+    s.data({jogStopG32:ack});
+    assert.strictEqual(s.frames.length,2);
+    assert.strictEqual(b.sockets.length,1);
+    assert.strictEqual(ctrl.status().blocked,mode!=='ok',mode);
+    assert.strictEqual(ctrl.press(0,'SLV',-1),mode==='ok',mode);
+}
 async function climate(){
     const path=require('path'),stage=process.env.TEST_APP||path.resolve(__dirname,'../dist/g32_comfort');
     const session=require(path.join(stage,'source/javascript/live-session'));
@@ -260,6 +302,8 @@ async function climate(){
     assert(tab(0).allowed.includes(0));assert.strictEqual(reads,4);
 }
 (async()=>{
+    for(const mode of ['ok','accepted','expired','lost','old','wrong','uncertain','confirmed','untyped'])await delayedSession(mode);
+    console.log('242 ms touch, 2792 ms after release, no motor write and 8 negative cases OK');
     client();
     silence();
     refusalClient();

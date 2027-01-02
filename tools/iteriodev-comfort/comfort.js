@@ -963,6 +963,12 @@ function main() {
                 const result = isolated ? 'refusedStopped' : m.moveRefused ? 'uncertain' :
                     clean ? 'confirmed' : idle && why !== 'error' ? 'rest' : 'uncertain';
                 const reply = {id:g.id,seat:g.seat,axis:g.axis,dir:g.dir,result};
+                if (result === 'rest' && idle && g.cleanRelease && why === 'stopped' &&
+                    m.notStarted === true && !m.accepted && !mover.failed && mover.stopFailures === g.failures &&
+                    !data.room && !data.pre.driver && !data.pre.passenger && !snapshotReads) {
+                    reply.notStarted = true;
+                    log(`manual cancelled before MOVE ${g.seat} ${g.axis} ${g.dir}`);
+                }
                 if (isolated) {
                     // Keep the six-second failure visible to all other operations.
                     m.failure.isolated = true;

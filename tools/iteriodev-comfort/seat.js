@@ -367,6 +367,8 @@ class Mover {
             // review), the next one reads anyway; else twice and a reading. No move went out from this one (the session
             // did not start, let go while it woke): nothing of its own to stop (0.6.11: 2 STOPs to a sleeping module, 6 s)
             const handover = me.why === 'replaced' && this.next && this.next.seat === seat;
+            // tried is set before entering write(), even if its reply is lost.
+            if (me.holder && !wheel && me.why === 'stopped' && tried === false) me.notStarted = true;
             let stops = !tried ? 0 : handover ? 1 : 2;
             let busyStops = 0;
             let confirmed = false;

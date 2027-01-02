@@ -9,6 +9,9 @@ const AXES=['SLV','SHV','LNV','LKV','SNV','KHV','STV','LBV'];
 // IterioDev Seats 1.6.10 uses 300 ms jog/refresh intervals. A renewal
 // here also requires new matching evidence since the previous jog.
 const PREHOLD=180, FIRST=350, QUIET=400, COOLDOWN=1500;
+// Extra time only for proof that UP cancelled a pending session before MOVE.
+// The ordinary motor STOP acknowledgement deadline stays at 1500 ms.
+const CANCEL_LIMIT=6000;
 // Both Comfort versions end a drive after 25 s. Count from touch-down,
 // before the first jog, so a held button cannot renew past that deadline.
 const HOLD_MAX_MS=25000;
@@ -53,6 +56,7 @@ function create(options){
     function status(){
         return {running:!!current,direction:current?current.direction:0,
             message:note[message],uncertain:message==='uncertain',
+            awaitingCancel:!!stopping&&clock()-stopping.stopAt>=COOLDOWN,
             cooldown:!!stopping||clock()<after,stopping:!!stopping,blocked,recheck:!!recheck,feedback,
             recent:!!feedback&&clock()-feedback.at<2400};
     }
@@ -79,12 +83,18 @@ function create(options){
         stopping=null;
         clearTimeout(j.stopTimer);
         const elapsed=clock()-j.stopAt;
-        const valid=ack&&ack.id===j.id&&ack.seat===j.seat&&ack.axis===j.axis&&ack.dir===j.dir&&
-            elapsed>=0&&elapsed<COOLDOWN;
+        const addressed=ack&&ack.id===j.id&&ack.seat===j.seat&&ack.axis===j.axis&&ack.dir===j.dir&&elapsed>=0;
+        const cancelled=addressed&&j.waitCancel&&!j.reported&&!j.sawRefusal&&!blocked&&elapsed<CANCEL_LIMIT&&
+            ack.result==='rest'&&ack.notStarted===true;
+        const valid=addressed&&(elapsed<COOLDOWN||cancelled);
         const local=valid&&j.refusal&&ack.result==='refusedStopped'&&
             ['refused','released','timeout','limit','unsafe'].includes(j.cause)&&
             Number.isSafeInteger(ack.sampleAt)&&ack.sampleAt>=j.sentWall&&ack.sampleAt<=Date.now();
-        if(local){
+        if(cancelled){
+            after=0;message='idle';
+            feedback.text='Отпущено до старта · удерживайте стрелку';
+            feedback.at=clock();
+        }else if(local){
             blocked=true;
             refusedUntil.set(key(j.seat,j.axis,j.dir),clock()+6000);
             recheck={index:j.index,seat:j.seat,axis:j.axis,dir:j.dir,since:ack.sampleAt,refusal:true};
@@ -99,7 +109,7 @@ function create(options){
         }
         j.sock.destroy();
         changed();
-        const result=local?'refusedStopped':valid&&['confirmed','rest','uncertain'].includes(ack.result)?ack.result:
+        const result=cancelled?'notStarted':local?'refusedStopped':valid&&['confirmed','rest','uncertain'].includes(ack.result)?ack.result:
             failure||(elapsed>=COOLDOWN?'late':'invalid');
         const state=recheck?'recheck':blocked?'blocked':after===0?'ready':'rest';
         if(options.onStop)try{options.onStop(elapsed,state,j.cause,result);}catch(_){}
@@ -109,6 +119,7 @@ function create(options){
         try{packet=JSON.parse(line);}catch(_){return completeStop(j,null);}
         if(packet&&packet.jogStopG32)return completeStop(j,packet.jogStopG32);
         const s=packet&&packet.state&&packet.state.seats;
+        if(s&&s.moving&&s.moving.phase==='accepted')j.reported=true;
         const own=s&&j.refusal&&s.g32Refusal===1&&matches(j,s.failed)&&!s.failed.isolated;
         if(own)j.sawRefusal=true;
         if(!s||s.g32JogAck!==1||s.stopUnconfirmed!==false||s.job!==null||
@@ -140,7 +151,8 @@ function create(options){
                 // Service sampleAt uses the same MGU wall clock. Keep all
                 // deadlines on the monotonic clock, even across a time change.
                 if(j.cause==='timeout')j.stopWall=Date.now();
-                j.stopTimer=setTimeout(()=>completeStop(j,null,'missing'),COOLDOWN);
+                j.waitCancel=j.quick&&j.cause==='released'&&!j.reported&&!blocked;
+                j.stopTimer=setTimeout(()=>completeStop(j,null,'missing'),j.waitCancel?CANCEL_LIMIT:COOLDOWN);
                 message='stop';
                 try{
                     j.sock.write(JSON.stringify({op:'stopJogG32',id:j.id,seat:j.seat,axis:j.axis,dir:j.dir})+'\n');
