@@ -32,8 +32,8 @@ function create(ctx,probe,changed){
     function reason(){
         const sample=probe.snapshot(),axis=drive.AXES[zone];
         if(sample.state==='reading')return 'Обновляем состояние кресел…';
-        if(['lost','timeout','offline','denied'].includes(sample.state))return 'Нет связи с Comfort · откройте вкладку заново';
-        if(sample.state==='busy')return 'Кресло занято · откройте вкладку позже';
+        if(['lost','timeout','offline','denied'].includes(sample.state))return 'Нет связи с Comfort';
+        if(sample.state==='busy')return 'Кресло занято';
         if(sample.state!=='snapshot')return 'Обновите данные кресел';
         if(sample.inhibit==='fault'&&!sample.manualRefusal)return 'Проверьте привод и обновите данные';
         if(sample.inhibit==='returning')return 'Ожидается возврат кресла';
@@ -49,6 +49,10 @@ function create(ctx,probe,changed){
             s===index&&drive.AXES[zone]===a&&!reason(),
         onStop(ms,state,cause,ack){
             if(ctx.log&&ctx.log.info)ctx.log.info('manual STOP '+state+' '+ms+' ms cause='+cause+' ack='+ack);
+        },
+        onGesture(seat,axis,dir,ms,f){
+            if(ctx.log&&ctx.log.info)ctx.log.info('manual '+seat+' '+axis+' '+dir+' '+Math.round(ms)+' ms '+f.outcome+
+                ' sent='+f.sent+' accepted='+f.reported+' shifted='+f.shifted);
         },
         changed
     });
@@ -125,16 +129,19 @@ function create(ctx,probe,changed){
             'Остановка не подтверждена · проверьте кресло':s.recheck?
             (contact?'Отпустите стрелку':s.cooldown?'Остановка подтверждена · пауза':
                 !checking||probe.snapshot().state==='reading'?'Проверяем состояние кресла…':
-                reason()||'Нет свежих данных · откройте вкладку заново'):
-            !s.running&&!s.blocked&&(minus||plus)?'Блок кресла отклонил команду · повтор позже':f&&(same||s.blocked)?f.text:'';
+                reason()||'Нет свежих данных кресла'):
+            !s.running&&!s.blocked&&(minus||plus)?'Блок кресла отклонил команду · повтор позже':
+            s.cooldown&&!s.blocked?'Дождитесь остановки':f&&((same&&s.recent)||s.blocked)?f.text:'';
+        const retry=!contact&&!presets&&!s.running&&!s.cooldown&&!base()&&probe.snapshot().state!=='reading'&&
+            (s.recheck?checking:!s.blocked&&!!why);
         return {zone,index,presets:presets&&presets.view(),gear:v.gear,speed:v.speed,direction:s.direction,
-            enabled:!why&&!s.cooldown,minusLocked:minus,plusLocked:plus,reason:why||((!f||same)&&s.message)||'Удерживайте пальцем на экране',
+            retry,enabled:!why&&!s.cooldown,minusLocked:minus,plusLocked:plus,reason:why||(s.running&&s.message)||'Держите стрелку · отпустите для остановки',
             detail:s.stopping||s.uncertain||s.blocked?detail:why?'':notice||(detail!==(why||s.message)?detail:'')};
     }
     function hint(key){
         if(!open||presets||contact||control.status().running||control.status().stopping)return;
         lastInput=key.indexOf('locked-')===0?2:1;
-        notice=key.indexOf('locked-')===0?'Кнопка недоступна · '+(++count):
+        notice=key.indexOf('locked-')===0?'':
             'Коснитесь экрана пальцем · '+(++count);
         changed();
     }
@@ -153,14 +160,23 @@ function create(ctx,probe,changed){
                 }
                 return true;
             }
-            if(/^locked-/.test(t.key)||(!presets&&!view().enabled)){hint('locked-');return true;}
+            // Only a fresh DOWN can cross the gap between a clean STOP ACK
+            // and the next rendered frame. Never replay a touch from before ACK.
+            const plus=t.key.endsWith('-plus');
+            if(!presets){
+                const v=view();
+                if(!v.enabled||(plus?v.plusLocked:v.minusLocked)||(/^locked-/.test(t.key)&&!t.stopping)){
+                    if(ctx.log&&ctx.log.info)ctx.log.info('manual ignored '+t.key+' '+(v.detail||v.reason));
+                    hint('locked-');return true;
+                }
+            }
             notice='';
             if(presets){
                 if(t.index===index&&presets.press(t.key,t.rev,t.full))contact=t;
             }else if(t.index===index&&t.zone===zone&&view().enabled){
                 lastInput=6;
                 contact=t;
-                if(!control.press(index,drive.AXES[zone],t.key==='hold-plus'?1:-1))contact=null;
+                if(!control.press(index,drive.AXES[zone],plus?1:-1))contact=null;
             }
             return true;
         }
@@ -183,7 +199,8 @@ function create(ctx,probe,changed){
     function bind(targets){
         const keys=testing?/^check-(plus|minus)$/:presets?/^hold-(confirm|recall)$/:/^(hold|locked)-(plus|minus)$/;
         const p=presets&&presets.view();
-        buttons=targets.filter(t=>keys.test(t.key)).map(t=>Object.assign({index,zone,rev:p&&p.rev,full:p&&p.full},t));
+        const stopping=control.status().stopping;
+        buttons=targets.filter(t=>keys.test(t.key)).map(t=>Object.assign({index,zone,stopping,rev:p&&p.rev,full:p&&p.full},t));
     }
     if(ctx.onPanic)ctx.onPanic(on=>{panic=!!on;if(on)brake();changed();});
     if(ctx.ui.onFocus&&ctx.ui.hasFocus)ctx.ui.onFocus((name,on)=>{

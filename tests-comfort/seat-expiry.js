@@ -178,7 +178,11 @@ async function run(){
     b.advance(300000);draw();assert.strictEqual(peers.length,4);
     peers[3].emit('error',Error('lost'));draw();assert(target('locked-plus'));
     b.advance(300001);draw();assert.strictEqual(peers.length,4);
-    d.onTab(1);
+    const retry=target('seat-status');
+    assert(retry,'passive retry is available without leaving the seat page');
+    fire(1,retry);fire(3,retry);draw();
+    assert.strictEqual(peers.length,5);
+    assert.strictEqual(b.sockets.length,1);
     const error=packet();error.state.seats.sampleError={driver:{SLV:true}};
     reply(error);draw();assert(target('locked-plus'));
     b.advance(300001);draw();assert.strictEqual(peers.length,5);

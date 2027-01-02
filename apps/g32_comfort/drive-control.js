@@ -39,21 +39,22 @@ function create(options){
     // Keep only the outcome of the last gesture. Never persist Hall readings.
     function result(j,reason){
         if(!j.sent){
-            if(reason==='released')return j.valid?'Короткое касание · без команды':'Отпущено до ответа Comfort';
+            if(reason==='released')return j.valid?'Короткое касание · удерживайте стрелку':'Отпущено до ответа Comfort';
             return reason==='timeout'?'Comfort не ответил до старта':note[reason];
         }
         if(reason==='timeout')return j.reported?'Прервались данные Comfort':'Нет ответа после команды';
         if(reason==='lost')return 'Связь с Comfort потеряна';
         if(reason==='released'||reason==='limit'){
-            if(j.shifted)return 'Показание датчика изменилось';
-            return j.reported?'Движение заявлено · без изменения':'Движение не подтверждено';
+            if(j.shifted)return '';
+            return j.reported?'Положение не изменилось по данным кресла':'Движение не подтверждено';
         }
         return note[reason];
     }
     function status(){
         return {running:!!current,direction:current?current.direction:0,
             message:note[message],uncertain:message==='uncertain',
-            cooldown:!!stopping||clock()<after,stopping:!!stopping,blocked,recheck:!!recheck,feedback};
+            cooldown:!!stopping||clock()<after,stopping:!!stopping,blocked,recheck:!!recheck,feedback,
+            recent:!!feedback&&clock()-feedback.at<2400};
     }
     // Called only for a new passive status after an addressed STOP.
     // An idle status alone can never clear a failed or missing STOP.
@@ -156,8 +157,9 @@ function create(options){
                 if(j.sent&&!foreign){message='uncertain';blocked=true;}
             }
         }
-        feedback={index:j.index,axis:j.axis,text:result(j,reason||'released'),
+        feedback={index:j.index,axis:j.axis,text:result(j,reason||'released'),at:clock(),
             outcome:reason||'released',sent:j.sent,reported:!!j.reported,shifted:!!j.shifted};
+        if(options.onGesture)options.onGesture(j.seat,j.axis,j.dir,clock()-j.start,feedback);
         changed();
     }
     function check(j){

@@ -330,6 +330,12 @@ mgu.run({
                 return;
             }
 
+            if(id==='seat-status'){
+                if(model!==bmw||page!==1||!wantManual||panic||serviceOpen||diagOpen||
+                    (manual.isOpen()&&!manual.view().retry))return;
+                probe.start(false);
+                dirty=true;if(loop)loop.kick();return;
+            }
             if(id==='probe'){
                 probe.start(true);
                 dirty=true;if(loop)loop.kick();return;

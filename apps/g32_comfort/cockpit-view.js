@@ -121,7 +121,7 @@ function shell(cv, hits, tabIndex, accent, fiber) {
             x += tw + 8;
         }
         cv.text('G32 COMFORT', 1488, 30, 16, C.champagne, R);
-        cv.text('1.0.14', 1560, 30, 16, '#6c8099', R);
+        cv.text('1.0.15', 1560, 30, 16, '#6c8099', R);
     }
     cv.gradientRect(0, 504, 1600, 13, [[0, alpha(acc, 0)], [1, alpha(acc, 0.18)]]);
     cv.rampRect(0, 517, 1600, 3, 0, fiber || ['#0c40a8', acc, C.emerald]);
@@ -508,7 +508,8 @@ function renderSeats(cv, snap, hits) {
             hit(hits, (enabled ? 'hold-' : 'locked-') + (b.dir === 1 ? 'plus' : 'minus'), b.x, y, w, h);
         }
         const statusTxt = m.detail || m.reason || 'Удерживайте пальцем · отпустите для остановки';
-        cv.text(statusTxt, sx + 283, 464, 16, m.detail ? C.champagne : C.muted, M);
+        cv.text(statusTxt, sx + 283, m.retry ? 441 : 464, 17, m.detail ? C.champagne : C.muted, M);
+        if(m.retry)cockpitBtn(cv,hits,'seat-status',sx+123,451,320,44,'ОБНОВИТЬ СВЯЗЬ',true,C.ice,{size:17});
     } else {
         const pState = probe && probe.state;
         const msg = pState === 'reading' ? 'Подключаемся к службе Comfort…' :
@@ -516,7 +517,7 @@ function renderSeats(cv, snap, hits) {
         cv.card(sx, 236, 566, 118, 6, [[0, '#0b1322'], [1, '#060b14']]);
         cv.text(msg, sx + 283, 302, 20, C.dim, M);
         if (pState !== 'reading') {
-            cockpitBtn(cv, hits, 'probe', sx + 123, 376, 320, 56, 'ОБНОВИТЬ ДАННЫЕ', true, C.ice, { size: 18 });
+            cockpitBtn(cv, hits, 'seat-status', sx + 123, 376, 320, 56, 'ОБНОВИТЬ СВЯЗЬ', true, C.ice, { size: 18 });
         }
     }
 }

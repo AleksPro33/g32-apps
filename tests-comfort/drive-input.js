@@ -93,7 +93,7 @@ async function run(){
     assert.deepStrictEqual(b.socket.frames[1],{op:'stop'});
     const locked=target('locked-plus');
     fire(1,locked);fire(3,locked);hu.loopFn();
-    assert(words.some(w=>w.includes('Кнопка недоступна')));
+    assert(words.includes('Дождитесь остановки'));
     assert.strictEqual(b.sockets.length,1);
     assert.strictEqual(b.socket.frames.length,2);
     b.advance(2000);
@@ -116,13 +116,16 @@ async function run(){
     assert.strictEqual(stop.op,'stopJogG32');
     tap('locked-plus');assert.strictEqual(b.sockets.length,2);
     b.advance(80);first.data({jogStopG32:Object.assign({},stop,{result:'confirmed'})});
-    hu.loopFn();assert(!words.includes('Останавливаем кресло…'));
-    const down=target('hold-minus');
+    // ACK was delivered, the next frame still carries the old STOP lock.
+    const down=target('locked-minus');
     fire(1,down);b.socket.data(msg);b.advance(180);
+    assert.strictEqual(b.sockets.length,3,'new DOWN after ACK must use live readiness');
     assert.strictEqual(b.socket.frames[0].dir,-1);
     assert.strictEqual(b.socket.frames[0].id,stop.id+1);
     fire(3,down);
     b.socket.data({jogStopG32:Object.assign({},b.socket.frames[1],{result:'confirmed'})});
+    hu.loopFn();assert(!words.includes('Останавливаем кресло…'));
+    assert(!words.some(w=>w.includes('Кнопка недоступна')));
     console.log('Display + main: 20 dry gestures, slide, rotary click, touch, stop, cooldown and expiry OK');
 }
 run().catch(e=>{console.error(e);process.exitCode=1;});

@@ -368,6 +368,7 @@ class Mover {
             // did not start, let go while it woke): nothing of its own to stop (0.6.11: 2 STOPs to a sleeping module, 6 s)
             const handover = me.why === 'replaced' && this.next && this.next.seat === seat;
             let stops = !tried ? 0 : handover ? 1 : 2;
+            let busyStops = 0;
             let confirmed = false;
             for (let i = 0; i < stops; i++) {
                 try {
@@ -379,7 +380,16 @@ class Mover {
                     confirmed = true;
                     me.stopReplies = (me.stopReplies || 0) + 1;
                 } catch (e) {
-                    this.stopFailures++; this.log('STOP unconfirmed: ' + e.message); stops = 2;
+                    this.stopFailures++; this.log('STOP unconfirmed: ' + e.message);
+                    if (handover) stops = 2;
+                    // Only a scoped manual release, after BOTH original STOPs
+                    // were explicitly refused by the gateway. Never resend MOVE,
+                    // retry a timeout, or credit these failures as a clean pair.
+                    if (me.stopTiming && me.holder && !wheel && !handover && i < 2 &&
+                        e.gateway === true && e.code === 0x21 && ++busyStops === 2) {
+                        this.log('manual STOP: gateway refused both attempts, sending final STOP pair');
+                        stops = 4;
+                    }
                 }
             }
             if (tried && !confirmed) {

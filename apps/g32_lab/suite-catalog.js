@@ -168,7 +168,7 @@ module.exports={
       "kind": "app",
       "name": "Комфорт G32",
       "source": "G32",
-      "version": "1.0.14",
+      "version": "1.0.15",
       "requires": {
         "idrive7-renderd": "2.1.18",
         "iteriodev-comfort": "0.7.3",
@@ -226,7 +226,7 @@ module.exports={
       "kind": "tool",
       "name": "Comfort",
       "source": "G32",
-      "version": "0.7.4",
+      "version": "0.7.5",
       "requires": {
         "mgu-deploy": "0.7.11"
       }

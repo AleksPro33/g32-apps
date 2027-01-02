@@ -264,11 +264,13 @@ function feedbackBench(){
         const expected={short:'Короткое касание',early:'Отпущено до ответа',initial:'Comfort не ответил',
             silent:'Нет ответа после команды',noMotion:'Движение не подтверждено',
             stopping:'Движение не подтверждено',badSample:'Ошибка привода',
-            reported:'Движение заявлено',changed:'Показание датчика изменилось',lost:'Связь с Comfort потеряна'};
+            reported:'Положение не изменилось',changed:'',lost:'Связь с Comfort потеряна'};
+        if(mode==='changed')assert(f.shifted && !f.text);
         assert(f.text.startsWith(expected[mode]),mode);
         assert.strictEqual(state.blocked,['silent','lost','badSample'].includes(mode));
         assert.strictEqual(b.socket.frames.length,['short','early','initial'].includes(mode)?0:mode==='lost'?1:mode==='silent'?3:2);
         b.advance(2000);
+        b.advance(500);assert(!c.status().recent);
         if(state.blocked)assert(!c.press(1,'SHV',1));
         else {assert(c.press(1,'SHV',1));assert.strictEqual(c.status().feedback,null);c.release();}
     }

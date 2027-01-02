@@ -62,6 +62,8 @@ async function trial(mode, rtt) {
     if (mode === 'relay') diag.send(0x12,0x22,[0x42,1],5000,false,true);
     if (mode === 'getter' || mode === 'lost') f.h.hmi('get background',true);
     if (mode === 'lost') c.emit('close');
+    const busy = mode === 'gatewayBusy' || mode === 'gatewayStuck';
+    const expectedStops = busy ? 4 : 2;
     let stops = 0, ready, background = 0;
     for (let i=0; i<10; i++) {
         const line = writes.shift();
@@ -72,7 +74,7 @@ async function trial(mode, rtt) {
         } else if (line.includes(' f21222')) {
             advance(240); background++; emit('ok\n'+packet(0x12,[0x62,0x42,1,1]));
         } else if (line.includes(' f26d22')) {
-            assert.strictEqual(stops,2); emit('ok\n'+hall);
+            assert.strictEqual(stops,expectedStops); emit('ok\n'+hall);
         } else {
             assert.strictEqual(line,uds.line(0x6d,0x2e,[0xd7,8,0,0,0]));
             ++stops;
@@ -104,18 +106,29 @@ async function trial(mode, rtt) {
             await tick();
             assert(!replies.length);
             advance(rtt);
-            if (mode === 'failure' && stops === 1) emit(packet(0x6d,[0x7f,0x2e,0x22]));
+            if (busy && (stops <= 2 || mode === 'gatewayStuck')) emit('ev 0xf8a6 0x8001 00000005f0f27f0121\n');
+            else if (mode === 'failure' && stops === 1) emit(packet(0x6d,[0x7f,0x2e,0x22]));
             else emit(positive + positive); // duplicate in the same chunk must not acknowledge STOP2
         }
         await flush();
         if (replies.length && ready === undefined) ready = b.clock() - begin;
     }
-    assert.strictEqual(stops,2); assert(!diag.cur && !diag.q.length);
+    assert.strictEqual(stops,expectedStops); assert(!diag.cur && !diag.q.length);
     assert.strictEqual(background, ['read','relay','getter','lost'].includes(mode) ? 1 : 0);
     assert.strictEqual(s.frames.length,2);
     if (mode === 'lost') {
         assert(!replies.length); advance(1500);
         assert(!control.press(0,'SLV',-1)); return;
+    }
+    if (mode === 'gatewayStuck') {
+        assert.deepStrictEqual(replies,['uncertain']);
+        assert(m.stopUnconfirmed && control.status().blocked);
+        advance(6000); assert(!control.press(0,'SLV',-1)); return;
+    }
+    if (mode === 'gatewayBusy') {
+        assert(!m.stopUnconfirmed);
+        assert.deepStrictEqual(replies,['rest']); assert(control.status().cooldown);
+        advance(1500); assert(control.press(0,'SLV',-1)); return;
     }
     if (mode === 'failure') {
         assert.deepStrictEqual(replies,['rest']); assert(control.status().cooldown);
@@ -138,5 +151,7 @@ async function trial(mode, rtt) {
         await trial('pending',100);
         await trial('lost',220);
         await trial('queued',220);
+        await trial('gatewayBusy',205);
+        await trial('gatewayStuck',205);
     }
 })().catch(e=>{ console.error(e); process.exitCode=1; });
